@@ -3,6 +3,18 @@ import type { FormValidatorType } from "./formValidator";
 import type { FormField } from "~/lib/dashboard/widgetTypes";
 import { normalizeId } from "~/lib/dashboard/triggerHelpers";
 
+const BRACKET_TOKEN_RE = /(\\+)?\{\{\s*([^{}]+?)\s*\}\}/g;
+const CALC_KEYWORD_RE = /\b(SELECT|FROM|WHERE|count\(|LET|RETURN|IF)\b/i;
+const CALC_OPERATOR_RE = /[><=+\-*/]/;
+const NON_ALNUM_UNDERSCORE_RE = /[^a-zA-Z0-9_]/g;
+
+function stripFormPrefix(name: string): string {
+  let clean = name;
+  if (clean.startsWith("form.")) clean = clean.slice(5);
+  if (clean.startsWith("dashboard_form.")) clean = clean.slice(15);
+  return clean;
+}
+
 /**
  * Parses all {{ ... }} brackets from a text string and categorizes them into
  * Upstream (🟢 "up" - outputs/calculations) or Downstream (🔴 "down" - dashboard input parameters).
@@ -11,9 +23,9 @@ export function parseBracketTokens(text?: string): StepVariable[] {
   if (!text || typeof text !== "string") return [];
   const results: StepVariable[] = [];
   const seen = new Set<string>();
-  const regex = /(\\+)?\{\{\s*([^{}]+?)\s*\}\}/g;
+  BRACKET_TOKEN_RE.lastIndex = 0;
   let m;
-  while ((m = regex.exec(text)) !== null) {
+  while ((m = BRACKET_TOKEN_RE.exec(text)) !== null) {
     const slashes = m[1];
     const raw = m[2].trim();
     if (!raw || seen.has(raw)) continue;
@@ -32,15 +44,14 @@ export function parseBracketTokens(text?: string): StepVariable[] {
       raw === "token" ||
       raw === "$user" ||
       raw.startsWith("$user.");
-    const isCalculation = /\b(SELECT|FROM|WHERE|count\(|LET|RETURN|IF)\b/i.test(raw) || /[><=+\-*/]/.test(raw);
-    const isExplicitForm = raw.startsWith("form.") || raw.startsWith("dashboard_form.");
-    
+    const isCalculation = CALC_KEYWORD_RE.test(raw) || CALC_OPERATOR_RE.test(raw);
+
     // Upstream (Green): Calculated expressions, queries, or step references
     // Downstream (Red): Input parameters from dashboard / form
     const direction: "up" | "down" = (isStepRef || isCalculation) ? "up" : "down";
-    
+
     results.push({
-      id: `var_${results.length}_${raw.replace(/[^a-zA-Z0-9_]/g, "_")}`,
+      id: `var_${results.length}_${raw.replace(NON_ALNUM_UNDERSCORE_RE, "_")}`,
       name: raw,
       direction,
       isLiteral: isEscaped ? true : undefined,
@@ -207,41 +218,47 @@ export function detectStepVariables(step: any): StepVariable[] {
   return detectedTokens;
 }
 
-export function extractFormVariables(workflow: any): string[] {
+function collectWorkflowVariables(
+  workflow: any,
+  stepVarMap?: Map<string, StepVariable>
+): string[] {
   if (!workflow) return [];
   const vars = new Set<string>();
-  
+
   // 1. Check all steps for detected or configured downstream variables
-  (workflow.steps || []).forEach((step: any) => {
-    const stepVars = detectStepVariables(step);
-    stepVars.forEach((v) => {
+  for (const step of workflow.steps || []) {
+    for (const v of detectStepVariables(step)) {
+      const cleanName = stripFormPrefix(v.name);
+      if (stepVarMap && !stepVarMap.has(cleanName)) {
+        stepVarMap.set(cleanName, v);
+      }
       if (v.direction === "down" && !v.isLiteral) {
-        let cleanName = v.name;
-        if (cleanName.startsWith("form.")) cleanName = cleanName.slice(5);
-        if (cleanName.startsWith("dashboard_form.")) cleanName = cleanName.slice(15);
         vars.add(cleanName);
       }
-    });
-  });
+    }
+  }
 
   // 2. Also check workflow authConfig
   if (workflow.authConfig) {
-    const authTokens = [
-      ...parseBracketTokens(workflow.authConfig.requestTemplate),
-      ...parseBracketTokens(workflow.authConfig.body),
-      ...parseBracketTokens(workflow.authConfig.url),
+    const authFields = [
+      workflow.authConfig.requestTemplate,
+      workflow.authConfig.body,
+      workflow.authConfig.url,
     ];
-    authTokens.forEach((v) => {
-      if (v.direction === "down" && !v.isLiteral) {
-        let cleanName = v.name;
-        if (cleanName.startsWith("form.")) cleanName = cleanName.slice(5);
-        if (cleanName.startsWith("dashboard_form.")) cleanName = cleanName.slice(15);
-        vars.add(cleanName);
+    for (const text of authFields) {
+      for (const v of parseBracketTokens(text)) {
+        if (v.direction === "down" && !v.isLiteral) {
+          vars.add(stripFormPrefix(v.name));
+        }
       }
-    });
+    }
   }
 
   return Array.from(vars);
+}
+
+export function extractFormVariables(workflow: any): string[] {
+  return collectWorkflowVariables(workflow);
 }
 
 export interface VariableConfigStatus {
@@ -298,33 +315,37 @@ export function buildFormFieldFromVariable(
   return field;
 }
 
-export function checkWidgetVariablesConfigured(workflow: any, formConfig: any[]) {
-  const reqVars = extractFormVariables(workflow);
-  if (!workflow || reqVars.length === 0) {
-    return {
-      hasVariables: false,
-      allConfigured: true,
-      reqVars: [] as string[],
-      missingVars: [] as string[],
-      configuredVars: [] as string[],
-      varsWithStatus: [] as VariableConfigStatus[],
-    };
+function addConfiguredFieldNames(fields: any[] | undefined, target: Set<string>): void {
+  for (const f of fields || []) {
+    const trimmed = f?.name?.trim() || "";
+    if (!trimmed) continue;
+    const clean = stripFormPrefix(trimmed);
+    if (clean) target.add(clean);
   }
-  const configuredNames = new Set((formConfig || []).map((f: any) => {
-    let n = f.name?.trim() || "";
-    if (n.startsWith("form.")) n = n.slice(5);
-    if (n.startsWith("dashboard_form.")) n = n.slice(15);
-    return n;
-  }).filter(Boolean));
+}
 
-  const stepVars = (workflow.steps || []).flatMap((s: any) => detectStepVariables(s));
+function buildVariableStatusSummary(
+  reqVars: string[],
+  configuredNames: Set<string>,
+  stepVarsByName: Map<string, StepVariable>
+): {
+  missingVars: string[];
+  configuredVars: string[];
+  varsWithStatus: VariableConfigStatus[];
+} {
+  const varsWithStatus: VariableConfigStatus[] = [];
+  const missingVars: string[] = [];
+  const configuredVars: string[] = [];
 
-  const varsWithStatus: VariableConfigStatus[] = reqVars.map((v) => {
-    const matching = stepVars.find(
-      (sv: any) => sv.name === v || sv.name === `form.${v}` || sv.name === `dashboard_form.${v}`
-    );
+  for (const v of reqVars) {
+    const matching = stepVarsByName.get(v);
     const isConfigured = configuredNames.has(v);
-    return {
+    if (isConfigured) {
+      configuredVars.push(v);
+    } else {
+      missingVars.push(v);
+    }
+    varsWithStatus.push({
       name: v,
       alias: matching?.alias?.trim() || undefined,
       type: matching?.type || "string",
@@ -336,11 +357,43 @@ export function checkWidgetVariablesConfigured(workflow: any, formConfig: any[])
       validatorMax: matching?.validatorMax,
       validatorMessage: matching?.validatorMessage,
       isConfigured,
-    };
-  });
+    });
+  }
 
-  const missingVars = reqVars.filter((v) => !configuredNames.has(v));
-  const configuredVars = reqVars.filter((v) => configuredNames.has(v));
+  return { missingVars, configuredVars, varsWithStatus };
+}
+
+export function checkWidgetVariablesConfigured(workflow: any, formConfig: any[]) {
+  if (!workflow) {
+    return {
+      hasVariables: false,
+      allConfigured: true,
+      reqVars: [] as string[],
+      missingVars: [] as string[],
+      configuredVars: [] as string[],
+      varsWithStatus: [] as VariableConfigStatus[],
+    };
+  }
+  const stepVarsByName = new Map<string, StepVariable>();
+  const reqVars = collectWorkflowVariables(workflow, stepVarsByName);
+  if (reqVars.length === 0) {
+    return {
+      hasVariables: false,
+      allConfigured: true,
+      reqVars: [] as string[],
+      missingVars: [] as string[],
+      configuredVars: [] as string[],
+      varsWithStatus: [] as VariableConfigStatus[],
+    };
+  }
+  const configuredNames = new Set<string>();
+  addConfiguredFieldNames(formConfig, configuredNames);
+
+  const { missingVars, configuredVars, varsWithStatus } = buildVariableStatusSummary(
+    reqVars,
+    configuredNames,
+    stepVarsByName
+  );
 
   return {
     hasVariables: true,
@@ -364,7 +417,8 @@ export function checkWorkflowConfiguredInDashboards(workflow: any, dashboards: a
       varsWithStatus: [] as VariableConfigStatus[],
     };
   }
-  const reqVars = extractFormVariables(workflow);
+  const stepVarsByName = new Map<string, StepVariable>();
+  const reqVars = collectWorkflowVariables(workflow, stepVarsByName);
   if (reqVars.length === 0) {
     return {
       hasVariables: false,
@@ -388,61 +442,31 @@ export function checkWorkflowConfiguredInDashboards(workflow: any, dashboards: a
       const bWfId = btn.workflowId;
       if (bWfId === wfId || bWfId === rawId || (bWfId && bWfId.endsWith(rawId))) {
         hasLinkedDashboard = true;
-        for (const f of btn.formConfig || []) {
-          let n = f.name?.trim() || "";
-          if (n.startsWith("form.")) n = n.slice(5);
-          if (n.startsWith("dashboard_form.")) n = n.slice(15);
-          if (n) {
-            allDashboardConfiguredNames.add(n);
-          }
-        }
+        addConfiguredFieldNames(btn.formConfig, allDashboardConfiguredNames);
       }
 
       const surveySteps: any[] = Array.isArray(btn.surveyConfig?.steps) ? btn.surveyConfig.steps : [];
       const topLevelMatch = Boolean(bWfId) && (bWfId === wfId || bWfId === rawId || bWfId.endsWith(rawId));
-      surveySteps.forEach((step: any, stepIdx: number) => {
+      for (let stepIdx = 0; stepIdx < surveySteps.length; stepIdx++) {
+        const step = surveySteps[stepIdx];
         const sWf = step?.workflowId;
         const stepMatch = Boolean(sWf) && (sWf === wfId || sWf === rawId || sWf.endsWith(rawId));
-        if (!topLevelMatch && !stepMatch) return;
+        if (!topLevelMatch && !stepMatch) continue;
         if (stepMatch) hasLinkedDashboard = true;
         // Final workflow sees every step; a step workflow sees all steps up to and including its own.
         const upTo = topLevelMatch ? surveySteps.length - 1 : stepIdx;
-        if (stepIdx > upTo) return;
-        for (const f of step.fields || []) {
-          let n = f.name?.trim() || "";
-          if (n.startsWith("form.")) n = n.slice(5);
-          if (n.startsWith("dashboard_form.")) n = n.slice(15);
-          if (n) allDashboardConfiguredNames.add(n);
-        }
-      });
+        if (stepIdx > upTo) continue;
+        addConfiguredFieldNames(step.fields, allDashboardConfiguredNames);
+      }
       if (topLevelMatch && surveySteps.length > 0) hasLinkedDashboard = true;
     }
   }
 
-  const stepVars = (workflow.steps || []).flatMap((s: any) => detectStepVariables(s));
-
-  const varsWithStatus: VariableConfigStatus[] = reqVars.map((v) => {
-    const matching = stepVars.find(
-      (sv: any) => sv.name === v || sv.name === `form.${v}` || sv.name === `dashboard_form.${v}`
-    );
-    const isConfigured = allDashboardConfiguredNames.has(v);
-    return {
-      name: v,
-      alias: matching?.alias?.trim() || undefined,
-      type: matching?.type || "string",
-      options: matching?.options,
-      required: matching?.required,
-      validator: matching?.validator,
-      validatorPattern: matching?.validatorPattern,
-      validatorMin: matching?.validatorMin,
-      validatorMax: matching?.validatorMax,
-      validatorMessage: matching?.validatorMessage,
-      isConfigured,
-    };
-  });
-
-  const missingVars = reqVars.filter((v) => !allDashboardConfiguredNames.has(v));
-  const configuredVars = reqVars.filter((v) => allDashboardConfiguredNames.has(v));
+  const { missingVars, configuredVars, varsWithStatus } = buildVariableStatusSummary(
+    reqVars,
+    allDashboardConfiguredNames,
+    stepVarsByName
+  );
 
   return {
     hasVariables: true,

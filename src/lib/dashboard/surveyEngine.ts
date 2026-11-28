@@ -13,6 +13,7 @@ import {
 } from "./widgetTypes";
 
 export const SURVEY_COMPLETE_TARGET = "__complete__" as const;
+const OPTIONS_SPLIT_RE = /[\r\n,]+/;
 
 export type SurveyNext =
   | { type: "step"; index: number; stepId: string }
@@ -21,10 +22,12 @@ export type SurveyNext =
 /** Splits an options string on commas or newlines. */
 export function parseOptionsList(options?: string): string[] {
   if (!options) return [];
-  return options
-    .split(/[\r\n,]+/)
-    .map((o) => o.trim())
-    .filter(Boolean);
+  const out: string[] = [];
+  for (const part of options.split(OPTIONS_SPLIT_RE)) {
+    const trimmed = part.trim();
+    if (trimmed) out.push(trimmed);
+  }
+  return out;
 }
 
 function isEmptyAnswer(raw: unknown): boolean {
@@ -272,28 +275,39 @@ export function computeInitialVisibleWidgetIds(buttons: SequenceNode[]): Set<str
 
 /** Walks backwards along nextWidgetId pointers to the chain starting widget. */
 export function findChainRootId(buttons: SequenceNode[], widgetId: string): string {
+  const parentByNextId = new Map<string, string>();
+  for (const b of buttons || []) {
+    const nextId = b?.sequenceConfig?.nextWidgetId;
+    if (nextId && nextId !== b.id && !parentByNextId.has(nextId)) {
+      parentByNextId.set(nextId, b.id);
+    }
+  }
   const seen = new Set<string>([widgetId]);
   let current = widgetId;
   for (;;) {
-    const parent = (buttons || []).find(
-      (b) => b.id !== current && b.sequenceConfig?.nextWidgetId === current && !seen.has(b.id)
-    );
-    if (!parent) return current;
-    seen.add(parent.id);
-    current = parent.id;
+    const parentId = parentByNextId.get(current);
+    if (parentId === undefined || parentId === current || seen.has(parentId)) return current;
+    seen.add(parentId);
+    current = parentId;
   }
 }
 
 /** Follows nextWidgetId pointers forward from rootId (inclusive). */
 export function getChainMemberIds(buttons: SequenceNode[], rootId: string): string[] {
+  const nextById = new Map<string, string>();
+  for (const b of buttons || []) {
+    const nextId = b?.sequenceConfig?.nextWidgetId;
+    if (b && nextId && !nextById.has(b.id)) {
+      nextById.set(b.id, nextId);
+    }
+  }
   const members: string[] = [];
   const seen = new Set<string>();
   let current: string | undefined = rootId;
   while (current && !seen.has(current)) {
     seen.add(current);
     members.push(current);
-    const node = (buttons || []).find((b) => b.id === current);
-    current = node?.sequenceConfig?.nextWidgetId || undefined;
+    current = nextById.get(current);
   }
   return members;
 }

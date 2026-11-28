@@ -1,4 +1,4 @@
-import { For, Show } from "solid-js";
+import { For, Show, createMemo } from "solid-js";
 import { unwrap } from "solid-js/store";
 import type {
   FormField,
@@ -48,6 +48,9 @@ const BRANCH_OPERATORS: Array<{ value: SurveyBranchOperator; label: string; need
   { value: "isNotEmpty", label: "is answered", needsValue: false },
 ];
 
+const NON_BOUNDED_TYPES = new Set<FormFieldType>(["boolean", "select", "radio", "rating", "date"]);
+const CHOICE_TYPES = new Set<FormFieldType>(["select", "radio", "checkbox_group"]);
+
 const inputCls =
   "w-full bg-[#0a0a0f] border border-[#2a2a3a] rounded px-2 py-1 text-xs text-white focus:outline-none focus:border-indigo-500";
 const labelCls = "text-[11px] text-[#8b8b9e] block mb-0.5";
@@ -63,7 +66,7 @@ export function SurveyBuilderEditor(props: SurveyBuilderEditorProps) {
 
   /** Deep-clones the current config, applies a mutation and commits it to the parent. */
   const mutate = (fn: (draft: SurveyConfig) => void) => {
-    const draft: SurveyConfig = JSON.parse(JSON.stringify(unwrap(cfg())));
+    const draft: SurveyConfig = structuredClone(unwrap(cfg()));
     draft.steps = draft.steps || [];
     fn(draft);
     props.onUpdateSurveyConfig(draft);
@@ -162,8 +165,10 @@ export function SurveyBuilderEditor(props: SurveyBuilderEditorProps) {
       {/* Steps */}
       <div class="space-y-3">
         <For each={steps()}>
-          {(step: SurveyStep, si) => (
-            <div class="rounded-xl border border-[#2a2a3a] bg-[#14141e] p-3 space-y-3">
+          {(step: SurveyStep, si) => {
+            const availFields = createMemo(() => fieldsUpTo(si()));
+            return (
+              <div class="rounded-xl border border-[#2a2a3a] bg-[#14141e] p-3 space-y-3">
               <div class="flex items-center gap-2">
                 <span class="shrink-0 rounded-full bg-indigo-500/20 border border-indigo-500/40 text-indigo-300 text-[10px] font-bold px-2 py-0.5">
                   Step {si() + 1}
@@ -279,7 +284,7 @@ export function SurveyBuilderEditor(props: SurveyBuilderEditorProps) {
                         </div>
                       </div>
 
-                      <Show when={field.type === "select" || field.type === "radio" || field.type === "checkbox_group"}>
+                      <Show when={CHOICE_TYPES.has(field.type)}>
                         <div>
                           <label class={labelCls}>Options (comma-separated)</label>
                           <input class={inputCls} value={field.options || ""} placeholder="e.g. Yes, No, Maybe" onInput={(e) => mutate((d) => (d.steps[si()].fields[fi()].options = e.currentTarget.value))} />
@@ -313,7 +318,7 @@ export function SurveyBuilderEditor(props: SurveyBuilderEditorProps) {
                         </div>
                       </Show>
 
-                      <Show when={!["boolean", "select", "radio", "rating", "date"].includes(field.type)}>
+                      <Show when={!NON_BOUNDED_TYPES.has(field.type)}>
                         <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
                           <div>
                             <label class={labelCls}>{field.type === "number" ? "Min value" : field.type === "list" || field.type === "checkbox_group" ? "Min items" : "Min length"}</label>
@@ -351,7 +356,7 @@ export function SurveyBuilderEditor(props: SurveyBuilderEditorProps) {
                     type="button"
                     onClick={() =>
                       mutate((d) => {
-                        const first = fieldsUpTo(si())[0];
+                        const first = availFields()[0];
                         const rules = (d.steps[si()].branchRules = d.steps[si()].branchRules || []);
                         rules.push({
                           id: uid("rule"),
@@ -377,7 +382,7 @@ export function SurveyBuilderEditor(props: SurveyBuilderEditorProps) {
                       <div class="flex flex-wrap items-center gap-1.5 bg-[#1e1e2e]/50 p-2 rounded-lg border border-[#2a2a3a]">
                         <span class="text-[10px] font-mono text-cyan-400">IF</span>
                         <select class={`${inputCls} !w-auto`} value={rule.field} onChange={(e) => mutate((d) => (d.steps[si()].branchRules![ri()].field = e.currentTarget.value))}>
-                          <For each={fieldsUpTo(si())}>{(f) => <option value={f.name} selected={f.name === rule.field}>{f.label || f.name}</option>}</For>
+                          <For each={availFields()}>{(f) => <option value={f.name} selected={f.name === rule.field}>{f.label || f.name}</option>}</For>
                         </select>
                         <select class={`${inputCls} !w-auto`} value={rule.operator} onChange={(e) => mutate((d) => (d.steps[si()].branchRules![ri()].operator = e.currentTarget.value as SurveyBranchOperator))}>
                           <For each={BRANCH_OPERATORS}>{(o) => <option value={o.value} selected={o.value === rule.operator}>{o.label}</option>}</For>
@@ -402,8 +407,9 @@ export function SurveyBuilderEditor(props: SurveyBuilderEditorProps) {
                   }}
                 </For>
               </div>
-            </div>
-          )}
+              </div>
+            );
+          }}
         </For>
 
         <button

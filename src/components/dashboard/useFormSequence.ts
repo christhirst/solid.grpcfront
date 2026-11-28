@@ -30,7 +30,7 @@ export function useFormSequence(
   getButtons: () => any[],
   options?: { onClearForms?: (widgetIds: string[]) => void }
 ) {
-  const initialVisible = () => computeInitialVisibleWidgetIds(getButtons());
+  const initialVisible = createMemo(() => computeInitialVisibleWidgetIds(getButtons()));
   const [visibleIds, setVisibleIds] = createSignal<Set<string>>(initialVisible());
   const [slotOverrides, setSlotOverrides] = createSignal<Record<string, SequenceSlot>>({});
   const [chainedAnswers, setChainedAnswers] = createSignal<Record<string, Record<string, unknown>>>({});
@@ -164,6 +164,7 @@ export function useFormSequence(
   /** Restores every chain to its initial state (used by the builder preview). */
   const resetAll = () => {
     const all = (getButtons() || []).map((b) => b.id);
+    copyCache.clear();
     setVisibleIds(initialVisible());
     setSlotOverrides({});
     setChainedAnswers({});

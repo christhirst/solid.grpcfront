@@ -57,6 +57,45 @@ const IPV4_RE = /^((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(25[0-5]|2[0-4]\d|1\d\
 const HOSTNAME_RE =
   /^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*(:\d{1,5})?$/;
 const ALPHANUMERIC_RE = /^[a-zA-Z0-9_-]+$/;
+const PORT_SUFFIX_RE = /:\d+$/;
+const NUMERIC_DOTS_RE = /^\d+(\.\d+)*$/;
+const OPTIONS_SPLIT_RE = /[\r\n,]+/;
+const EMPTY_LIST: string[] = [];
+
+const MAX_REGEX_CACHE_SIZE = 256;
+const REGEX_CACHE = new Map<string, RegExp | null>();
+
+function getCompiledRegex(pattern: string): RegExp | null {
+  const cached = REGEX_CACHE.get(pattern);
+  if (cached !== undefined) {
+    // Refresh insertion order for bounded LRU eviction.
+    REGEX_CACHE.delete(pattern);
+    REGEX_CACHE.set(pattern, cached);
+    return cached;
+  }
+  let compiled: RegExp | null;
+  try {
+    compiled = new RegExp(pattern);
+  } catch {
+    compiled = null;
+  }
+  if (REGEX_CACHE.size >= MAX_REGEX_CACHE_SIZE) {
+    const oldestKey = REGEX_CACHE.keys().next().value;
+    if (oldestKey !== undefined) REGEX_CACHE.delete(oldestKey);
+  }
+  REGEX_CACHE.set(pattern, compiled);
+  return compiled;
+}
+
+function parseAllowedOptions(options?: string): string[] {
+  if (!options) return EMPTY_LIST;
+  const out: string[] = [];
+  for (const part of options.split(OPTIONS_SPLIT_RE)) {
+    const trimmed = part.trim();
+    if (trimmed) out.push(trimmed);
+  }
+  return out;
+}
 
 function parseBound(raw: unknown): number | undefined {
   if (raw === undefined || raw === null) return undefined;
@@ -142,15 +181,17 @@ function validatePresetOrRegex(
       if (!DATE_RE.test(val)) {
         return fail(`${label} must be a valid date (YYYY-MM-DD).`);
       }
-      const [y, m, d] = val.split("-").map(Number);
+      const y = Number(val.slice(0, 4));
+      const m = Number(val.slice(5, 7));
+      const d = Number(val.slice(8, 10));
       const dt = new Date(Date.UTC(y, m - 1, d));
       const isCalendarValid =
         dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
       return isCalendarValid ? { valid: true } : fail(`${label} must be a valid date (YYYY-MM-DD).`);
     }
     case "ipv4_host": {
-      const hostPart = val.replace(/:\d+$/, "");
-      if (/^\d+(\.\d+)*$/.test(hostPart)) {
+      const hostPart = val.replace(PORT_SUFFIX_RE, "");
+      if (NUMERIC_DOTS_RE.test(hostPart)) {
         return IPV4_RE.test(val)
           ? { valid: true }
           : fail(`${label} must be a valid IPv4 address or hostname.`);
@@ -173,14 +214,13 @@ function validatePresetOrRegex(
     case "regex": {
       const trimmedPattern = pattern?.trim();
       if (!trimmedPattern) return { valid: true };
-      try {
-        const re = new RegExp(trimmedPattern);
-        return re.test(val)
-          ? { valid: true }
-          : fail(`${label} does not match required pattern (${trimmedPattern}).`);
-      } catch {
+      const re = getCompiledRegex(trimmedPattern);
+      if (!re) {
         return fail(`${label} has an invalid regex pattern (${trimmedPattern}).`);
       }
+      return re.test(val)
+        ? { valid: true }
+        : fail(`${label} does not match required pattern (${trimmedPattern}).`);
     }
     default:
       return { valid: true };
@@ -215,7 +255,7 @@ export function validateFormFieldValue(
   const isRating = config.type === "rating";
   const isList = config.type === "list" || isCheckboxGroup;
   const isNumber = config.type === "number" || isRating;
-  const items = isList ? parseListFieldValue(rawValue) : [];
+  const items = isList ? parseListFieldValue(rawValue) : EMPTY_LIST;
   const isEmpty = isList
     ? items.length === 0
     : rawValue === undefined || rawValue === null || String(rawValue).trim() === "";
@@ -240,8 +280,11 @@ export function validateFormFieldValue(
       return fail(`${label} must be a valid number.`);
     }
     const lowerBound = hasMin ? min : isRating ? 1 : undefined;
-    const rawRatingMax = parseBound(config.ratingMax);
-    const upperBound = hasMax ? max : isRating ? (rawRatingMax && rawRatingMax > 0 ? rawRatingMax : 5) : undefined;
+    let upperBound = max;
+    if (!hasMax && isRating) {
+      const rawRatingMax = parseBound(config.ratingMax);
+      upperBound = rawRatingMax && rawRatingMax > 0 ? rawRatingMax : 5;
+    }
     if (lowerBound !== undefined && num < lowerBound) {
       return fail(`${label} must be at least ${lowerBound}.`);
     }
@@ -261,13 +304,9 @@ export function validateFormFieldValue(
     if (hasMax && items.length > max) {
       return fail(`${label} must contain at most ${max} item(s).`);
     }
-    if (isCheckboxGroup && config.options?.trim()) {
-      const allowed = config.options
-        .split(/[\r\n,]+/)
-        .map((o) => o.trim())
-        .filter(Boolean);
-      const invalid = items.find((item) => !allowed.includes(item));
-      if (allowed.length > 0 && invalid !== undefined) {
+    if (isCheckboxGroup && config.options) {
+      const allowed = parseAllowedOptions(config.options);
+      if (allowed.length > 0 && items.some((item) => !allowed.includes(item))) {
         return fail(`${label} must only contain: ${allowed.join(", ")}.`);
       }
     }
@@ -279,11 +318,8 @@ export function validateFormFieldValue(
   }
 
   const str = String(rawValue).trim();
-  if ((config.type === "select" || config.type === "radio") && config.options?.trim()) {
-    const allowed = config.options
-      .split(/[\r\n,]+/)
-      .map((o) => o.trim())
-      .filter(Boolean);
+  if ((config.type === "select" || config.type === "radio") && config.options) {
+    const allowed = parseAllowedOptions(config.options);
     if (allowed.length > 0 && !allowed.includes(str)) {
       return fail(`${label} must be one of: ${allowed.join(", ")}.`);
     }

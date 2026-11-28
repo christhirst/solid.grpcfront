@@ -25,7 +25,7 @@ export function hexToRgba(hex: string, alpha: number): string {
   if (!hex || typeof hex !== "string") return `rgba(99, 102, 241, ${alpha})`;
   let clean = hex.replace("#", "").trim();
   if (clean.length === 3) {
-    clean = clean.split("").map((c) => c + c).join("");
+    clean = `${clean[0]}${clean[0]}${clean[1]}${clean[1]}${clean[2]}${clean[2]}`;
   }
   if (clean.length !== 6) return `rgba(99, 102, 241, ${alpha})`;
   const r = parseInt(clean.substring(0, 2), 16);
@@ -71,23 +71,31 @@ export function effectiveChartType(
 ): string {
   if (chartType === "multi") return "multi";
   if (Array.isArray(chartSeries) && chartSeries.length > 0) {
-    const hasMultipleWorkflows = chartSeries.some(
-      (s) => typeof s.workflowId === "string" && s.workflowId.trim() !== "",
-    );
-    const types = new Set(chartSeries.map((s) => s.type));
-    const hasAdvancedTypes = chartSeries.some(
-      (s) =>
+    let hasMultipleWorkflows = false;
+    let hasAdvancedTypes = false;
+    let hasBar = false;
+    let hasLine = false;
+
+    for (let i = 0; i < chartSeries.length; i++) {
+      const s = chartSeries[i];
+      if (typeof s.workflowId === "string" && s.workflowId.trim() !== "") {
+        hasMultipleWorkflows = true;
+      }
+      if (
         s.type === "scatter" ||
         s.type === "bubble" ||
         s.type === "density" ||
-        s.type === "area",
-    );
-    if (
-      hasMultipleWorkflows ||
-      hasAdvancedTypes ||
-      (types.has("bar") && types.has("line"))
-    ) {
-      return "multi";
+        s.type === "area"
+      ) {
+        hasAdvancedTypes = true;
+      } else if (s.type === "bar") {
+        hasBar = true;
+      } else if (s.type === "line") {
+        hasLine = true;
+      }
+      if (hasMultipleWorkflows || hasAdvancedTypes || (hasBar && hasLine)) {
+        return "multi";
+      }
     }
   }
   return chartType || "bar";
@@ -343,13 +351,26 @@ export function buildMultiChartData(
   const hasStack = configuredSeries.some((s) => s.type === "area");
   let hasDensity = false;
 
+  const rowsCache = new Map<string, any[]>();
+  const getSourceRows = (sKey: string): any[] => {
+    let cached = rowsCache.get(sKey);
+    if (!cached) {
+      cached = normalizeDataArray(sourceMap[sKey] || sourceMap[defaultSourceKey] || []);
+      rowsCache.set(sKey, cached);
+    }
+    return cached;
+  };
+
   // Build union of X labels across all non-density sources preserving appearance order
   const labelSet = new Set<string>();
-  for (const series of configuredSeries) {
+  const resolvedXKeys: Array<string | undefined> = new Array(configuredSeries.length);
+  for (let i = 0; i < configuredSeries.length; i++) {
+    const series = configuredSeries[i];
     if (series.type === "density") continue;
     const sKey = (series.workflowId && series.workflowId.trim()) || defaultSourceKey;
-    const rows = normalizeDataArray(sourceMap[sKey] || sourceMap[defaultSourceKey] || []);
+    const rows = getSourceRows(sKey);
     const effX = series.xKey || xKey || inferXKey(rows);
+    resolvedXKeys[i] = effX;
     rows.forEach((row, idx) => {
       const lbl =
         row && typeof row === "object" && effX
@@ -365,7 +386,7 @@ export function buildMultiChartData(
     let maxLen = 0;
     for (const series of configuredSeries) {
       const sKey = (series.workflowId && series.workflowId.trim()) || defaultSourceKey;
-      const rows = normalizeDataArray(sourceMap[sKey] || sourceMap[defaultSourceKey] || []);
+      const rows = getSourceRows(sKey);
       if (rows.length > maxLen) maxLen = rows.length;
     }
     labels = Array.from({ length: maxLen }, (_, i) => String(i + 1));
@@ -375,8 +396,8 @@ export function buildMultiChartData(
 
   configuredSeries.forEach((series, index) => {
     const sKey = (series.workflowId && series.workflowId.trim()) || defaultSourceKey;
-    const rows = normalizeDataArray(sourceMap[sKey] || sourceMap[defaultSourceKey] || []);
-    const effX = series.xKey || xKey || inferXKey(rows);
+    const rows = getSourceRows(sKey);
+    const effX = resolvedXKeys[index] ?? (series.xKey || xKey || inferXKey(rows));
     const color = series.color || SERIES_COLORS[index % SERIES_COLORS.length];
     const axis: "y" | "y1" = series.axis === "right" ? "y1" : "y";
     const label = (typeof series.label === "string" ? series.label.trim() : "") || series.yKey;

@@ -65,7 +65,7 @@ export function DashboardSurveyWidget(props: DashboardSurveyWidgetProps) {
   const cfg = createMemo<SurveyConfig>(() => props.btn.surveyConfig || { steps: EMPTY_STEPS });
   const steps = createMemo<SurveyStep[]>(() => cfg().steps || EMPTY_STEPS);
   const allFields = createMemo<FormField[]>(() => steps().flatMap((s) => s.fields || []));
-  const theme = () => getWidgetTheme(props.effective?.color || props.btn.color);
+  const theme = createMemo(() => getWidgetTheme(props.effective?.color || props.btn.color));
 
   const [surveyForm, { Form, Field }] = createForm<Record<string, any>>({
     initialValues: buildSurveyInitialValues(steps()),
@@ -85,20 +85,11 @@ export function DashboardSurveyWidget(props: DashboardSurveyWidgetProps) {
   let cancelPoll: (() => void) | undefined;
   onCleanup(() => cancelPoll?.());
 
-  const currentIndex = () => {
+  const currentIndex = createMemo(() => {
     const last = stepHistory()[stepHistory().length - 1] ?? 0;
     return Math.min(Math.max(last, 0), Math.max(steps().length - 1, 0));
-  };
-  const currentStep = () => steps()[currentIndex()];
-  const isLastStep = () => resolveNextSurveyStep(steps(), currentIndex(), normalizedAll()).type === "complete";
-  const canGoBack = () => cfg().allowBack !== false && stepHistory().length > 1 && !submitting();
-  const progressPct = () => {
-    if (completed()) return 100;
-    const total = Math.max(steps().length, 1);
-    return Math.round((Math.min(stepHistory().length, total) / total) * 100);
-  };
-  const hasOutput = () =>
-    !!(props.btn.showOutput || (props.btn.outputConfig && props.btn.outputConfig.length > 0));
+  });
+  const currentStep = createMemo(() => steps()[currentIndex()]);
 
   const readAllRaw = (): Record<string, unknown> => {
     const current = getValues(surveyForm, { shouldActive: false }) as Record<string, unknown>;
@@ -109,7 +100,18 @@ export function DashboardSurveyWidget(props: DashboardSurveyWidgetProps) {
     }
     return merged;
   };
-  const normalizedAll = () => normalizeSurveyStepAnswers(allFields(), readAllRaw());
+  const normalizedAll = createMemo(() => normalizeSurveyStepAnswers(allFields(), readAllRaw()));
+  const isLastStep = createMemo(
+    () => resolveNextSurveyStep(steps(), currentIndex(), normalizedAll()).type === "complete"
+  );
+  const canGoBack = () => cfg().allowBack !== false && stepHistory().length > 1 && !submitting();
+  const progressPct = () => {
+    if (completed()) return 100;
+    const total = Math.max(steps().length, 1);
+    return Math.round((Math.min(stepHistory().length, total) / total) * 100);
+  };
+  const hasOutput = () =>
+    !!(props.btn.showOutput || (props.btn.outputConfig && props.btn.outputConfig.length > 0));
 
   const handleAdvance = async () => {
     if (submitting()) return;
@@ -288,26 +290,27 @@ export function DashboardSurveyWidget(props: DashboardSurveyWidgetProps) {
 
             <div class="space-y-4">
               <For each={currentStep()?.fields || []}>
-                {(f) => (
-                  <Field
-                    name={f.name as any}
-                    type={fieldModularType(f) as any}
-                    validate={createModularFieldValidator(f) as any}
-                    keepState={true}
-                  >
-                    {(field: any, fprops: any) => {
-                      const options = () => parseOptionsList(f.options);
-                      const borderCls = () =>
-                        field.error
-                          ? "border-red-500/80 focus:border-red-500 focus:ring-red-500/50"
-                          : "border-[#2a2a3a] focus:border-purple-500 focus:ring-purple-500/50";
-                      const pick = (value: unknown) => {
-                        setValue(surveyForm as any, f.name, value as any, { shouldTouched: true });
-                        void validate(surveyForm as any, f.name as any, { shouldFocus: false });
-                      };
-                      const badge = () => formatValidatorBadge(f);
-                      return (
-                        <div class="space-y-1.5">
+                {(f) => {
+                  const options = createMemo(() => parseOptionsList(f.options));
+                  const badge = createMemo(() => formatValidatorBadge(f));
+                  return (
+                    <Field
+                      name={f.name as any}
+                      type={fieldModularType(f) as any}
+                      validate={createModularFieldValidator(f) as any}
+                      keepState={true}
+                    >
+                      {(field: any, fprops: any) => {
+                        const borderCls = () =>
+                          field.error
+                            ? "border-red-500/80 focus:border-red-500 focus:ring-red-500/50"
+                            : "border-[#2a2a3a] focus:border-purple-500 focus:ring-purple-500/50";
+                        const pick = (value: unknown) => {
+                          setValue(surveyForm as any, f.name, value as any, { shouldTouched: true });
+                          void validate(surveyForm as any, f.name as any, { shouldFocus: false });
+                        };
+                        return (
+                          <div class="space-y-1.5">
                           <div class="flex items-center justify-between gap-2">
                             <label class="block text-xs font-bold text-[#c4c4d4]">
                               {f.label || f.name}
@@ -495,10 +498,11 @@ export function DashboardSurveyWidget(props: DashboardSurveyWidgetProps) {
                             </p>
                           </Show>
                         </div>
-                      );
-                    }}
-                  </Field>
-                )}
+                        );
+                      }}
+                    </Field>
+                  );
+                }}
               </For>
             </div>
 

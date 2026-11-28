@@ -454,6 +454,13 @@ export function formatGroupClaim(group: string, rights: GroupRight[] | string): 
   return `${normGroup}:(${sorted.join(",")})`;
 }
 
+const SOURCE_PRIORITY: Record<GroupSource, number> = {
+  db: 4,
+  jwt: 3,
+  session: 2,
+  tagged: 1,
+};
+
 /**
  * Merge multiple raw group claims (from JWT, session, and tagged resources) by normalized group name.
  * Priority of source label: "jwt" > "session" > "tagged".
@@ -468,13 +475,6 @@ export function mergeGroupGrants(
     string,
     { rights: Set<GroupRight>; source: GroupSource; rawList: string[] }
   >();
-
-  const sourcePriority: Record<GroupSource, number> = {
-    db: 4,
-    jwt: 3,
-    session: 2,
-    tagged: 1,
-  };
 
   for (const item of claimsBySource) {
     const parsed = parseGroupClaim(item.raw, item.source);
@@ -496,7 +496,7 @@ export function mergeGroupGrants(
       });
     } else {
       for (const r of parsed.rights) existing.rights.add(r);
-      if (sourcePriority[parsed.source] > sourcePriority[existing.source]) {
+      if (SOURCE_PRIORITY[parsed.source] > SOURCE_PRIORITY[existing.source]) {
         existing.source = parsed.source;
       }
       if (!existing.rawList.includes(parsed.raw)) {
@@ -1175,6 +1175,13 @@ export function canCreateGroupNamespace(
   };
 }
 
+// Filter out default noisy Keycloak internal roles
+const IGNORED_OIDC_ROLES = new Set([
+  "offline_access",
+  "uma_authorization",
+  "default-roles-master",
+]);
+
 /**
  * Extract group/role claim strings from an OIDC profile or decoded JWT payload (Keycloak & FerrisKey compatible).
  */
@@ -1227,13 +1234,6 @@ export function extractClaimsFromOidcPayload(
     }
   }
 
-  // Filter out default noisy Keycloak internal roles
-  const IGNORED_OIDC_ROLES = new Set([
-    "offline_access",
-    "uma_authorization",
-    "default-roles-master",
-  ]);
-
   const seen = new Set<string>();
   const cleaned: string[] = [];
   for (const c of rawClaims) {
@@ -1250,22 +1250,36 @@ export function extractClaimsFromOidcPayload(
   return cleaned;
 }
 
-/**
- * Safely decode the JSON header of a JWT string (e.g. { alg: "RS256", typ: "JWT", kid: "..." }).
- */
-export function decodeJwtHeaderSafe(jwtString?: string): Record<string, any> | null {
-  if (!jwtString || typeof jwtString !== "string") return null;
-  const parts = jwtString.split(".");
-  if (parts.length !== 3) return null;
+/** Decode a single base64url-encoded JWT JSON segment safely. */
+function decodeJwtSegment(segment: string): Record<string, any> | null {
+  if (!segment) return null;
   try {
-    const base64 = parts[0].replace(/-/g, "+").replace(/_/g, "/");
-    const padded = base64 + "=".repeat((4 - (base64.length % 4)) % 4);
-    const json = Buffer.from(padded, "base64").toString("utf-8");
+    const json = Buffer.from(segment, "base64url").toString("utf-8");
     const parsed = JSON.parse(json);
     return parsed && typeof parsed === "object" ? parsed : null;
   } catch {
     return null;
   }
+}
+
+/** Extract and decode either header (0) or payload (1) from a 3-part JWT without splitting into an array. */
+function decodeJwtPart(jwtString: string | undefined, partIndex: 0 | 1): Record<string, any> | null {
+  if (!jwtString || typeof jwtString !== "string") return null;
+  const firstDot = jwtString.indexOf(".");
+  if (firstDot === -1) return null;
+  const secondDot = jwtString.indexOf(".", firstDot + 1);
+  if (secondDot === -1 || jwtString.indexOf(".", secondDot + 1) !== -1) return null;
+  const segment = partIndex === 0
+    ? jwtString.slice(0, firstDot)
+    : jwtString.slice(firstDot + 1, secondDot);
+  return decodeJwtSegment(segment);
+}
+
+/**
+ * Safely decode the JSON header of a JWT string (e.g. { alg: "RS256", typ: "JWT", kid: "..." }).
+ */
+export function decodeJwtHeaderSafe(jwtString?: string): Record<string, any> | null {
+  return decodeJwtPart(jwtString, 0);
 }
 
 /**
@@ -1290,18 +1304,7 @@ export function formatJwtTimestamp(epochSeconds?: unknown): string {
  * claims from the already-verified OIDC token response in the NextAuth/SolidAuth jwt callback).
  */
 export function decodeJwtPayloadSafe(jwtString?: string): Record<string, any> | null {
-  if (!jwtString || typeof jwtString !== "string") return null;
-  const parts = jwtString.split(".");
-  if (parts.length !== 3) return null;
-  try {
-    const base64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
-    const padded = base64 + "=".repeat((4 - (base64.length % 4)) % 4);
-    const json = Buffer.from(padded, "base64").toString("utf-8");
-    const parsed = JSON.parse(json);
-    return parsed && typeof parsed === "object" ? parsed : null;
-  } catch {
-    return null;
-  }
+  return decodeJwtPart(jwtString, 1);
 }
 
 export interface WorkflowUserContext {

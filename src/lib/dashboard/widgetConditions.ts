@@ -7,6 +7,19 @@ import type {
   WidgetConfig,
 } from "./widgetTypes";
 
+const MAX_WILDCARD_CACHE = 256;
+const wildcardRegexCache = new Map<string, RegExp>();
+
+const WILDCARD_ESCAPE_RE = /[.+^${}()|[\]\\]/g;
+const WILDCARD_STAR_RE = /\*/g;
+const WILDCARD_QMARK_RE = /\?/g;
+const SUBPATH_BRACKET_RE = /\[(\w+)\]/g;
+const SUBPATH_LEADING_DOT_RE = /^\./;
+const LEADING_INDEX_RE = /^(\d+)(?:\.(.*))?$/;
+const SUFFIX_INDEX_RE = /^(.*?)\.(\d+)$/;
+const BRACKET_TRIM_RE = /^\{\{\s*|\s*\}\}$/g;
+const STEP_PATH_RE = /^steps\.([^.]+)(?:\.response)?(?:\.(.+))?$/;
+
 /** Match a text against a wildcard pattern supporting * (any sequence) and ? (single char). */
 export function matchWildcard(pattern: string, text: string, caseInsensitive = true): boolean {
   if (pattern === "*") return true;
@@ -15,39 +28,60 @@ export function matchWildcard(pattern: string, text: string, caseInsensitive = t
       ? text.toLowerCase() === pattern.toLowerCase()
       : text === pattern;
   }
-  const escaped = pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&");
-  const regexString = "^" + escaped.replace(/\*/g, ".*").replace(/\?/g, ".") + "$";
-  const regex = new RegExp(regexString, caseInsensitive ? "i" : "");
+  const cacheKey = `${caseInsensitive ? "i" : ""}:${pattern}`;
+  let regex = wildcardRegexCache.get(cacheKey);
+  if (!regex) {
+    const escaped = pattern.replace(WILDCARD_ESCAPE_RE, "\\$&");
+    const regexString =
+      "^" + escaped.replace(WILDCARD_STAR_RE, ".*").replace(WILDCARD_QMARK_RE, ".") + "$";
+    regex = new RegExp(regexString, caseInsensitive ? "i" : "");
+    if (wildcardRegexCache.size >= MAX_WILDCARD_CACHE) {
+      const oldestKey = wildcardRegexCache.keys().next().value;
+      if (oldestKey !== undefined) {
+        wildcardRegexCache.delete(oldestKey);
+      }
+    }
+    wildcardRegexCache.set(cacheKey, regex);
+  }
   return regex.test(text);
+}
+
+/** Filter nullish/empty entries from an array and unwrap single-element arrays. */
+function unwrapFilteredArray(arr: any[]): any {
+  const filtered = arr.filter((v) => v !== undefined && v !== null && v !== "");
+  return filtered.length === 1 ? filtered[0] : filtered;
 }
 
 /** Recursively resolve a subPath from an object or envelope (e.g. data.data arrays). */
 export function resolveSubPath(obj: any, subPath: string): any {
   if (obj === null || obj === undefined) return undefined;
-  const normalized = subPath.replace(/\[(\w+)\]/g, ".$1").replace(/^\./, "");
+  const normalized = subPath
+    .replace(SUBPATH_BRACKET_RE, ".$1")
+    .replace(SUBPATH_LEADING_DOT_RE, "");
+  const hasNormalizedDiff = normalized !== subPath;
 
   // 1. Direct lodash get (supports foo.bar, data.0.email, etc.)
-  const direct = get(obj, subPath) ?? get(obj, normalized);
+  let direct = get(obj, subPath);
+  if (direct == null && hasNormalizedDiff) {
+    direct = get(obj, normalized);
+  }
   if (direct !== undefined) {
-    if (Array.isArray(direct)) {
-      const filtered = direct.filter((v) => v !== undefined && v !== null && v !== "");
-      return filtered.length === 1 ? filtered[0] : filtered;
-    }
-    return direct;
+    return Array.isArray(direct) ? unwrapFilteredArray(direct) : direct;
   }
 
   // 2. Check inside data or data.data envelope directly
-  const inData =
-    get(obj, `data.${normalized}`) ??
-    get(obj, `data.data.${normalized}`) ??
-    get(obj, `data.${subPath}`) ??
-    get(obj, `data.data.${subPath}`);
-  if (inData !== undefined) {
-    if (Array.isArray(inData)) {
-      const filtered = inData.filter((v) => v !== undefined && v !== null && v !== "");
-      return filtered.length === 1 ? filtered[0] : filtered;
+  let inData = get(obj, `data.${normalized}`);
+  if (inData == null) {
+    inData = get(obj, `data.data.${normalized}`);
+  }
+  if (inData == null && hasNormalizedDiff) {
+    inData = get(obj, `data.${subPath}`);
+    if (inData == null) {
+      inData = get(obj, `data.data.${subPath}`);
     }
-    return inData;
+  }
+  if (inData !== undefined) {
+    return Array.isArray(inData) ? unwrapFilteredArray(inData) : inData;
   }
 
   // 3. If obj or obj.data is an array, support mapping or indexing
@@ -62,7 +96,7 @@ export function resolveSubPath(obj: any, subPath: string): any {
 
   if (arr) {
     // Check if normalized path starts with an array index e.g. "0.email" or "0"
-    const indexMatch = normalized.match(/^(\d+)(?:\.(.*))?$/);
+    const indexMatch = normalized.match(LEADING_INDEX_RE);
     if (indexMatch) {
       const idx = parseInt(indexMatch[1], 10);
       const rest = indexMatch[2];
@@ -74,20 +108,32 @@ export function resolveSubPath(obj: any, subPath: string): any {
     }
 
     // Check if normalized path ends with an index e.g. "email.0"
-    const suffixIndexMatch = normalized.match(/^(.*?)\.(\d+)$/);
+    const suffixIndexMatch = normalized.match(SUFFIX_INDEX_RE);
     if (suffixIndexMatch) {
       const prop = suffixIndexMatch[1];
       const idx = parseInt(suffixIndexMatch[2], 10);
-      const items = arr
-        .map((item) => get(item, prop))
-        .filter((v) => v !== undefined && v !== null && v !== "");
-      if (items[idx] !== undefined) return items[idx];
+      let count = 0;
+      for (let i = 0; i < arr.length; i++) {
+        const v = get(arr[i], prop);
+        if (v !== undefined && v !== null && v !== "") {
+          if (count === idx) return v;
+          count++;
+        }
+      }
     }
 
     // Map subPath across all array items
-    const items = arr
-      .map((item) => get(item, normalized) ?? get(item, subPath))
-      .filter((v) => v !== undefined && v !== null && v !== "");
+    const items: any[] = [];
+    for (let i = 0; i < arr.length; i++) {
+      const item = arr[i];
+      let v = get(item, normalized);
+      if (v == null && hasNormalizedDiff) {
+        v = get(item, subPath);
+      }
+      if (v !== undefined && v !== null && v !== "") {
+        items.push(v);
+      }
+    }
     if (items.length > 0) {
       return items.length === 1 ? items[0] : items;
     }
@@ -99,7 +145,7 @@ export function resolveSubPath(obj: any, subPath: string): any {
 /** Fetch a value from an object by dot-separated path. Empty path returns the root. */
 export function getValueAtPath(data: unknown, path?: string): unknown {
   if (!path || path.trim() === "") return data;
-  const clean = path.replace(/^\{\{\s*|\s*\}\}$/g, "").trim();
+  const clean = path.replace(BRACKET_TRIM_RE, "").trim();
   if (!clean) return data;
   if (data === null || data === undefined) return undefined;
 
@@ -109,7 +155,7 @@ export function getValueAtPath(data: unknown, path?: string): unknown {
   }
 
   // 1. If path explicitly targets a step, evaluate step directly first
-  const stepMatch = clean.match(/^steps\.([^.]+)(?:\.response)?(?:\.(.+))?$/);
+  const stepMatch = clean.match(STEP_PATH_RE);
   if (stepMatch) {
     const stepId = stepMatch[1];
     const subPath = stepMatch[2];
@@ -124,11 +170,7 @@ export function getValueAtPath(data: unknown, path?: string): unknown {
   // 2. Direct lookup by clean path
   const direct = get(data, clean);
   if (direct !== undefined) {
-    if (Array.isArray(direct)) {
-      const filtered = direct.filter((v) => v !== undefined && v !== null && v !== "");
-      return filtered.length === 1 ? filtered[0] : filtered;
-    }
-    return direct;
+    return Array.isArray(direct) ? unwrapFilteredArray(direct) : direct;
   }
 
   // 3. Fallback to variables or response/data envelopes
@@ -320,7 +362,13 @@ export function applyWidgetConditions(
 /** Extract the outcome data to evaluate conditions against from run logs. */
 export function extractRunOutcome(logs: any[]): unknown {
   if (!Array.isArray(logs) || logs.length === 0) return undefined;
-  const last = [...logs].reverse().find((log) => log.status === "success");
+  let last: any;
+  for (let i = logs.length - 1; i >= 0; i--) {
+    if (logs[i].status === "success") {
+      last = logs[i];
+      break;
+    }
+  }
   if (!last) return undefined;
   const raw = last.response ?? last.meta ?? undefined;
   const vars = (last as any).variables || {};
