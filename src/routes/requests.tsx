@@ -2,6 +2,7 @@ import { createSignal, createEffect, Show, For, Index, onMount } from "solid-js"
 import { createClientResource } from "~/lib/clientResource";
 import { isServer } from "solid-js/web";
 import { parseProtoContent, generateSkeleton, type ParsedProto, type ProtoMethod } from "~/lib/protoParser";
+import { downloadSvgString, exportChartJsToSvg, sanitizeSvgFilename } from "~/lib/svgExport";
 import { Line } from "solid-chartjs";
 import {
   Chart,
@@ -124,6 +125,7 @@ export default function RequestsClient() {
   const [activeTab, setActiveTab] = createSignal<"response" | "history" | "chart" | "table">("response");
 
   // Chart state
+  let requestsChartContainerRef!: HTMLDivElement;
   const [chartDataPath, setChartDataPath] = createSignal("");
   const [chartXKey, setChartXKey] = createSignal("");
   const [chartYKey, setChartYKey] = createSignal("");
@@ -1243,7 +1245,30 @@ export default function RequestsClient() {
                       </div>
                     }
                   >
-                    <div class="p-4 bg-[#12121a] rounded-xl border border-[#1e1e2e] h-[400px]">
+                    <div class="relative p-4 bg-[#12121a] rounded-xl border border-[#1e1e2e] h-[400px]" ref={(el) => { (requestsChartContainerRef = el); }}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const canvas = requestsChartContainerRef?.querySelector("canvas");
+                          const chart = canvas ? Chart.getChart(canvas) : undefined;
+                          if (!chart) return;
+                          const svg = exportChartJsToSvg(chart, {
+                            backgroundColor: "#12121a",
+                            title: selectedMethod() || "Request Chart",
+                          });
+                          downloadSvgString(svg, sanitizeSvgFilename(selectedMethod() || "request-chart"));
+                        }}
+                        class="absolute top-2.5 right-2.5 z-10 px-2 py-1 rounded-lg bg-[#181824]/90 hover:bg-[#252538] text-[#c8c8d8] hover:text-white border border-[#2a2a3a] text-[10px] font-semibold flex items-center gap-1 shadow-md transition-colors"
+                        title="Export chart as vector SVG"
+                        aria-label="Export SVG"
+                      >
+                        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                          <polyline points="7 10 12 15 17 10" />
+                          <line x1="12" y1="15" x2="12" y2="3" />
+                        </svg>
+                        <span>SVG</span>
+                      </button>
                       {/* @ts-ignore */}
                       <Line
                         data={parsedChartData() as any}

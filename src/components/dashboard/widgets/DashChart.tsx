@@ -24,6 +24,7 @@ import get from "lodash.get";
 import { buildMultiChartData, effectiveChartType } from "~/lib/dashboard/chartSeries";
 import type { ChartSeriesConfig } from "~/lib/dashboard/widgetTypes";
 import { getChartThemeColors, subscribeToThemeChanges } from "~/lib/theme";
+import { downloadSvgString, exportChartJsToSvg, sanitizeSvgFilename } from "~/lib/svgExport";
 import { DashTimeline } from "./DashTimeline";
 import { inferChartKeys, normalizeDataArray, valueToLabel, valueToNumber } from "./dataHelpers";
 
@@ -126,9 +127,11 @@ export interface DashChartProps {
   height?: string;
   accentColor?: "purple" | "blue";
   emptySeriesHint?: string;
+  title?: string;
 }
 
 export function DashChart(props: DashChartProps) {
+  let containerRef!: HTMLDivElement;
   const normalizedData = createMemo(() => normalizeDataArray(props.data));
   const effType = createMemo(() => effectiveChartType(props.chartType, props.chartSeries));
   const isMixedChart = createMemo(
@@ -449,11 +452,46 @@ export function DashChart(props: DashChartProps) {
     };
   });
 
+  const handleExportSvg = () => {
+    if (isServer || !containerRef) return;
+    const canvas = containerRef.querySelector("canvas");
+    const chart = canvas ? Chart.getChart(canvas) : undefined;
+    if (!chart) return;
+    const svg = exportChartJsToSvg(chart, {
+      backgroundColor: "#101015",
+      title: props.title,
+    });
+    downloadSvgString(svg, sanitizeSvgFilename(props.title || `${effType()}-chart`));
+  };
+
+  const canExportChartSvg = () =>
+    effType() !== "timeline" &&
+    hasChartData() &&
+    (!effType().startsWith("choropleth") || Boolean(geoFeatures())) &&
+    (!isMixedChart() || Boolean(multiData()?.datasets.length));
+
   return (
     <div
-      class="bg-[#101015] p-3 rounded border border-[#2a2a3a]/50"
+      ref={containerRef}
+      class="relative bg-[#101015] p-3 rounded border border-[#2a2a3a]/50"
       style={effType() === "timeline" ? "" : `height:${props.height || "250px"}`}
     >
+      <Show when={canExportChartSvg()}>
+        <button
+          type="button"
+          onClick={handleExportSvg}
+          class="absolute top-2 right-2 z-10 px-2 py-1 rounded-lg bg-[#181824]/90 hover:bg-[#252538] text-[#c8c8d8] hover:text-white border border-[#2a2a3a] text-[10px] font-semibold flex items-center gap-1 shadow-md transition-colors"
+          title="Export chart as vector SVG"
+          aria-label="Export SVG"
+        >
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+            <polyline points="7 10 12 15 17 10" />
+            <line x1="12" y1="15" x2="12" y2="3" />
+          </svg>
+          <span>SVG</span>
+        </button>
+      </Show>
       <Show
         when={effType() === "timeline"}
         fallback={
@@ -486,7 +524,7 @@ export function DashChart(props: DashChartProps) {
           </Show>
         }
       >
-        <DashTimeline data={props.data} xKey={props.xKey} yKey={props.yKey} height={props.height} />
+        <DashTimeline data={props.data} xKey={props.xKey} yKey={props.yKey} height={props.height} title={props.title} />
       </Show>
     </div>
   );

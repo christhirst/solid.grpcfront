@@ -23,6 +23,7 @@ import { DashTable } from "~/components/dashboard/widgets/DashTable";
 
 const DashChart = lazy(() => import("~/components/dashboard/widgets/DashChart"));
 const DashTimeline = lazy(() => import("~/components/dashboard/widgets/DashTimeline"));
+const InfographicWidget = lazy(() => import("~/components/dashboard/InfographicWidget"));
 
 // Safe dot-path getter to avoid CJS interop issues in Vite prod builds
 function get(obj: any, path: string | string[], defValue?: any) {
@@ -4772,6 +4773,7 @@ export default function WorkflowBuilder() {
                                             chartType={log()!.meta?.chartType || step.chartType || "bar"}
                                             accentColor="blue"
                                             height="250px"
+                                            title={step.name || step.id}
                                           />
                                         </Suspense>
                                       }>
@@ -4781,10 +4783,25 @@ export default function WorkflowBuilder() {
                                             xKey={log()!.meta?.xKey || step.xKey}
                                             yKey={log()!.meta?.yKey || step.yKey}
                                             height="250px"
+                                            title={step.name || step.id}
                                           />
                                         </Suspense>
                                       </Show>
                                     </Show>
+                                  </div>
+                                </Show>
+
+                                <Show when={step.type === "infographic"}>
+                                  <div class="flex-1 overflow-hidden flex flex-col">
+                                    <Suspense fallback={<div class="h-[220px] animate-pulse rounded bg-[#101015]" />}>
+                                      <InfographicWidget
+                                        syntax={log()!.meta?.infographicSyntax || step.infographicSyntax}
+                                        data={log()!.response}
+                                        editable={false}
+                                        title={step.name || step.id}
+                                        height="220px"
+                                      />
+                                    </Suspense>
                                   </div>
                                 </Show>
                               </div>

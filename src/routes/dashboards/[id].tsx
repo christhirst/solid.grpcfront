@@ -480,7 +480,7 @@ export default function DashboardBuilder() {
     if (wtype === "infographic") {
       return (
         <ConditionalPreviewWrapper btn={btn} dashboardId={params.id}>
-          <InfographicWidget syntax={btn.infographicSyntax} editable={btn.infographicEditable} />
+          <InfographicWidget syntax={btn.infographicSyntax} editable={btn.infographicEditable} title={btn.label} />
         </ConditionalPreviewWrapper>
       );
     }
@@ -2538,6 +2538,7 @@ function PreviewWidget(props: { btn: any; dashboardId?: string }) {
               chartSeries={props.btn.chartSeries}
               height="200px"
               emptySeriesHint="Add a Y field to at least one series to preview this chart."
+              title={props.btn.label}
             />
           </Suspense>
         </Show>
@@ -2547,12 +2548,13 @@ function PreviewWidget(props: { btn: any; dashboardId?: string }) {
               data={data()}
               xKey={props.btn.xKey || meta().xKey}
               yKey={props.btn.yKey || meta().yKey}
+              title={props.btn.label}
             />
           </Suspense>
         </Show>
         <Show when={kind() === "infographic"}>
           <Suspense>
-            <InfographicWidget syntax={props.btn.infographicSyntax} data={data()} editable={props.btn.infographicEditable} />
+            <InfographicWidget syntax={props.btn.infographicSyntax} data={data()} editable={props.btn.infographicEditable} title={props.btn.label} />
           </Suspense>
         </Show>
       </Show>

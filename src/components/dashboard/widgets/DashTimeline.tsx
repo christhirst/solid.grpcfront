@@ -2,6 +2,7 @@ import { createMemo, onCleanup, onMount } from "solid-js";
 import { isServer } from "solid-js/web";
 import get from "lodash.get";
 import { getTimelineThemeColors, subscribeToThemeChanges } from "~/lib/theme";
+import { buildTimelineSvg, downloadSvgString, sanitizeSvgFilename } from "~/lib/svgExport";
 import { normalizeDataArray } from "./dataHelpers";
 
 const TIMELINE_IMPORTANCE_COLOR: Record<number, string> = {
@@ -17,6 +18,7 @@ export interface DashTimelineProps {
   xKey?: string;
   yKey?: string;
   height?: string;
+  title?: string;
 }
 
 export function DashTimeline(props: DashTimelineProps) {
@@ -191,10 +193,41 @@ export function DashTimeline(props: DashTimelineProps) {
     });
   });
 
+  const handleExportSvg = (e: MouseEvent) => {
+    e.stopPropagation();
+    const themeColors = getTimelineThemeColors();
+    const svg = buildTimelineSvg(events(), {
+      title: props.title,
+      panelColor: themeColors.panel,
+      borderColor: themeColors.border,
+      textColor: themeColors.text,
+      mutedColor: themeColors.muted,
+      tickColor: themeColors.tick,
+      hintColor: themeColors.hint,
+    });
+    downloadSvgString(svg, sanitizeSvgFilename(props.title || "timeline"));
+  };
+
   return (
     <div
       style={`position:relative;height:${props.height || "300px"};background:var(--theme-chart-canvas);border-radius:10px;overflow:hidden;border:1px solid var(--theme-timeline-border)`}
     >
+      <button
+        type="button"
+        onMouseDown={(e) => e.stopPropagation()}
+        onClick={handleExportSvg}
+        class="px-2 py-1 rounded-lg bg-[#181824]/90 hover:bg-[#252538] text-[#c8c8d8] hover:text-white border border-[#2a2a3a] text-[10px] font-semibold flex items-center gap-1 shadow-md transition-colors"
+        style="position:absolute;top:8px;right:10px;z-index:20"
+        title="Export timeline as vector SVG"
+        aria-label="Export SVG"
+      >
+        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+          <polyline points="7 10 12 15 17 10" />
+          <line x1="12" y1="15" x2="12" y2="3" />
+        </svg>
+        <span>SVG</span>
+      </button>
       <div ref={vpRef} style="width:100%;height:100%;overflow:hidden;cursor:grab;position:relative">
         <div ref={canvasRef} class="tl-canvas" style="position:absolute;transform-origin:0 0">
           <div

@@ -5,6 +5,7 @@ import { AreaPlugin, AreaExtensions } from "rete-area-plugin";
 import { ConnectionPlugin, Presets as ConnectionPresets } from "rete-connection-plugin";
 import { SolidPlugin, Presets as SolidPresets, SolidArea2D } from "solid-rete-plugin";
 import { WorkflowStep, getStepCategory, StepCategory } from "~/lib/stepCategories";
+import { buildWorkflowGraphSvg, downloadSvgString, type WorkflowSvgConnection, type WorkflowSvgNode } from "~/lib/svgExport";
 
 const dataSocket = new ClassicPreset.Socket("data");
 
@@ -718,6 +719,67 @@ export default function ReteWorkflowEditor(props: ReteWorkflowEditorProps) {
     }
   };
 
+  const handleExportSvg = () => {
+    if (isServer) return;
+    let svgNodes: WorkflowSvgNode[] = [];
+    let svgConnections: WorkflowSvgConnection[] = [];
+
+    if (editor && area) {
+      const nodes = editor.getNodes();
+      svgNodes = nodes.map((node, idx) => {
+        const view = area?.nodeViews.get(node.id);
+        const pos = view?.position || { x: idx * 360, y: 120 };
+        const subtitle =
+          node.step.serviceName ||
+          node.step.restUrl ||
+          node.step.s3Bucket ||
+          node.step.chartType ||
+          node.step.infographicTemplate ||
+          "";
+        return {
+          id: node.id,
+          stepId: node.stepId,
+          type: node.stepType,
+          category: node.category,
+          direction: node.step.direction,
+          x: pos.x,
+          y: pos.y,
+          width: node.width || 290,
+          height: node.height || 160,
+          subtitle,
+        };
+      });
+      svgConnections = editor
+        .getConnections()
+        .map((c) => {
+          const src = editor?.getNode(c.source);
+          const dst = editor?.getNode(c.target);
+          return src && dst ? { fromNodeId: src.id, toNodeId: dst.id } : null;
+        })
+        .filter(Boolean) as WorkflowSvgConnection[];
+    } else {
+      const stepsList = props.steps || [];
+      svgNodes = stepsList.map((s, idx) => ({
+        id: s.id,
+        stepId: s.id,
+        type: s.type || "grpc",
+        category: getStepCategory(s.type, s.category, s.sourceStepIds),
+        direction: s.direction,
+        x: (idx % 3) * 360 + 60,
+        y: Math.floor(idx / 3) * 220 + 80,
+        subtitle: s.serviceName || s.restUrl || s.s3Bucket || "",
+      }));
+      for (const s of stepsList) {
+        for (const srcId of s.sourceStepIds || []) {
+          svgConnections.push({ fromNodeId: srcId, toNodeId: s.id });
+        }
+      }
+    }
+
+    const svg = buildWorkflowGraphSvg(svgNodes, svgConnections, { title: "Workflow Diagram" });
+    downloadSvgString(svg, "workflow-diagram.svg");
+  };
+
   return (
     <div class={`relative w-full h-[620px] rounded-2xl bg-[#0c0c14] border border-[#2a2a3a] overflow-hidden shadow-2xl ${props.isExecuting ? "workflow-executing" : ""}`}>
       {/* Top Toolbar */}
@@ -873,6 +935,21 @@ export default function ReteWorkflowEditor(props: ReteWorkflowEditorProps) {
           >
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"></path></svg>
             <span>Fit View</span>
+          </button>
+
+          {/* Export SVG */}
+          <button
+            type="button"
+            onClick={handleExportSvg}
+            class="px-2.5 py-1.5 rounded-lg bg-[#1a1a24] hover:bg-[#252535] text-purple-300 hover:text-white text-xs font-medium flex items-center gap-1.5 border border-purple-500/30 transition-colors"
+            title="Export workflow diagram as vector SVG"
+          >
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="7 10 12 15 17 10" />
+              <line x1="12" y1="15" x2="12" y2="3" />
+            </svg>
+            <span>Export SVG</span>
           </button>
 
           <Show when={selectedNodeId()}>

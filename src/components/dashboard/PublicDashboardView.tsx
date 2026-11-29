@@ -246,6 +246,7 @@ function AutoWidget(props: {
               yKey={props.btn.yKey || stepMeta().yKey || lastS()?.yKey}
               chartType={props.btn.chartType || stepMeta().chartType || (lastS() as any)?.chartType || "bar"}
               chartSeries={props.btn.chartSeries}
+              title={props.btn.label}
             />
           </Suspense>
         </Show>
@@ -497,7 +498,7 @@ export default function PublicDashboardView(props: PublicDashboardViewProps) {
                   }
                 >
                   <Suspense>
-                    <InfographicWidget syntax={btn.infographicSyntax} editable={btn.infographicEditable} />
+                    <InfographicWidget syntax={btn.infographicSyntax} editable={btn.infographicEditable} title={btn.label} />
                   </Suspense>
                 </Show>
               )}
