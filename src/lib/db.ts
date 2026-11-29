@@ -733,11 +733,11 @@ export async function getDb(): Promise<TracedDb> {
 
                 const traced = new TracedDb(db, database, () => resetDbConnection());
 
-                // Initialize workflow scheduler and bootstrap default data ONCE on the server
+                // Initialize workflow scheduler and built-in system schemas ONCE on the server
                 if (typeof window === "undefined" && !isBootstrapped) {
                     isBootstrapped = true;
                     bootstrapDefaultData(traced).catch((err) =>
-                        console.error("[DB] [INIT] Failed to bootstrap default data:", err)
+                        console.error("[DB] [INIT] Failed to register built-in schemas:", err)
                     );
 
                     console.log("[DB] [INIT] Initializing workflow scheduler...");
