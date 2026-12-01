@@ -9,6 +9,7 @@ import { useFormSequence } from "~/components/dashboard/useFormSequence";
 import { useWidgetOutcome, type WidgetOutcome } from "~/components/dashboard/useWidgetOutcome";
 import { DashTable } from "~/components/dashboard/widgets/DashTable";
 import { NewsWidgetComponent } from "~/components/dashboard/widgets/NewsWidget";
+import { PipelineWidget } from "~/components/dashboard/widgets/PipelineWidget";
 import { extractLastStep, pollRun } from "~/lib/dashboard/runPolling";
 import { applyWidgetConditions } from "~/lib/dashboard/widgetConditions";
 
@@ -459,6 +460,16 @@ export default function PublicDashboardView(props: PublicDashboardViewProps) {
                 <Match when={kind() === "news"}>
                   <ConditionalWidgetWrapper btn={btn} dashboardId={props.dashboardId}>
                     <NewsWidgetComponent btn={btn} dashboardId={props.dashboardId} />
+                  </ConditionalWidgetWrapper>
+                </Match>
+                <Match when={kind() === "pipeline"}>
+                  <ConditionalWidgetWrapper btn={btn} dashboardId={props.dashboardId}>
+                    <PipelineWidget
+                      btn={btn}
+                      workflow={wf()}
+                      dashboardId={props.dashboardId}
+                      readOnly={props.readOnly}
+                    />
                   </ConditionalWidgetWrapper>
                 </Match>
                 <Match when={kind() === "toggle"}>

@@ -18,6 +18,8 @@ export function getDefaultWidgetDimensions(widgetType?: string, hasExpandedConte
       return { w: 3, h: 1, minW: 1, minH: 1 };
     case "infographic":
       return { w: 12, h: 5, minW: 4, minH: 3 };
+    case "pipeline":
+      return { w: 12, h: 4, minW: 4, minH: 3 };
     case "button":
     default:
       if (hasExpandedContent) {

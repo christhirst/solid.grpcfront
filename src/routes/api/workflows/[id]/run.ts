@@ -7,6 +7,7 @@ import { readJsonBody } from "~/lib/requestUtils";
 import { buildWorkflowUserContext, getEffectiveAccessContext } from "~/lib/auth";
 import { canAccessObject } from "~/lib/groupAuth";
 import { canUseWorkflowViaDashboard } from "~/lib/dashboard/dashboardScope";
+import { normalizeId } from "~/lib/dashboard/triggerHelpers";
 import { validateWorkflowFormPayload } from "~/lib/formValidator";
 
 export async function POST(event: APIEvent) {
@@ -109,17 +110,99 @@ export async function POST(event: APIEvent) {
   }
 }
 
+function truncatePreviewResponse(response: unknown): unknown {
+  if (response === undefined) return undefined;
+  try {
+    const serialized = JSON.stringify(response);
+    if (serialized && serialized.length > 4096) {
+      return {
+        __truncated: true,
+        preview: serialized.slice(0, 1024),
+        byteLength: serialized.length,
+      };
+    }
+  } catch {
+    return String(response).slice(0, 1024);
+  }
+  return response;
+}
+
+function sanitizeRunLogs(logs: any, allowOutputPreview: boolean): any[] {
+  if (!Array.isArray(logs)) return [];
+  return logs.map((log: any) => {
+    const clean: Record<string, any> = {
+      stepId: log?.stepId,
+      stepType: log?.stepType,
+      status: log?.status,
+      error: log?.error,
+      latencyMs: log?.latencyMs,
+      timestamp: log?.timestamp,
+    };
+    if (allowOutputPreview && log?.response !== undefined) {
+      clean.response = truncatePreviewResponse(log.response);
+    }
+    return clean;
+  });
+}
+
 export async function GET(event: APIEvent) {
   try {
     const id = event.params.id;
     const url = new URL(event.request.url);
     const parsedLimit = Number.parseInt(url.searchParams.get("limit") || "20", 10);
     const limit = Number.isFinite(parsedLimit) ? Math.min(50, Math.max(1, parsedLimit)) : 20;
+    const dashboardIdParam = url.searchParams.get("dashboard") || "";
+    const summaryMode = url.searchParams.get("summary") === "1";
+    const includeOutputParam = url.searchParams.get("includeOutput") === "1";
 
     const db = await getDb();
+    const ctx = await getEffectiveAccessContext(event.request, db);
     const rawDbId = id.includes(":") ? id.split(":")[1] : id;
     const dbId = rawDbId.replace(/[⟨⟩]/g, "");
     const recordId = new RecordId("workflow", dbId);
+
+    let wf: any = null;
+    try {
+      const wfRes = await db.select(recordId);
+      wf = Array.isArray(wfRes) ? wfRes[0] : wfRes;
+    } catch {
+      wf = null;
+    }
+    if (!wf) {
+      return Response.json({ success: false, error: "Workflow not found" }, { status: 404 });
+    }
+
+    const directAllowed =
+      ctx.capabilities.canManageWorkflows &&
+      canAccessObject(ctx, wf, "workflow", "view");
+    const dashboardAllowed =
+      !directAllowed &&
+      Boolean(dashboardIdParam) &&
+      (await canUseWorkflowViaDashboard(db, ctx, dashboardIdParam, dbId));
+
+    if (!directAllowed && !dashboardAllowed) {
+      return Response.json(
+        { success: false, error: "You do not have permission to view runs for this workflow." },
+        { status: 403 }
+      );
+    }
+
+    let allowOutputPreview = directAllowed ? includeOutputParam : false;
+    if (!directAllowed && dashboardAllowed && includeOutputParam) {
+      try {
+        const dashRes = await db.select(new RecordId("dashboard", normalizeId(dashboardIdParam)));
+        const dashboard = Array.isArray(dashRes) ? dashRes[0] : dashRes;
+        const buttons = Array.isArray(dashboard?.buttons) ? dashboard.buttons : [];
+        allowOutputPreview = buttons.some(
+          (b: any) =>
+            normalizeId(b?.workflowId || "") === dbId &&
+            b?.pipelineConfig?.showStepOutput === true
+        );
+      } catch {
+        allowOutputPreview = false;
+      }
+    }
+
     const wfIdStr = recordId.toString();
     const cleanWfIdStr = `workflow:${dbId}`;
     const ids = Array.from(new Set([recordId, wfIdStr, cleanWfIdStr, dbId]));
@@ -130,7 +213,14 @@ export async function GET(event: APIEvent) {
     let results: any = [[]];
     try {
       const raw: any = await db.query(query, { ids, limit });
-      results = [(raw[0] || []).map((r: any) => ({ ...r, id: r.id?.toString().replace(/[⟨⟩]/g, "") }))];
+      const shouldSanitize = !directAllowed || summaryMode;
+      results = [
+        (raw[0] || []).map((r: any) => ({
+          ...r,
+          id: r.id?.toString().replace(/[⟨⟩]/g, ""),
+          logs: shouldSanitize ? sanitizeRunLogs(r.logs, allowOutputPreview) : r.logs,
+        })),
+      ];
     } catch (e: any) {
       if (!e.message?.includes("does not exist")) throw e;
     }

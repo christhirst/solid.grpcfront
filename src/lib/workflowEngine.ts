@@ -136,6 +136,10 @@ function truncateIntermediateLogs(logs: WorkflowRunLog[]): WorkflowRunLog[] {
   });
 }
 
+export function normalizeWorkflowChannelId(workflowId: string): string {
+  return String(workflowId || "").replace(/^workflow:/, "").replace(/[⟨⟩]/g, "").trim();
+}
+
 export function emitWorkflowEvent(runId: string, workflowId: string, type: string, data: any) {
   const payload = {
     runId,
@@ -147,9 +151,10 @@ export function emitWorkflowEvent(runId: string, workflowId: string, type: strin
   const serialized = JSON.stringify(payload);
   workflowStreamManager.emit(`run:${runId}`, payload);
   publishEvent(`run:${runId}`, serialized).catch(() => {});
-  if (workflowId) {
-    workflowStreamManager.emit(`wf:${workflowId}`, payload);
-    publishEvent(`wf:${workflowId}`, serialized).catch(() => {});
+  const cleanChannelId = normalizeWorkflowChannelId(workflowId);
+  if (cleanChannelId) {
+    workflowStreamManager.emit(`wf:${cleanChannelId}`, payload);
+    publishEvent(`wf:${cleanChannelId}`, serialized).catch(() => {});
   }
 }
 
@@ -3271,9 +3276,19 @@ async function _runWorkflowBackground(workflow: WorkflowDefinition, runId: strin
       }
 
       if (aborted) {
+        const failedLog = waveResults
+          .flatMap((r) => r.logs)
+          .find((l) => l.status === "error");
         runRecord.status = "failed";
         runRecord.endTime = new Date().toISOString();
         await saveRunState(true);
+        emitWorkflowEvent(runId, workflow.id || "", "workflow_failed", {
+          runId,
+          workflowId: workflow.id,
+          status: "failed",
+          error: failedLog?.error || "Workflow step failed",
+          endTime: runRecord.endTime,
+        });
         return;
       }
 

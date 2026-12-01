@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import {
   buildExecutionWaves,
   evaluatePayload,
+  normalizeWorkflowChannelId,
   runWorkflowBackground,
   safeJsonParseWithEscapes,
   workflowStreamManager,
@@ -673,5 +674,69 @@ describe("runWorkflowBackground", () => {
     expect(terminal.status).toBe("completed");
     expect(terminal.logs[0].response.blob.length).toBe(6000);
     expect(terminal.logs[0].response.__truncated).toBeUndefined();
+  });
+
+  it("normalizes wf: channel IDs and emits workflow_failed on step abort", async () => {
+    expect(normalizeWorkflowChannelId("workflow:abc-123")).toBe("abc-123");
+    expect(normalizeWorkflowChannelId("workflow:⟨abc-456⟩")).toBe("abc-456");
+
+    const mockDb = createMockDb();
+    const wfEvents: Array<{ type: string; data: any }> = [];
+    const runEvents: Array<{ type: string; data: any }> = [];
+    const onWf = (p: any) => wfEvents.push({ type: p.type, data: p.data });
+    const onRun = (p: any) => runEvents.push({ type: p.type, data: p.data });
+
+    workflowStreamManager.on("wf:test-sse-fail", onWf);
+    workflowStreamManager.on("run:workflow_run:run-sse-fail", onRun);
+
+    try {
+      const workflow: WorkflowDefinition = {
+        id: "workflow:test-sse-fail",
+        name: "SSE Failure Emission",
+        direction: "read",
+        protoContent: "",
+        serverAddress: "localhost:50051",
+        useTls: false,
+        steps: [
+          {
+            id: "step_ok",
+            type: "transform",
+            requestBodyTemplate: "{}",
+            transformExpression: '{"ok": true}',
+          } as any,
+          {
+            id: "step_boom",
+            type: "transform",
+            sourceStepIds: ["step_ok"],
+            requestBodyTemplate: "{}",
+            transformExpression: "$error('boom failed')",
+          } as any,
+          {
+            id: "step_after",
+            type: "transform",
+            sourceStepIds: ["step_boom"],
+            requestBodyTemplate: "{}",
+            transformExpression: "$",
+          } as any,
+        ],
+      };
+
+      await runWorkflowBackground(workflow, "workflow_run:run-sse-fail", {}, mockDb);
+
+      expect(wfEvents.map((e) => e.type)).toEqual([
+        "workflow_start",
+        "step_start",
+        "step_complete",
+        "step_start",
+        "step_failed",
+        "workflow_failed",
+      ]);
+      expect(runEvents.some((e) => e.type === "workflow_failed")).toBe(true);
+      const wfFailEvt = wfEvents.find((e) => e.type === "workflow_failed");
+      expect(wfFailEvt?.data?.status).toBe("failed");
+    } finally {
+      workflowStreamManager.off("wf:test-sse-fail", onWf);
+      workflowStreamManager.off("run:workflow_run:run-sse-fail", onRun);
+    }
   });
 });

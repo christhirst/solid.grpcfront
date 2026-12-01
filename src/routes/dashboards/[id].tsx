@@ -25,6 +25,8 @@ import { resolveChartSeries, effectiveChartType, SERIES_COLORS, MULTI_SERIES_TYP
 import type { ChartSeriesConfig, ChartSeriesType } from "~/lib/dashboard/widgetTypes";
 import { DashTable } from "~/components/dashboard/widgets/DashTable";
 import { NewsWidgetComponent } from "~/components/dashboard/widgets/NewsWidget";
+import { PipelineWidget } from "~/components/dashboard/widgets/PipelineWidget";
+import { inferPipelineEdges } from "~/lib/dashboard/pipelineLayout";
 import { extractLastStep, pollRun } from "~/lib/dashboard/runPolling";
 import { TabsList, TabsTrigger } from "~/components/ui/tabs";
 import { Badge } from "~/components/ui/badge";
@@ -377,7 +379,7 @@ export default function DashboardBuilder() {
     }
   };
 
-  const addWidget = (widgetType: "button" | "form" | "survey" | "chart" | "table" | "news" | "toggle" | "infographic") => {
+  const addWidget = (widgetType: "button" | "form" | "survey" | "chart" | "table" | "news" | "toggle" | "infographic" | "pipeline") => {
     setShowWidgetPicker(false);
     const labels: Record<string, string> = {
       button: "New Button",
@@ -388,6 +390,7 @@ export default function DashboardBuilder() {
       news: "News Alert Feed",
       toggle: "Toggle Switch",
       infographic: "New Infographic",
+      pipeline: "Workflow Pipeline",
     };
     setButtons([...buttons, {
       id: `btn_${Math.random().toString(36).substr(2, 9)}`,
@@ -415,6 +418,15 @@ export default function DashboardBuilder() {
       infographicTemplate: "list-row-simple-horizontal-arrow",
       infographicEditable: false,
       surveyConfig: widgetType === "survey" ? createDefaultSurveyConfig() : undefined,
+      pipelineConfig: widgetType === "pipeline"
+        ? {
+            orientation: "horizontal",
+            liveStream: true,
+            allowTrigger: true,
+            showStepOutput: false,
+            showLatency: true,
+          }
+        : undefined,
     }]);
   };
 
@@ -474,6 +486,19 @@ export default function DashboardBuilder() {
       return (
         <ConditionalPreviewWrapper btn={btn} dashboardId={params.id}>
           <NewsWidgetComponent btn={btn} dashboardId={params.id} />
+        </ConditionalPreviewWrapper>
+      );
+    }
+    if (wtype === "pipeline") {
+      const wf = () => workflows()?.find((w: any) => w.id === btn.workflowId);
+      return (
+        <ConditionalPreviewWrapper btn={btn} dashboardId={params.id}>
+          <PipelineWidget
+            btn={btn}
+            workflow={wf()}
+            dashboardId={params.id}
+            isPreview={isNew()}
+          />
         </ConditionalPreviewWrapper>
       );
     }
@@ -809,6 +834,7 @@ export default function DashboardBuilder() {
                     { type: "news",   icon: "📰", label: "News Alert", desc: "IF/ELSE color & text news feed", color: "text-amber-400" },
                     { type: "toggle", icon: "🎛️", label: "Toggle Switch", desc: "Interactive ON/OFF workflow switch", color: "text-cyan-400" },
                     { type: "infographic", icon: "🦋", label: "Infographic", desc: "Rich SVG infographic from AntV", color: "text-rose-400" },
+                    { type: "pipeline", icon: "🔗", label: "Pipeline", desc: "Connected workflow step bubbles", color: "text-teal-400" },
                   ] as const).map(opt => (
 
                     <button
@@ -867,9 +893,9 @@ export default function DashboardBuilder() {
                 const accentCls = () =>
                   wt() === "chart" ? "border-l-pink-500" :
                   wt() === "table" ? "border-l-emerald-500" :
-                  wt() === "form"  ? "border-l-purple-500" : wt() === "survey" ? "border-l-indigo-500" : wt() === "infographic" ? "border-l-rose-500" : "border-l-blue-500";
+                  wt() === "form"  ? "border-l-purple-500" : wt() === "survey" ? "border-l-indigo-500" : wt() === "infographic" ? "border-l-rose-500" : wt() === "pipeline" ? "border-l-teal-500" : "border-l-blue-500";
                 const typeLabel: Record<string, string> = {
-                  button: "⚡ Button", form: "📝 Form", survey: "📋 Survey", chart: "📈 Chart", table: "📊 Table", infographic: "🦋 Infographic"
+                  button: "⚡ Button", form: "📝 Form", survey: "📋 Survey", chart: "📈 Chart", table: "📊 Table", infographic: "🦋 Infographic", pipeline: "🔗 Pipeline"
                 };
                 const typeBadgeCls = () =>
                   wt() === "chart" ? "text-pink-400 bg-pink-500/10 border-pink-500/20" :
@@ -877,6 +903,7 @@ export default function DashboardBuilder() {
                   wt() === "form"  ? "text-purple-400 bg-purple-500/10 border-purple-500/20" :
                   wt() === "survey" ? "text-indigo-400 bg-indigo-500/10 border-indigo-500/20" :
                   wt() === "infographic" ? "text-rose-400 bg-rose-500/10 border-rose-500/20" :
+                  wt() === "pipeline" ? "text-teal-400 bg-teal-500/10 border-teal-500/20" :
                   "text-blue-400 bg-blue-500/10 border-blue-500/20";
 
                 const boundWf = createMemo(() => workflows()?.find((w: any) => w.id === btn.workflowId));
@@ -2209,6 +2236,96 @@ export default function DashboardBuilder() {
                             </label>
                           </div>
                         </div>
+                      </Show>
+
+                      {/* ── Pipeline Widget config ── */}
+                      <Show when={wt() === "pipeline"}>
+                        {(() => {
+                          const pipeSteps = () => (Array.isArray(boundWf()?.steps) ? boundWf().steps : []);
+                          const pipeEdges = () => inferPipelineEdges(pipeSteps());
+                          const updatePipeCfg = (key: string, value: unknown) => {
+                            updateButton(index(), "pipelineConfig", {
+                              ...(btn.pipelineConfig || {}),
+                              [key]: value,
+                            });
+                          };
+
+                          return (
+                            <div class="col-span-2 pt-3 border-t border-[#2a2a3a]/50 space-y-3">
+                              <div class="flex flex-wrap items-center justify-between gap-2">
+                                <label class="text-xs font-bold text-teal-400 flex items-center gap-1.5">
+                                  🔗 Pipeline Display Settings
+                                </label>
+                                <Show when={boundWf()}>
+                                  <span class="text-[10px] font-mono px-2 py-0.5 rounded-full bg-teal-500/10 border border-teal-500/25 text-teal-300">
+                                    {pipeSteps().length} steps · {pipeEdges().edges.length} connections
+                                    <Show when={pipeEdges().isLinearFallback}> (auto-linear)</Show>
+                                  </span>
+                                </Show>
+                              </div>
+
+                              <div>
+                                <label class="mb-1 block text-xs text-[#8b8b9e]">Layout Orientation</label>
+                                <select
+                                  class="w-full sm:max-w-xs rounded-lg border border-[#2a2a3a] bg-[#0a0a0f] p-2 text-xs text-white focus:border-teal-500 focus:outline-none"
+                                  value={btn.pipelineConfig?.orientation || "horizontal"}
+                                  onChange={(e) => updatePipeCfg("orientation", e.currentTarget.value)}
+                                >
+                                  <option value="horizontal">Horizontal (Left → Right)</option>
+                                  <option value="vertical">Vertical (Top → Bottom)</option>
+                                </select>
+                              </div>
+
+                              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                <label class="flex items-center gap-2 text-xs text-zinc-200 cursor-pointer">
+                                  <input
+                                    type="checkbox"
+                                    checked={btn.pipelineConfig?.liveStream !== false}
+                                    onChange={(e) => updatePipeCfg("liveStream", e.currentTarget.checked)}
+                                    class="rounded bg-[#0a0a0f] border-[#2a2a3a] text-teal-500"
+                                  />
+                                  <span>Subscribe to Live SSE Updates</span>
+                                </label>
+
+                                <label class="flex items-center gap-2 text-xs text-zinc-200 cursor-pointer">
+                                  <input
+                                    type="checkbox"
+                                    checked={btn.pipelineConfig?.allowTrigger !== false}
+                                    onChange={(e) => updatePipeCfg("allowTrigger", e.currentTarget.checked)}
+                                    class="rounded bg-[#0a0a0f] border-[#2a2a3a] text-teal-500"
+                                  />
+                                  <span>Show Run Button on Widget</span>
+                                </label>
+
+                                <label class="flex items-center gap-2 text-xs text-zinc-200 cursor-pointer">
+                                  <input
+                                    type="checkbox"
+                                    checked={btn.pipelineConfig?.showLatency !== false}
+                                    onChange={(e) => updatePipeCfg("showLatency", e.currentTarget.checked)}
+                                    class="rounded bg-[#0a0a0f] border-[#2a2a3a] text-teal-500"
+                                  />
+                                  <span>Show Step Latency Badges</span>
+                                </label>
+
+                                <label class="flex items-center gap-2 text-xs text-zinc-200 cursor-pointer">
+                                  <input
+                                    type="checkbox"
+                                    checked={btn.pipelineConfig?.showStepOutput === true}
+                                    onChange={(e) => updatePipeCfg("showStepOutput", e.currentTarget.checked)}
+                                    class="rounded bg-[#0a0a0f] border-[#2a2a3a] text-teal-500"
+                                  />
+                                  <span>Show Step Output Preview in Inspector</span>
+                                </label>
+                              </div>
+
+                              <Show when={btn.pipelineConfig?.showStepOutput === true}>
+                                <p class="text-[10px] text-amber-300/90 bg-amber-500/10 border border-amber-500/20 rounded-lg px-2.5 py-1.5">
+                                  Note: Enabling output previews exposes truncated step responses in the inspector when this dashboard is published.
+                                </p>
+                              </Show>
+                            </div>
+                          );
+                        })()}
                       </Show>
                     </div>
                   </div>

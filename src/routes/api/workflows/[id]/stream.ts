@@ -41,7 +41,8 @@ export async function GET(event: APIEvent) {
       }
     }
 
-    const channel = runId ? `run:${runId}` : `wf:${id}`;
+    const channel = runId ? `run:${runId}` : `wf:${dbId}`;
+    const persistent = !runId && url.searchParams.get("persistent") === "1";
 
     let activeCleanup: (() => void) | null = null;
     const stream = new ReadableStream({
@@ -49,9 +50,14 @@ export async function GET(event: APIEvent) {
         const encoder = new TextEncoder();
         let closed = false;
         let unsubFn: (() => void) | null = null;
+        let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
         const cleanup = () => {
           if (closed) return;
           closed = true;
+          if (heartbeatTimer) {
+            clearInterval(heartbeatTimer);
+            heartbeatTimer = null;
+          }
           try { unsubFn?.(); } catch {}
           unsubFn = null;
         };
@@ -72,7 +78,7 @@ export async function GET(event: APIEvent) {
           if (payload.type && payload.type !== "message") {
             sendEvent("message", payload);
           }
-          if (payload.type === "workflow_complete" || payload.type === "workflow_failed") {
+          if (!persistent && (payload.type === "workflow_complete" || payload.type === "workflow_failed")) {
             setTimeout(() => {
               try { controller.close(); } catch {}
               cleanup();
@@ -91,6 +97,17 @@ export async function GET(event: APIEvent) {
         if (closed || event.request.signal.aborted) {
           cleanup();
           return;
+        }
+
+        if (persistent) {
+          heartbeatTimer = setInterval(() => {
+            if (closed) return;
+            try {
+              controller.enqueue(encoder.encode(": heartbeat\n\n"));
+            } catch {
+              cleanup();
+            }
+          }, 25_000);
         }
 
         event.request.signal.addEventListener("abort", cleanup, { once: true });

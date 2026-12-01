@@ -10,7 +10,31 @@
 import type { FormValidatorType } from "~/lib/formValidator";
 export type { FormValidatorType };
 
-export type WidgetType = "button" | "form" | "survey" | "chart" | "table" | "news" | "toggle" | "infographic";
+export type WidgetType =
+  | "button"
+  | "form"
+  | "survey"
+  | "chart"
+  | "table"
+  | "news"
+  | "toggle"
+  | "infographic"
+  | "pipeline";
+
+export type PipelineOrientation = "horizontal" | "vertical";
+
+export interface PipelineConfig {
+  /** Flow layout direction: left-to-right (default) or top-to-bottom. */
+  orientation?: PipelineOrientation;
+  /** Subscribe to live workflow SSE events via /api/workflows/:id/stream (default: true). */
+  liveStream?: boolean;
+  /** Show an interactive Run button in the widget header (default: true; hidden in read-only preview). */
+  allowTrigger?: boolean;
+  /** Show compact response preview in the clicked step detail panel (default: false for public safety). */
+  showStepOutput?: boolean;
+  /** Show execution duration badges under each bubble (default: true). */
+  showLatency?: boolean;
+}
 
 export type ConditionOperator =
   | "equals"
@@ -236,6 +260,8 @@ export interface WidgetConfig {
   surveyConfig?: SurveyConfig;
   /** Sequential form chaining (widgetType "form"). */
   sequenceConfig?: FormSequenceConfig;
+  /** Workflow step pipeline visualization settings (widgetType "pipeline"). */
+  pipelineConfig?: PipelineConfig;
   /** Optional layout position/size persisted by the GridStack arranger. */
   x?: number;
   y?: number;
