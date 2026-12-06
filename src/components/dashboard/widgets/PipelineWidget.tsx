@@ -35,6 +35,8 @@ function getBubbleClasses(status: PipelineStepStatus, selected: boolean): string
   switch (status) {
     case "success":
       return `border-emerald-400/90 bg-emerald-500/20 text-emerald-100 shadow-[0_0_20px_rgba(16,185,129,0.28)] hover:bg-emerald-500/30${ring}`;
+    case "waiting_approval":
+      return `border-amber-400/90 bg-amber-500/20 text-amber-100 shadow-[0_0_22px_rgba(245,158,11,0.34)] pulse-ring${ring}`;
     case "failed":
       return `border-rose-400/90 bg-rose-500/20 text-rose-100 shadow-[0_0_20px_rgba(244,63,94,0.32)] hover:bg-rose-500/30${ring}`;
     case "running":
@@ -51,6 +53,8 @@ function getEdgeStroke(state: PipelineEdgeVisualState): string {
   switch (state) {
     case "success":
       return "#10b981";
+    case "waiting_approval":
+      return "#f59e0b";
     case "failed":
       return "#f43f5e";
     case "running":
@@ -65,6 +69,8 @@ function getStatusLabel(status: PipelineStepStatus): string {
   switch (status) {
     case "success":
       return "Success";
+    case "waiting_approval":
+      return "Waiting Approval";
     case "failed":
       return "Failed";
     case "running":
@@ -77,10 +83,12 @@ function getStatusLabel(status: PipelineStepStatus): string {
   }
 }
 
-function getStatusBadgeVariant(status: PipelineStepStatus): "success" | "destructive" | "blue" | "secondary" {
+function getStatusBadgeVariant(status: PipelineStepStatus): "success" | "destructive" | "blue" | "amber" | "secondary" {
   switch (status) {
     case "success":
       return "success";
+    case "waiting_approval":
+      return "amber";
     case "failed":
       return "destructive";
     case "running":
@@ -262,6 +270,8 @@ export function PipelineWidget(props: PipelineWidgetProps) {
       "step_start",
       "step_complete",
       "step_failed",
+      "approval_required",
+      "approval_resolved",
       "workflow_complete",
       "workflow_failed",
     ]) {
@@ -326,6 +336,9 @@ export function PipelineWidget(props: PipelineWidgetProps) {
             onDone: () => {
               void fetchLatestRun();
             },
+            onWaitingApproval: () => {
+              void fetchLatestRun();
+            },
             onError: () => {
               void fetchLatestRun();
             },
@@ -357,6 +370,9 @@ export function PipelineWidget(props: PipelineWidgetProps) {
   const overallBadge = createMemo(() => {
     const snap = snapshot();
     const counts = stepCounts();
+    if (snap.status === "waiting_approval") {
+      return { variant: "amber" as const, text: "Awaiting Approval" };
+    }
     if (snap.status === "running") {
       return { variant: "blue" as const, text: "Running" };
     }
@@ -500,7 +516,7 @@ export function PipelineWidget(props: PipelineWidgetProps) {
                 aria-hidden="true"
               >
                 <defs>
-                  <For each={["pending", "running", "success", "failed"] as PipelineEdgeVisualState[]}>
+                  <For each={["pending", "running", "waiting_approval", "success", "failed"] as PipelineEdgeVisualState[]}>
                     {(edgeState) => (
                       <marker
                         id={`${markerPrefix()}-arrow-${edgeState}`}
@@ -618,6 +634,14 @@ export function PipelineWidget(props: PipelineWidgetProps) {
                               <span class="w-2.5 h-2.5 rounded-full border-2 border-white border-t-transparent animate-spin"></span>
                             </span>
                           </Match>
+                          <Match when={status() === "waiting_approval"}>
+                            <span
+                              class="absolute -top-1 -right-1 w-5 h-5 rounded-full bg-amber-500 text-[#050508] border-2 border-[#0a0a0f] flex items-center justify-center text-[10px] font-black shadow"
+                              aria-hidden="true"
+                            >
+                              ⏳
+                            </span>
+                          </Match>
                         </Switch>
                       </div>
 
@@ -625,11 +649,13 @@ export function PipelineWidget(props: PipelineWidgetProps) {
                         class={`mt-1.5 max-w-[128px] truncate text-[11px] font-semibold px-1.5 py-0.5 rounded ${
                           status() === "failed"
                             ? "text-rose-300"
-                            : status() === "success"
-                              ? "text-emerald-300"
-                              : status() === "running"
-                                ? "text-sky-300"
-                                : "text-zinc-300"
+                            : status() === "waiting_approval"
+                              ? "text-amber-300"
+                              : status() === "success"
+                                ? "text-emerald-300"
+                                : status() === "running"
+                                  ? "text-sky-300"
+                                  : "text-zinc-300"
                         }`}
                         title={node.label}
                       >
@@ -690,6 +716,30 @@ export function PipelineWidget(props: PipelineWidgetProps) {
                   </button>
                 </div>
               </div>
+
+              <Show when={st().status === "waiting_approval"}>
+                <div class="rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5 text-amber-200 space-y-1">
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <span class="font-semibold">
+                      ⏳ Waiting for approval from group{" "}
+                      <code class="font-mono text-amber-300">{st().approvalGroup || "configured group"}</code>
+                    </span>
+                    <a
+                      href="/approvals"
+                      rel="external"
+                      class="font-semibold underline text-amber-200 hover:text-white"
+                    >
+                      Open Approvals Inbox →
+                    </a>
+                  </div>
+                  <Show when={st().approvalTitle}>
+                    <div class="text-xs font-medium text-white">{st().approvalTitle}</div>
+                  </Show>
+                  <Show when={st().approvalMessage}>
+                    <div class="text-[11px] text-zinc-200 whitespace-pre-wrap">{st().approvalMessage}</div>
+                  </Show>
+                </div>
+              </Show>
 
               <Show when={st().error}>
                 <div class="rounded-lg border border-rose-500/30 bg-rose-500/10 p-2.5 text-rose-300 font-mono text-[11px] break-words">

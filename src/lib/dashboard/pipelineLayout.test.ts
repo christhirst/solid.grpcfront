@@ -168,5 +168,48 @@ describe("pipelineLayout", () => {
     expect(getPipelineStepIcon("grpc")).toBe("⚡");
     expect(getPipelineStepIcon("database")).toBe("🗄️");
     expect(getPipelineStepIcon("table")).toBe("📊");
+    expect(getPipelineStepIcon("approval")).toBe("✅");
+  });
+
+  it("derives waiting_approval state from paused runs and handles approval_required SSE events", () => {
+    const steps = [step("fetch", "rest"), step("gate", "approval", ["fetch"]), step("deploy", "grpc", ["gate"])];
+    const snap = deriveStepStatesFromRun(steps, {
+      id: "workflow_run:r_wait",
+      status: "waiting_approval",
+      startTime: "2026-12-04T10:00:00.000Z",
+      pendingApproval: {
+        stepId: "gate",
+        group: "ops.approvers",
+        title: "Confirm Prod Deploy",
+        requestedAt: "2026-12-04T10:00:05.000Z",
+      },
+      logs: [
+        { stepId: "fetch", status: "success", latencyMs: 12 },
+        { stepId: "gate", status: "waiting_approval", request: { group: "ops.approvers" } },
+      ],
+    });
+
+    expect(snap.status).toBe("waiting_approval");
+    expect(snap.steps.fetch.status).toBe("success");
+    expect(snap.steps.gate.status).toBe("waiting_approval");
+    expect(snap.steps.gate.approvalGroup).toBe("ops.approvers");
+    expect(snap.steps.deploy.status).toBe("pending");
+    expect(getEdgeVisualState(snap.steps.fetch.status, snap.steps.gate.status)).toBe("waiting_approval");
+
+    let live = createIdleSnapshot(steps);
+    live = applyLiveEventToStates(steps, live, {
+      type: "approval_required",
+      runId: "workflow_run:r_wait",
+      data: { stepId: "gate", group: "ops.approvers", title: "Confirm Prod Deploy" },
+    });
+    expect(live.status).toBe("waiting_approval");
+    expect(live.steps.gate.status).toBe("waiting_approval");
+    expect(live.steps.gate.approvalGroup).toBe("ops.approvers");
+
+    live = applyLiveEventToStates(steps, live, {
+      type: "step_complete",
+      data: { stepId: "gate", latencyMs: 5000 },
+    });
+    expect(live.steps.gate.status).toBe("success");
   });
 });

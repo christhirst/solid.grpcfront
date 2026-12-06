@@ -182,6 +182,8 @@ export function detectStepVariables(step: any): StepVariable[] {
     step.authzResourceId,
     step.authzResourceProperties,
     step.authzContext,
+    step.approvalTitle,
+    step.approvalMessage,
   ].filter(Boolean) as string[];
 
   const detectedTokens: StepVariable[] = [];

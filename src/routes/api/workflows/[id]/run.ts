@@ -1,6 +1,7 @@
 import { APIEvent } from "@solidjs/start/server";
 import { getDb } from "~/lib/db";
-import { runWorkflowBackground } from "~/lib/workflowEngine";
+import { expireWorkflowApprovalIfNeeded, runWorkflowBackground } from "~/lib/workflowEngine";
+import { isApprovalExpired } from "~/lib/workflowApproval";
 import { v4 as uuidv4 } from "uuid";
 import { RecordId } from "surrealdb";
 import { readJsonBody } from "~/lib/requestUtils";
@@ -95,9 +96,26 @@ export async function POST(event: APIEvent) {
 
     const runId = `workflow_run:${uuidv4()}`;
     const $user = await buildWorkflowUserContext(event.request, db);
+    let triggerOrigin: Record<string, any> = { source: dashboardIdParam ? "dashboard" : "workflow" };
+    if (dashboardIdParam) {
+      const cleanDashId = normalizeId(dashboardIdParam);
+      triggerOrigin.dashboardId = `dashboard:${cleanDashId}`;
+      try {
+        const dashRes = await db.select(new RecordId("dashboard", cleanDashId));
+        const dashDoc = Array.isArray(dashRes) ? dashRes[0] : dashRes;
+        if (dashDoc) {
+          triggerOrigin.dashboardName = String(dashDoc.name || "Untitled Dashboard");
+          triggerOrigin.dashboardDescription = String(dashDoc.description || "");
+        }
+      } catch {}
+    }
 
     // Kick off the background execution!
-    runWorkflowBackground(workflow, runId, { form: formPayload, $user }).catch(console.error);
+    runWorkflowBackground(workflow, runId, {
+      form: formPayload,
+      $user,
+      __triggerOrigin: triggerOrigin,
+    }).catch(console.error);
 
     return new Response(JSON.stringify({ success: true, runId }), {
       headers: { "Content-Type": "application/json" },
@@ -214,10 +232,40 @@ export async function GET(event: APIEvent) {
     try {
       const raw: any = await db.query(query, { ids, limit });
       const shouldSanitize = !directAllowed || summaryMode;
+      const rows = (raw[0] || []) as any[];
+      for (const r of rows) {
+        if (r?.status === "waiting_approval" && isApprovalExpired(r.pendingApproval)) {
+          const rId = r.id?.toString().replace(/^workflow_run:/, "").replace(/[⟨⟩]/g, "").trim();
+          if (rId) {
+            try {
+              const fullRes = await db.select(new RecordId("workflow_run", rId));
+              const fullRun = Array.isArray(fullRes) ? fullRes[0] : fullRes;
+              if (fullRun && (await expireWorkflowApprovalIfNeeded(db, fullRun))) {
+                r.status = fullRun.status;
+                r.endTime = fullRun.endTime;
+                r.pendingApproval = null;
+                r.logs = fullRun.logs;
+              }
+            } catch {}
+          }
+        }
+      }
       results = [
-        (raw[0] || []).map((r: any) => ({
+        rows.map((r: any) => ({
           ...r,
           id: r.id?.toString().replace(/[⟨⟩]/g, ""),
+          pendingApproval:
+            shouldSanitize && r.pendingApproval
+              ? {
+                  stepId: r.pendingApproval.stepId,
+                  group: r.pendingApproval.group,
+                  title: r.pendingApproval.title,
+                  message: r.pendingApproval.message,
+                  requestedAt: r.pendingApproval.requestedAt,
+                  expiresAt: r.pendingApproval.expiresAt,
+                  disallowSelf: r.pendingApproval.disallowSelf,
+                }
+              : r.pendingApproval,
           logs: shouldSanitize ? sanitizeRunLogs(r.logs, allowOutputPreview) : r.logs,
         })),
       ];

@@ -5,6 +5,7 @@
 export interface PollCallbacks {
   onDone: (logs: any[]) => void;
   onError: (message: string) => void;
+  onWaitingApproval?: (run: any) => void;
 }
 
 export interface PollOptions {
@@ -37,6 +38,14 @@ export function pollRun(runId: string, callbacks: PollCallbacks, options: PollOp
       if (!json.success) { scheduleNext(); return; }
 
       const run = json.data;
+      if (run.status === "waiting_approval") {
+        if (callbacks.onWaitingApproval) {
+          callbacks.onWaitingApproval(run);
+        } else {
+          callbacks.onDone(run.logs || []);
+        }
+        return; // paused at approval gate — stop polling
+      }
       if (run.status === "completed" || run.status === "failed") {
         if (run.status === "failed") {
           callbacks.onError("Workflow failed.");

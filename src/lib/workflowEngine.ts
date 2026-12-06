@@ -17,8 +17,17 @@ import { listS3Objects, buildS3ListResult, toS3ObjectItem } from "~/lib/s3Execut
 import { resolveSubPath } from "~/lib/dashboard/widgetConditions";
 import { executeTextTransform, registerJsonataTextFunctions, coerceToText } from "~/lib/textProcessor";
 import { resolveObjectSecrets, readVaultSecret, isVaultSecretRef, STEP_SECRET_FIELDS } from "~/lib/openbao";
-import { publishEvent, getCache, setCache } from "~/lib/cache/redis";
-import { createDefaultWorkflowUserContext } from "~/lib/groupAuth";
+import { publishEvent, getCache, setCache, acquireLock, releaseLock } from "~/lib/cache/redis";
+import { createDefaultWorkflowUserContext, normalizeGroupName, type EffectiveAccessContext } from "~/lib/groupAuth";
+import {
+  computeApprovalExpiresAt,
+  evaluateApprovalPermission,
+  isApprovalExpired,
+  type ApprovalDecision,
+  type ApprovalRecord,
+  type PendingApprovalInfo,
+  type RunTriggerOrigin,
+} from "~/lib/workflowApproval";
 import {
   AUTHZEN_PROTO_CONTENT,
   RRM_AUTHZ_PROTO_CONTENT,
@@ -29,7 +38,16 @@ import {
   type NormalizedAuthzInput,
 } from "~/lib/authzenProto";
 import { getStepCategory, type StepCategory, type WorkflowStep, type StepVariable } from "./stepCategories";
-export { getStepCategory, type StepCategory, type WorkflowStep, type StepVariable };
+export {
+  getStepCategory,
+  type StepCategory,
+  type WorkflowStep,
+  type StepVariable,
+  type ApprovalDecision,
+  type ApprovalRecord,
+  type PendingApprovalInfo,
+  type RunTriggerOrigin,
+};
 
 
 export const workflowStreamManager = new EventEmitter();
@@ -434,8 +452,8 @@ export interface WorkflowDefinition {
 
 export interface WorkflowRunLog {
   stepId: string;
-  stepType?: "grpc" | "table" | "chart" | "database" | "rest" | "grpc_stream" | "rest_stream" | "surreal_live" | "transform" | "text_transform" | "infographic" | "s3" | "authz";
-  status: "success" | "error";
+  stepType?: "grpc" | "table" | "chart" | "database" | "rest" | "grpc_stream" | "rest_stream" | "surreal_live" | "transform" | "text_transform" | "infographic" | "s3" | "authz" | "oauth_token" | "approval";
+  status: "success" | "error" | "waiting_approval";
   request: any;
   response?: any;
   error?: string;
@@ -448,9 +466,14 @@ export interface WorkflowRunLog {
 export interface WorkflowRun {
   id: string;
   workflowId: string;
-  status: "running" | "completed" | "failed";
+  workflowName?: string;
+  status: "running" | "waiting_approval" | "completed" | "failed";
   startTime: string;
   endTime?: string;
+  triggerOrigin?: RunTriggerOrigin;
+  pendingApproval?: PendingApprovalInfo | null;
+  approvalHistory?: ApprovalRecord[];
+  completedStepIds?: string[];
   context: Record<string, any>;
   logs: WorkflowRunLog[];
 }
@@ -753,6 +776,7 @@ export function sortStepsTopologically(steps: WorkflowStep[]): WorkflowStep[] {
 }
 
 export function isBarrierStep(step: WorkflowStep, workflowDirection?: "read" | "write"): boolean {
+  if (step.type === "approval") return true;
   if ((step as any).direction === "write") return true;
   if (workflowDirection === "write" && (step as any).direction !== "read") return true;
   if (step.type === "oauth_token" || step.type === "authz") return true;
@@ -923,6 +947,51 @@ function normalizeVisualData(value: any): any[] {
   return data.map(parseJsonString);
 }
 
+interface WorkflowResumeState {
+  existingRunRecord: WorkflowRun;
+  completedStepIds: Set<string>;
+}
+
+function extractRunDbId(rawId: unknown): string {
+  const str = typeof rawId === "object" && rawId !== null ? String(rawId) : String(rawId || "");
+  const stripped = str.includes(":") ? str.split(":").slice(1).join(":") : str;
+  return stripped.replace(/[⟨⟩]/g, "").trim();
+}
+
+function applyUpstreamStepVariables(
+  step: WorkflowStep,
+  context: Record<string, any>,
+  stepLogs?: WorkflowRunLog[]
+): void {
+  const stepResponse = context.steps?.[step.id]?.response;
+  if (stepResponse === undefined || !Array.isArray(step.variables)) return;
+  if (!context.variables) context.variables = {};
+  for (const v of step.variables) {
+    if (v.direction === "up") {
+      const rawName = (v.name || "").trim().replace(/^\{\{\s*|\s*\}\}$/g, "");
+      const val =
+        rawName && rawName !== "response" && rawName !== "data"
+          ? resolveSubPath(stepResponse, rawName) ?? stepResponse
+          : stepResponse;
+
+      if (v.alias && v.alias.trim()) {
+        const cleanAlias = v.alias.trim().replace(/^\{\{\s*|\s*\}\}$/g, "");
+        context.variables[cleanAlias] = val;
+      }
+      if (v.name && v.name.trim()) {
+        const cleanName = v.name.trim().replace(/^\{\{\s*|\s*\}\}$/g, "");
+        context.variables[cleanName] = val;
+      }
+    }
+  }
+  if (stepLogs && stepLogs.length > 0) {
+    const lastStepLog = stepLogs[stepLogs.length - 1];
+    if (lastStepLog) {
+      (lastStepLog as any).variables = { ...(context.variables || {}) };
+    }
+  }
+}
+
 export async function runWorkflowBackground(workflow: WorkflowDefinition, runId: string, customContext: Record<string, any> = {}, dbOverride?: any) {
   return Sentry.startSpan(
     {
@@ -939,14 +1008,25 @@ export async function runWorkflowBackground(workflow: WorkflowDefinition, runId:
   );
 }
 
-async function _runWorkflowBackground(workflow: WorkflowDefinition, runId: string, customContext: Record<string, any> = {}, dbOverride?: any) {
+async function _runWorkflowBackground(
+  workflow: WorkflowDefinition,
+  runId: string,
+  customContext: Record<string, any> = {},
+  dbOverride?: any,
+  resumeState?: WorkflowResumeState
+) {
   const db = dbOverride || (await getDb());
   
   const rawWfId = workflow.id ? (typeof workflow.id === "object" ? (workflow.id as any).toString() : String(workflow.id)) : "";
   const cleanWfId = rawWfId.replace(/[⟨⟩]/g, "");
 
-  const formPayload = customContext.form || {};
-  const userContext = customContext.$user || createDefaultWorkflowUserContext();
+  const baseCtx = resumeState ? (resumeState.existingRunRecord.context || {}) : customContext;
+  const triggerOrigin = (resumeState
+    ? resumeState.existingRunRecord.triggerOrigin
+    : customContext?.__triggerOrigin) as RunTriggerOrigin | undefined;
+
+  const formPayload = baseCtx.form || {};
+  const userContext = baseCtx.$user || customContext?.$user || createDefaultWorkflowUserContext();
   let context: {
     steps: any;
     auth: any;
@@ -962,35 +1042,65 @@ async function _runWorkflowBackground(workflow: WorkflowDefinition, runId: strin
     dashboard_form: formPayload,
     $user: userContext,
     variables: {},
-    ...customContext,
+    ...baseCtx,
   };
   if (!context.$user) {
     context.$user = userContext;
   }
+  if (!context.steps || typeof context.steps !== "object") context.steps = {};
+  if (!context.auth || typeof context.auth !== "object") context.auth = {};
+  if (!context.variables || typeof context.variables !== "object") context.variables = {};
 
   const sanitizeContextForStorage = (ctx: Record<string, any>) => {
-    const { __vaultRefs, __stepLiteralVars, ...rest } = ctx || {};
+    const { __vaultRefs, __stepLiteralVars, __triggerOrigin, ...rest } = ctx || {};
     return rest;
   };
 
-  const runRecord: WorkflowRun = {
-    id: runId,
-    workflowId: cleanWfId,
-    status: "running",
-    startTime: new Date().toISOString(),
-    context: sanitizeContextForStorage(context),
-    logs: [],
-  };
+  const completedStepIdSet = new Set<string>(
+    resumeState
+      ? Array.from(resumeState.completedStepIds)
+      : []
+  );
+
+  const runRecord: WorkflowRun = resumeState
+    ? {
+        ...resumeState.existingRunRecord,
+        id: runId,
+        workflowId: resumeState.existingRunRecord.workflowId || cleanWfId,
+        workflowName: resumeState.existingRunRecord.workflowName || workflow.name,
+        status: "running",
+        pendingApproval: null,
+        completedStepIds: Array.from(completedStepIdSet),
+        logs: Array.isArray(resumeState.existingRunRecord.logs) ? [...resumeState.existingRunRecord.logs] : [],
+        approvalHistory: Array.isArray(resumeState.existingRunRecord.approvalHistory)
+          ? [...resumeState.existingRunRecord.approvalHistory]
+          : [],
+      }
+    : {
+        id: runId,
+        workflowId: cleanWfId,
+        workflowName: workflow.name,
+        status: "running",
+        startTime: new Date().toISOString(),
+        ...(triggerOrigin ? { triggerOrigin } : {}),
+        pendingApproval: null,
+        approvalHistory: [],
+        completedStepIds: [],
+        context: sanitizeContextForStorage(context),
+        logs: [],
+      };
   const pushStepLog = (entry: WorkflowRunLog) => {
     Array.prototype.push.call(runRecord.logs, { timestamp: new Date().toISOString(), ...entry });
   };
 
-  // Create initial run record in DB
-  const { id: _runId, ...dataWithoutId } = runRecord;
-  const idString = String(runId);
-  const dbId = idString.includes(":") ? idString.split(":")[1].replace(/[⟨⟩]/g, "") : idString.replace(/[⟨⟩]/g, "");
+  const dbId = extractRunDbId(runId);
   const runRecordId = new RecordId("workflow_run", dbId);
-  await db.query("CREATE $id CONTENT $data", { id: runRecordId, data: dataWithoutId });
+
+  if (!resumeState) {
+    // Create initial run record in DB
+    const { id: _runId, ...dataWithoutId } = runRecord;
+    await db.query("CREATE $id CONTENT $data", { id: runRecordId, data: dataWithoutId });
+  }
 
   let intermediateDirty = false;
   let isTerminalRunState = false;
@@ -1051,17 +1161,20 @@ async function _runWorkflowBackground(workflow: WorkflowDefinition, runId: strin
     }
   };
 
-  emitWorkflowEvent(runId, cleanWfId || "", "workflow_start", {
-    runId,
-    workflowId: cleanWfId,
-    startTime: runRecord.startTime,
-  });
+  if (!resumeState) {
+    emitWorkflowEvent(runId, cleanWfId || "", "workflow_start", {
+      runId,
+      workflowId: cleanWfId,
+      startTime: runRecord.startTime,
+    });
+  }
 
-  // Check read-workflow response cache
+  // Check read-workflow response cache (bypass whenever an approval gate is present or resuming)
+  const hasApprovalStep = (workflow.steps || []).some((s) => s.type === "approval");
   const cacheTtl = Number((workflow as any).cacheTtlSeconds || 0);
   const isReadWorkflow = workflow.direction === "read" || (workflow.steps && workflow.steps.every(s => (s as any).direction !== "write"));
   let cacheKey: string | null = null;
-  if (cacheTtl > 0 && isReadWorkflow && cleanWfId) {
+  if (!resumeState && !hasApprovalStep && cacheTtl > 0 && isReadWorkflow && cleanWfId) {
     const usesUserInSteps = /\$user\b/.test(JSON.stringify(workflow.steps || []));
     const { $user: _dropUser, form: ctxForm, dashboard_form: ctxDashForm, ...otherCtxKeys } = customContext || {};
     const keyPayload: Record<string, any> = {
@@ -1428,7 +1541,12 @@ async function _runWorkflowBackground(workflow: WorkflowDefinition, runId: strin
 
     const executeSingleStep = async (
       rawStep: WorkflowStep
-    ): Promise<{ outcome: "continue" | "abort"; step: WorkflowStep; logs: WorkflowRunLog[] }> => {
+    ): Promise<{
+      outcome: "continue" | "abort" | "pause";
+      step: WorkflowStep;
+      logs: WorkflowRunLog[];
+      pendingApproval?: PendingApprovalInfo;
+    }> => {
       const step = await resolveObjectSecrets({ ...rawStep }, STEP_SECRET_FIELDS);
       const stepLiteralVars = new Set<string>();
       if (Array.isArray(step.variables)) {
@@ -1443,13 +1561,14 @@ async function _runWorkflowBackground(workflow: WorkflowDefinition, runId: strin
       // Shallow per-step view over shared runContext so parallel steps keep __stepLiteralVars & inline auth isolated
       const context: typeof runContext = { ...runContext, __stepLiteralVars: stepLiteralVars };
       const stepLogs: WorkflowRunLog[] = [];
+      let pendingApproval: PendingApprovalInfo | undefined;
       const pushStepLog = (entry: WorkflowRunLog) => {
         Array.prototype.push.call(stepLogs, { timestamp: new Date().toISOString(), ...entry });
       };
 
       // Each step runs inside a Sentry span. The callback returns a signal
-      // ("continue" | "abort") so the wave runner can aggregate results cleanly.
-      const stepResult: "continue" | "abort" = await Sentry.startSpan(
+      // ("continue" | "abort" | "pause") so the wave runner can aggregate results cleanly.
+      const stepResult: "continue" | "abort" | "pause" = await Sentry.startSpan(
         {
           name: `step: ${step.id} (${step.type || "grpc"})`,
           op: "workflow.step",
@@ -1458,7 +1577,7 @@ async function _runWorkflowBackground(workflow: WorkflowDefinition, runId: strin
             "workflow.step.type": step.type || "grpc",
           },
         },
-        async (): Promise<"continue" | "abort"> => {
+        async (): Promise<"continue" | "abort" | "pause"> => {
           let stepAuthHeader = await getStepAuthHeader(step, db, context, tokenCache, resolveRunConnection);
           if (!stepAuthHeader && authToken) {
             stepAuthHeader = `Bearer ${authToken}`;
@@ -1471,6 +1590,66 @@ async function _runWorkflowBackground(workflow: WorkflowDefinition, runId: strin
             stepId: step.id,
             stepType: step.type || "grpc",
           });
+
+      if (step.type === "approval") {
+        const targetGroup = normalizeGroupName(step.approvalGroup || "");
+        if (!targetGroup) {
+          const errMsg = "Approval step requires a target group to be configured.";
+          pushStepLog({
+            stepId: step.id,
+            stepType: "approval",
+            status: "error",
+            request: { group: step.approvalGroup || "" },
+            error: errMsg,
+            latencyMs: 0,
+          });
+          emitWorkflowEvent(runId, workflow.id || "", "step_failed", {
+            stepId: step.id,
+            error: errMsg,
+          });
+          return "abort";
+        }
+
+        const title = step.approvalTitle
+          ? interpolateTemplate(step.approvalTitle, context).trim()
+          : undefined;
+        const message = step.approvalMessage
+          ? interpolateTemplate(step.approvalMessage, context).trim()
+          : undefined;
+        const requestedAt = new Date().toISOString();
+        const expiresAt = computeApprovalExpiresAt(requestedAt, step.approvalTimeoutMinutes);
+
+        pendingApproval = {
+          stepId: step.id,
+          group: targetGroup,
+          title: title || undefined,
+          message: message || undefined,
+          disallowSelf: Boolean(step.approvalDisallowSelf),
+          requestedAt,
+          requestedBy: {
+            sub: userContext?.sub || "anonymous",
+            username: userContext?.username || userContext?.name || userContext?.sub || "anonymous",
+            email: userContext?.email || undefined,
+          },
+          expiresAt,
+        };
+
+        pushStepLog({
+          stepId: step.id,
+          stepType: "approval",
+          status: "waiting_approval",
+          request: {
+            group: targetGroup,
+            title: pendingApproval.title,
+            message: pendingApproval.message,
+            disallowSelf: pendingApproval.disallowSelf,
+            expiresAt,
+          },
+          timestamp: requestedAt,
+        });
+
+        return "pause";
+      }
 
       if (step.type === "grpc_stream") {
         let requestPayload: any;
@@ -3227,16 +3406,20 @@ async function _runWorkflowBackground(workflow: WorkflowDefinition, runId: strin
 
       }); // end Sentry.startSpan for step
 
-      return { outcome: stepResult, step, logs: stepLogs };
+      return { outcome: stepResult, step, logs: stepLogs, pendingApproval };
     };
 
     const waves = buildExecutionWaves(executionSteps, workflow.direction);
     for (const wave of waves) {
-      const waveResults = wave.length === 1
-        ? [await executeSingleStep(wave[0])]
-        : await Promise.all(wave.map((rawStep) => executeSingleStep(rawStep)));
+      const remainingWave = wave.filter((s) => !completedStepIdSet.has(s.id));
+      if (remainingWave.length === 0) continue;
+
+      const waveResults = remainingWave.length === 1
+        ? [await executeSingleStep(remainingWave[0])]
+        : await Promise.all(remainingWave.map((rawStep) => executeSingleStep(rawStep)));
 
       let aborted = false;
+      let pausedPending: PendingApprovalInfo | undefined;
       for (const res of waveResults) {
         for (const log of res.logs) {
           runRecord.logs.push(log);
@@ -3245,34 +3428,17 @@ async function _runWorkflowBackground(workflow: WorkflowDefinition, runId: strin
           aborted = true;
           continue;
         }
+        if (res.outcome === "pause") {
+          if (res.pendingApproval) {
+            pausedPending = res.pendingApproval;
+          }
+          continue;
+        }
+
+        completedStepIdSet.add(res.step.id);
 
         // Map any upstream variables produced by this step in deterministic step order
-        const step = res.step;
-        const stepResponse = context.steps[step.id]?.response;
-        if (stepResponse !== undefined && Array.isArray(step.variables)) {
-          if (!context.variables) context.variables = {};
-          for (const v of step.variables) {
-            if (v.direction === "up") {
-              const rawName = (v.name || "").trim().replace(/^\{\{\s*|\s*\}\}$/g, "");
-              const val = (rawName && rawName !== "response" && rawName !== "data")
-                ? (resolveSubPath(stepResponse, rawName) ?? stepResponse)
-                : stepResponse;
-
-              if (v.alias && v.alias.trim()) {
-                const cleanAlias = v.alias.trim().replace(/^\{\{\s*|\s*\}\}$/g, "");
-                context.variables[cleanAlias] = val;
-              }
-              if (v.name && v.name.trim()) {
-                const cleanName = v.name.trim().replace(/^\{\{\s*|\s*\}\}$/g, "");
-                context.variables[cleanName] = val;
-              }
-            }
-          }
-          const lastStepLog = res.logs[res.logs.length - 1];
-          if (lastStepLog) {
-            (lastStepLog as any).variables = { ...(context.variables || {}) };
-          }
-        }
+        applyUpstreamStepVariables(res.step, context, res.logs);
       }
 
       if (aborted) {
@@ -3281,6 +3447,8 @@ async function _runWorkflowBackground(workflow: WorkflowDefinition, runId: strin
           .find((l) => l.status === "error");
         runRecord.status = "failed";
         runRecord.endTime = new Date().toISOString();
+        runRecord.pendingApproval = null;
+        runRecord.completedStepIds = Array.from(completedStepIdSet);
         await saveRunState(true);
         emitWorkflowEvent(runId, workflow.id || "", "workflow_failed", {
           runId,
@@ -3292,12 +3460,34 @@ async function _runWorkflowBackground(workflow: WorkflowDefinition, runId: strin
         return;
       }
 
+      if (pausedPending) {
+        runRecord.status = "waiting_approval";
+        runRecord.pendingApproval = pausedPending;
+        runRecord.completedStepIds = Array.from(completedStepIdSet);
+        await saveRunState(true);
+        emitWorkflowEvent(runId, workflow.id || "", "approval_required", {
+          runId,
+          workflowId: workflow.id,
+          stepId: pausedPending.stepId,
+          group: pausedPending.group,
+          title: pausedPending.title,
+          message: pausedPending.message,
+          disallowSelf: pausedPending.disallowSelf,
+          requestedAt: pausedPending.requestedAt,
+          requestedBy: pausedPending.requestedBy,
+          expiresAt: pausedPending.expiresAt,
+        });
+        return;
+      }
+
       saveRunState(false);
     }
 
     // All steps successful
     runRecord.status = "completed";
     runRecord.endTime = new Date().toISOString();
+    runRecord.pendingApproval = null;
+    runRecord.completedStepIds = Array.from(completedStepIdSet);
     await saveRunState(true);
 
     if (cacheKey && cacheTtl > 0) {
@@ -3314,6 +3504,8 @@ async function _runWorkflowBackground(workflow: WorkflowDefinition, runId: strin
     Sentry.captureException(error);
     runRecord.status = "failed";
     runRecord.endTime = new Date().toISOString();
+    runRecord.pendingApproval = null;
+    runRecord.completedStepIds = Array.from(completedStepIdSet);
     pushStepLog({
       stepId: "SYSTEM",
       status: "error",
@@ -3329,5 +3521,399 @@ async function _runWorkflowBackground(workflow: WorkflowDefinition, runId: strin
       error: error.message,
       endTime: runRecord.endTime,
     });
+  }
+}
+
+function replaceApprovalStepLog(
+  logs: WorkflowRunLog[],
+  stepId: string,
+  replacement: WorkflowRunLog
+): WorkflowRunLog[] {
+  const copy = Array.isArray(logs) ? [...logs] : [];
+  for (let i = copy.length - 1; i >= 0; i--) {
+    if (copy[i]?.stepId === stepId && copy[i]?.status === "waiting_approval") {
+      copy[i] = replacement;
+      return copy;
+    }
+  }
+  copy.push(replacement);
+  return copy;
+}
+
+/**
+ * If `runRecord` is waiting for approval past its deadline, transition it to failed/expired
+ * in SurrealDB and emit SSE failure events. Returns true if it expired.
+ */
+export async function expireWorkflowApprovalIfNeeded(
+  db: any,
+  runRecord: any,
+  nowMs: number = Date.now()
+): Promise<boolean> {
+  if (!runRecord || runRecord.status !== "waiting_approval") return false;
+  const pending = runRecord.pendingApproval as PendingApprovalInfo | undefined;
+  if (!isApprovalExpired(pending, nowMs)) return false;
+
+  const dbId = extractRunDbId(runRecord.id);
+  if (!dbId || !pending) return false;
+  const runRecordId = new RecordId("workflow_run", dbId);
+  const decidedAt = new Date(nowMs).toISOString();
+  const requestedAtMs = Date.parse(pending.requestedAt || decidedAt);
+  const latencyMs = Number.isFinite(requestedAtMs) ? Math.max(0, nowMs - requestedAtMs) : 0;
+
+  const expiredRecord: ApprovalRecord = {
+    stepId: pending.stepId,
+    group: pending.group,
+    decision: "expired",
+    decidedAt,
+    comment: "Approval request expired",
+    requestedAt: pending.requestedAt,
+    requestedBy: pending.requestedBy,
+    title: pending.title,
+    message: pending.message,
+  };
+
+  const nextLogs = replaceApprovalStepLog(runRecord.logs || [], pending.stepId, {
+    stepId: pending.stepId,
+    stepType: "approval",
+    status: "error",
+    request: {
+      group: pending.group,
+      title: pending.title,
+      message: pending.message,
+      disallowSelf: pending.disallowSelf,
+      expiresAt: pending.expiresAt,
+    },
+    response: expiredRecord,
+    error: "Approval request expired",
+    latencyMs,
+    timestamp: decidedAt,
+  });
+
+  const nextHistory: ApprovalRecord[] = [
+    ...(Array.isArray(runRecord.approvalHistory) ? runRecord.approvalHistory : []),
+    expiredRecord,
+  ];
+
+  const { id: _ignoreId, ...rest } = runRecord;
+  const updatedData = {
+    ...rest,
+    status: "failed",
+    endTime: decidedAt,
+    pendingApproval: null,
+    approvalHistory: nextHistory,
+    logs: nextLogs,
+  };
+
+  await db.query("UPDATE $id CONTENT $data", { id: runRecordId, data: updatedData });
+
+  Object.assign(runRecord, updatedData, { id: `workflow_run:${dbId}` });
+
+  const eventRunId = `workflow_run:${dbId}`;
+  const wfId = String(runRecord.workflowId || "");
+  emitWorkflowEvent(eventRunId, wfId, "step_failed", {
+    stepId: pending.stepId,
+    error: "Approval request expired",
+    timestamp: decidedAt,
+  });
+  emitWorkflowEvent(eventRunId, wfId, "workflow_failed", {
+    runId: eventRunId,
+    workflowId: wfId,
+    status: "failed",
+    error: "Approval request expired",
+    endTime: decidedAt,
+  });
+
+  return true;
+}
+
+/**
+ * Scan waiting_approval runs and expire any whose deadline has passed.
+ */
+export async function sweepExpiredApprovals(
+  db: any,
+  nowMs: number = Date.now()
+): Promise<number> {
+  if (!db) return 0;
+  let expiredCount = 0;
+  try {
+    const res: any = await db.query(
+      "SELECT * FROM workflow_run WHERE status = 'waiting_approval' LIMIT 200;"
+    );
+    const rows = Array.isArray(res?.[0]) ? res[0] : Array.isArray(res) ? res : [];
+    for (const row of rows) {
+      if (row && (await expireWorkflowApprovalIfNeeded(db, row, nowMs))) {
+        expiredCount++;
+      }
+    }
+  } catch (err: any) {
+    console.warn("[APPROVAL] sweepExpiredApprovals warning:", err?.message || err);
+  }
+  return expiredCount;
+}
+
+export interface DecideApprovalResult {
+  ok: boolean;
+  status: number;
+  error?: string;
+  decision?: ApprovalDecision;
+  runStatus?: WorkflowRun["status"];
+  run?: any;
+}
+
+/**
+ * Record an approval or rejection for a paused workflow run, enforcing group membership
+ * and optional self-approval guards, and resume downstream steps when approved.
+ */
+export async function decideWorkflowApproval(params: {
+  db?: any;
+  runId: string;
+  decision: ApprovalDecision;
+  comment?: string;
+  ctx: EffectiveAccessContext;
+  workflowOverride?: WorkflowDefinition;
+  awaitResume?: boolean;
+}): Promise<DecideApprovalResult> {
+  const db = params.db || (await getDb());
+  const dbId = extractRunDbId(params.runId);
+  if (!dbId) {
+    return { ok: false, status: 400, error: "Invalid workflow run ID." };
+  }
+
+  const lockKey = `lock:approval:${dbId}`;
+  const locked = await acquireLock(lockKey, 15);
+  if (!locked) {
+    return {
+      ok: false,
+      status: 409,
+      error: "Another approval action is already in progress for this run.",
+    };
+  }
+
+  try {
+    const runRecordId = new RecordId("workflow_run", dbId);
+    const runRes = await db.select(runRecordId).catch(() => null);
+    const run = Array.isArray(runRes) ? runRes[0] : runRes;
+    if (!run) {
+      return { ok: false, status: 404, error: "Workflow run not found." };
+    }
+    run.id = `workflow_run:${dbId}`;
+
+    if (run.status !== "waiting_approval" || !run.pendingApproval) {
+      return {
+        ok: false,
+        status: 409,
+        error: `Run is not waiting for approval (current status: ${run.status || "unknown"}).`,
+        run,
+      };
+    }
+
+    if (await expireWorkflowApprovalIfNeeded(db, run)) {
+      return {
+        ok: false,
+        status: 410,
+        error: "This approval request has expired.",
+        run,
+      };
+    }
+
+    const pending = run.pendingApproval as PendingApprovalInfo;
+    const perm = evaluateApprovalPermission(params.ctx, pending);
+    if (!perm.allowed) {
+      return {
+        ok: false,
+        status: 403,
+        error: perm.reason || "You are not authorized to decide this approval.",
+      };
+    }
+
+    const decidedAt = new Date().toISOString();
+    const cleanComment = params.comment?.trim() ? params.comment.trim().slice(0, 2000) : undefined;
+    const deciderLabel = params.ctx.username || params.ctx.email || params.ctx.sub;
+    const approvalRecord: ApprovalRecord = {
+      stepId: pending.stepId,
+      group: pending.group,
+      decision: params.decision,
+      decidedBy: {
+        sub: params.ctx.sub,
+        username: params.ctx.username || params.ctx.sub,
+        email: params.ctx.email,
+      },
+      decidedAt,
+      ...(cleanComment ? { comment: cleanComment } : {}),
+      requestedAt: pending.requestedAt,
+      requestedBy: pending.requestedBy,
+      title: pending.title,
+      message: pending.message,
+    };
+
+    const reqMs = Date.parse(pending.requestedAt || decidedAt);
+    const latencyMs = Number.isFinite(reqMs) ? Math.max(0, Date.parse(decidedAt) - reqMs) : 0;
+    const eventRunId = `workflow_run:${dbId}`;
+    const wfIdStr = String(run.workflowId || "");
+    const cleanWfDbId = normalizeWorkflowChannelId(wfIdStr);
+    const nextHistory: ApprovalRecord[] = [
+      ...(Array.isArray(run.approvalHistory) ? run.approvalHistory : []),
+      approvalRecord,
+    ];
+
+    if (params.decision === "rejected") {
+      const errMsg = `Rejected by ${deciderLabel}${cleanComment ? `: ${cleanComment}` : ""}`;
+      const nextLogs = replaceApprovalStepLog(run.logs || [], pending.stepId, {
+        stepId: pending.stepId,
+        stepType: "approval",
+        status: "error",
+        request: {
+          group: pending.group,
+          title: pending.title,
+          message: pending.message,
+          disallowSelf: pending.disallowSelf,
+          expiresAt: pending.expiresAt,
+        },
+        response: approvalRecord,
+        error: errMsg,
+        latencyMs,
+        timestamp: decidedAt,
+      });
+
+      const { id: _ignoreId, ...rest } = run;
+      const updatedData = {
+        ...rest,
+        status: "failed" as const,
+        endTime: decidedAt,
+        pendingApproval: null,
+        approvalHistory: nextHistory,
+        logs: nextLogs,
+      };
+      await db.query("UPDATE $id CONTENT $data", { id: runRecordId, data: updatedData });
+
+      emitWorkflowEvent(eventRunId, wfIdStr, "step_failed", {
+        stepId: pending.stepId,
+        error: errMsg,
+        timestamp: decidedAt,
+      });
+      emitWorkflowEvent(eventRunId, wfIdStr, "approval_resolved", {
+        runId: eventRunId,
+        workflowId: wfIdStr,
+        stepId: pending.stepId,
+        decision: "rejected",
+        decidedBy: approvalRecord.decidedBy,
+        comment: cleanComment,
+        timestamp: decidedAt,
+      });
+      emitWorkflowEvent(eventRunId, wfIdStr, "workflow_failed", {
+        runId: eventRunId,
+        workflowId: wfIdStr,
+        status: "failed",
+        error: errMsg,
+        endTime: decidedAt,
+      });
+
+      return {
+        ok: true,
+        status: 200,
+        decision: "rejected",
+        runStatus: "failed",
+        run: { id: eventRunId, ...updatedData },
+      };
+    }
+
+    // Approved: load workflow definition, persist step completion, and resume remaining waves
+    let workflow: WorkflowDefinition | undefined = params.workflowOverride;
+    if (!workflow && cleanWfDbId) {
+      const wfRes = await db.select(new RecordId("workflow", cleanWfDbId)).catch(() => null);
+      const wfDoc = Array.isArray(wfRes) ? wfRes[0] : wfRes;
+      if (wfDoc) {
+        workflow = { ...wfDoc, id: `workflow:${cleanWfDbId}` };
+      }
+    }
+    if (!workflow) {
+      return { ok: false, status: 404, error: "Workflow definition not found." };
+    }
+
+    const nextContext: Record<string, any> = {
+      ...(run.context || {}),
+      steps: {
+        ...((run.context || {}).steps || {}),
+        [pending.stepId]: { response: approvalRecord },
+      },
+    };
+    const approvalStepDef = (workflow.steps || []).find((s) => s.id === pending.stepId);
+    const updatedLogs = replaceApprovalStepLog(run.logs || [], pending.stepId, {
+      stepId: pending.stepId,
+      stepType: "approval",
+      status: "success",
+      request: {
+        group: pending.group,
+        title: pending.title,
+        message: pending.message,
+        disallowSelf: pending.disallowSelf,
+        expiresAt: pending.expiresAt,
+      },
+      response: approvalRecord,
+      latencyMs,
+      timestamp: decidedAt,
+    });
+    if (approvalStepDef) {
+      applyUpstreamStepVariables(approvalStepDef, nextContext, updatedLogs);
+    }
+
+    const completedStepIds = Array.from(
+      new Set([...(Array.isArray(run.completedStepIds) ? run.completedStepIds : []), pending.stepId])
+    );
+
+    const { id: _ignoreId, ...rest } = run;
+    const updatedData = {
+      ...rest,
+      status: "running" as const,
+      pendingApproval: null,
+      approvalHistory: nextHistory,
+      completedStepIds,
+      context: nextContext,
+      logs: updatedLogs,
+    };
+
+    await db.query("UPDATE $id CONTENT $data", { id: runRecordId, data: updatedData });
+
+    emitWorkflowEvent(eventRunId, wfIdStr, "step_complete", {
+      stepId: pending.stepId,
+      response: approvalRecord,
+      latencyMs,
+      timestamp: decidedAt,
+    });
+    emitWorkflowEvent(eventRunId, wfIdStr, "approval_resolved", {
+      runId: eventRunId,
+      workflowId: wfIdStr,
+      stepId: pending.stepId,
+      decision: "approved",
+      decidedBy: approvalRecord.decidedBy,
+      comment: cleanComment,
+      timestamp: decidedAt,
+    });
+
+    const resumedRunRecord: WorkflowRun = {
+      id: eventRunId,
+      ...updatedData,
+    };
+
+    const resumePromise = _runWorkflowBackground(workflow, eventRunId, nextContext, db, {
+      existingRunRecord: resumedRunRecord,
+      completedStepIds: new Set(completedStepIds),
+    }).catch((err) => {
+      console.error(`[APPROVAL] Failed to resume workflow run ${eventRunId}:`, err);
+    });
+
+    if (params.awaitResume) {
+      await resumePromise;
+    }
+
+    return {
+      ok: true,
+      status: 200,
+      decision: "approved",
+      runStatus: "running",
+      run: resumedRunRecord,
+    };
+  } finally {
+    await releaseLock(lockKey).catch(() => {});
   }
 }

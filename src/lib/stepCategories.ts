@@ -32,6 +32,7 @@ export function getStepCategory(type?: string, explicitCategory?: StepCategory, 
   switch (type) {
     case "transform":
     case "text_transform":
+    case "approval":
       return "transform";
     default:
       // gRPC, REST, Database can act as intermediate transforms if connected to upstream source(s)
@@ -62,7 +63,7 @@ export interface StepVariable {
 
 export interface WorkflowStep {
   id: string;
-  type?: "grpc" | "table" | "chart" | "database" | "rest" | "grpc_stream" | "rest_stream" | "surreal_live" | "infographic" | "transform" | "text_transform" | "s3" | "oauth_token" | "authz";
+  type?: "grpc" | "table" | "chart" | "database" | "rest" | "grpc_stream" | "rest_stream" | "surreal_live" | "infographic" | "transform" | "text_transform" | "s3" | "oauth_token" | "authz" | "approval";
   category?: StepCategory;
   /** Data flow direction: "read" fetches data FROM the source, "write" sends data TO the source. */
   direction?: "read" | "write";
@@ -143,4 +144,10 @@ export interface WorkflowStep {
   authzResourceProperties?: string;
   authzContext?: string;
   authzCustomPayload?: boolean;
+  // Human Approval Gate step fields
+  approvalGroup?: string;
+  approvalTitle?: string;
+  approvalMessage?: string;
+  approvalDisallowSelf?: boolean;
+  approvalTimeoutMinutes?: number;
 }

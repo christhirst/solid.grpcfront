@@ -121,7 +121,20 @@ export async function POST(event: APIEvent) {
 
   const runId = `run:${uuidv4()}`;
   const $user = await buildWorkflowUserContext(event.request, db);
-  runWorkflowBackground(workflow, runId, { form: formPayload, dashboard_form: formPayload, $user }).catch((err) => {
+  const triggerOrigin = {
+    source: "dashboard" as const,
+    dashboardId: `dashboard:${dbId}`,
+    dashboardName: String((dashboard as any).name || "Untitled Dashboard"),
+    dashboardDescription: String((dashboard as any).description || ""),
+    buttonId: button.id,
+    buttonLabel: String((button as any).label || ""),
+  };
+  runWorkflowBackground(workflow, runId, {
+    form: formPayload,
+    dashboard_form: formPayload,
+    $user,
+    __triggerOrigin: triggerOrigin,
+  }).catch((err) => {
     console.error(`Failed to run background workflow ${(workflow as any).id} for run ${runId}`, err);
   });
 

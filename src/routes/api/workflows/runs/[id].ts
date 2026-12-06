@@ -1,5 +1,6 @@
 import { APIEvent } from "@solidjs/start/server";
 import { getDb } from "~/lib/db";
+import { expireWorkflowApprovalIfNeeded } from "~/lib/workflowEngine";
 import { RecordId } from "surrealdb";
 
 export async function GET(event: APIEvent) {
@@ -24,7 +25,12 @@ export async function GET(event: APIEvent) {
     }
 
     const record = Array.isArray(records) ? records[0] : records;
-    if (record) record.id = `workflow_run:${dbId}`;
+    if (record) {
+      record.id = `workflow_run:${dbId}`;
+      if (record.status === "waiting_approval") {
+        await expireWorkflowApprovalIfNeeded(db, record);
+      }
+    }
 
     return new Response(JSON.stringify({ success: true, data: record }), {
       headers: { "Content-Type": "application/json" },

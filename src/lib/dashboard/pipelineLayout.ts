@@ -1,9 +1,9 @@
 import type { WorkflowStep } from "~/lib/stepCategories";
 import type { PipelineOrientation } from "~/lib/dashboard/widgetTypes";
 
-export type PipelineStepStatus = "pending" | "running" | "success" | "failed" | "skipped";
+export type PipelineStepStatus = "pending" | "running" | "waiting_approval" | "success" | "failed" | "skipped";
 
-export type PipelineEdgeVisualState = "pending" | "running" | "success" | "failed";
+export type PipelineEdgeVisualState = "pending" | "running" | "waiting_approval" | "success" | "failed";
 
 export interface PipelineEdge {
   id: string;
@@ -40,11 +40,15 @@ export interface PipelineStepState {
   error?: string;
   timestamp?: string;
   responsePreview?: unknown;
+  approvalGroup?: string;
+  approvalTitle?: string;
+  approvalMessage?: string;
+  expiresAt?: string;
 }
 
 export interface PipelineRunSnapshot {
   runId?: string;
-  status: "idle" | "running" | "completed" | "failed";
+  status: "idle" | "running" | "waiting_approval" | "completed" | "failed";
   startTime?: string;
   endTime?: string;
   error?: string;
@@ -75,6 +79,8 @@ export function getPipelineStepIcon(type?: string): string {
       return "🛡️";
     case "oauth_token":
       return "🔑";
+    case "approval":
+      return "✅";
     case "grpc_stream":
     case "rest_stream":
     case "surreal_live":
@@ -320,6 +326,9 @@ export function getEdgeVisualState(
   if (sourceStatus === "failed" || targetStatus === "failed") {
     return "failed";
   }
+  if (sourceStatus === "waiting_approval" || targetStatus === "waiting_approval") {
+    return "waiting_approval";
+  }
   if (sourceStatus === "running" || targetStatus === "running") {
     return "running";
   }
@@ -372,24 +381,45 @@ export function deriveStepStatesFromRun(
   }
 
   const runStatus: PipelineRunSnapshot["status"] =
-    run.status === "running" || run.status === "completed" || run.status === "failed"
+    run.status === "running" ||
+    run.status === "waiting_approval" ||
+    run.status === "completed" ||
+    run.status === "failed"
       ? run.status
       : "idle";
 
+  const pending = run.pendingApproval && typeof run.pendingApproval === "object" ? run.pendingApproval : null;
   let firstError: string | undefined = systemError;
   for (const step of steps || []) {
     if (!step?.id) continue;
     const log = latestLogByStep.get(step.id);
+    const isPendingHere = runStatus === "waiting_approval" && pending?.stepId === step.id;
     if (!log) {
-      base.steps[step.id] = {
-        stepId: step.id,
-        status: runStatus === "failed" ? "skipped" : "pending",
-      };
+      if (isPendingHere) {
+        base.steps[step.id] = {
+          stepId: step.id,
+          status: "waiting_approval",
+          approvalGroup: pending.group ? String(pending.group) : undefined,
+          approvalTitle: pending.title ? String(pending.title) : undefined,
+          approvalMessage: pending.message ? String(pending.message) : undefined,
+          expiresAt: pending.expiresAt ? String(pending.expiresAt) : undefined,
+          timestamp: pending.requestedAt ? String(pending.requestedAt) : undefined,
+        };
+      } else {
+        base.steps[step.id] = {
+          stepId: step.id,
+          status: runStatus === "failed" ? "skipped" : "pending",
+        };
+      }
       continue;
     }
 
     const mappedStatus: PipelineStepStatus =
-      log.status === "error" ? "failed" : "success";
+      isPendingHere || log.status === "waiting_approval"
+        ? "waiting_approval"
+        : log.status === "error"
+          ? "failed"
+          : "success";
     if (mappedStatus === "failed" && !firstError && log.error) {
       firstError = String(log.error);
     }
@@ -401,6 +431,14 @@ export function deriveStepStatesFromRun(
       error: log.error ? String(log.error) : undefined,
       timestamp: log.timestamp ? String(log.timestamp) : undefined,
       responsePreview: log.response !== undefined ? log.response : undefined,
+      ...(mappedStatus === "waiting_approval"
+        ? {
+            approvalGroup: pending?.group || log.request?.group,
+            approvalTitle: pending?.title || log.request?.title,
+            approvalMessage: pending?.message || log.request?.message,
+            expiresAt: pending?.expiresAt || log.request?.expiresAt,
+          }
+        : {}),
     };
   }
 
@@ -465,6 +503,49 @@ export function applyLiveEventToStates(
       ...prev,
       runId: event.runId || prev.runId,
       status: "running",
+      steps: nextSteps,
+    };
+  }
+
+  if (eventType === "approval_required") {
+    const stepId = data.stepId;
+    if (stepId) {
+      const existing = nextSteps[stepId] || { stepId, status: "pending" as const };
+      nextSteps[stepId] = {
+        ...existing,
+        stepId,
+        status: "waiting_approval",
+        approvalGroup: data.group ? String(data.group) : existing.approvalGroup,
+        approvalTitle: data.title ? String(data.title) : existing.approvalTitle,
+        approvalMessage: data.message ? String(data.message) : existing.approvalMessage,
+        expiresAt: data.expiresAt ? String(data.expiresAt) : existing.expiresAt,
+        error: undefined,
+        timestamp: data.requestedAt || ts || existing.timestamp,
+      };
+    }
+    return {
+      ...prev,
+      runId: data.runId || event.runId || prev.runId,
+      status: "waiting_approval",
+      steps: nextSteps,
+    };
+  }
+
+  if (eventType === "approval_resolved") {
+    const stepId = data.stepId;
+    if (stepId && data.decision === "approved") {
+      const existing = nextSteps[stepId] || { stepId, status: "pending" as const };
+      nextSteps[stepId] = {
+        ...existing,
+        stepId,
+        status: "success",
+        timestamp: ts || existing.timestamp,
+      };
+    }
+    return {
+      ...prev,
+      runId: data.runId || event.runId || prev.runId,
+      status: data.decision === "approved" ? "running" : prev.status,
       steps: nextSteps,
     };
   }

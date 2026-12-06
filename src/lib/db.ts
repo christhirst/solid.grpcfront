@@ -718,6 +718,7 @@ export async function getDb(): Promise<TracedDb> {
                     DEFINE INDEX IF NOT EXISTS idx_dashboard_updated ON dashboard FIELDS updated_at;
                     DEFINE INDEX IF NOT EXISTS idx_workflow_updated ON workflow FIELDS updated_at;
                     DEFINE INDEX IF NOT EXISTS idx_workflow_run_lookup ON workflow_run FIELDS workflowId, startTime;
+                    DEFINE INDEX IF NOT EXISTS idx_workflow_run_status ON workflow_run FIELDS status, startTime;
                     DEFINE INDEX IF NOT EXISTS idx_group_member_sub ON group_member FIELDS userSub;
                     DEFINE INDEX IF NOT EXISTS idx_group_member_username ON group_member FIELDS username;
                     DEFINE FIELD IF NOT EXISTS username_lc ON group_member VALUE string::lowercase(username ?? '');

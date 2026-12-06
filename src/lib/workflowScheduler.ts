@@ -1,6 +1,6 @@
 import cron, { ScheduledTask } from "node-cron";
 import { getDb } from "~/lib/db";
-import { runWorkflowBackground, WorkflowDefinition } from "~/lib/workflowEngine";
+import { runWorkflowBackground, sweepExpiredApprovals, WorkflowDefinition } from "~/lib/workflowEngine";
 import { acquireLock } from "~/lib/cache/redis";
 import { v4 as uuidv4 } from "uuid";
 import { logger } from "./logger";
@@ -13,12 +13,28 @@ const console = {
 
 // Store scheduled jobs to allow stopping/updating them
 const scheduledJobs = new Map<string, ScheduledTask>();
+let approvalSweepTimer: ReturnType<typeof setInterval> | null = null;
 
 /**
  * Initialize all scheduled workflows from the database.
  */
 export async function initWorkflowScheduler() {
   console.log("Initializing workflow scheduler...");
+  if (!approvalSweepTimer) {
+    approvalSweepTimer = setInterval(async () => {
+      try {
+        const locked = await acquireLock("lock:approval_expiry_sweep", 55);
+        if (!locked) return;
+        const db = await getDb();
+        await sweepExpiredApprovals(db);
+      } catch (err) {
+        console.warn("[Scheduler] Approval expiration sweep warning:", err);
+      }
+    }, 60_000);
+    if (typeof (approvalSweepTimer as any).unref === "function") {
+      (approvalSweepTimer as any).unref();
+    }
+  }
   try {
     const db = await getDb();
     const result = await db.query("SELECT * FROM workflow WHERE schedule AND schedule != ''");
@@ -72,7 +88,9 @@ export function scheduleWorkflow(workflow: any) {
       };
 
       try {
-        await runWorkflowBackground(normalizedWorkflow, runId);
+        await runWorkflowBackground(normalizedWorkflow, runId, {
+          __triggerOrigin: { source: "cron" },
+        });
       } catch (err) {
         console.error(`Scheduled run failed for ${workflowId}:`, err);
       }

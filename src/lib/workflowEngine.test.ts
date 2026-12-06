@@ -1,23 +1,64 @@
 import { describe, expect, it } from "bun:test";
+import { buildAccessContext } from "./groupAuth";
 import {
   buildExecutionWaves,
+  decideWorkflowApproval,
   evaluatePayload,
   normalizeWorkflowChannelId,
   runWorkflowBackground,
   safeJsonParseWithEscapes,
+  sweepExpiredApprovals,
   workflowStreamManager,
   type WorkflowDefinition,
 } from "./workflowEngine";
 
-function createMockDb() {
+function createMockDb(initialWorkflows: Record<string, any> = {}) {
   const queries: Array<{ sql: string; vars?: Record<string, any> }> = [];
+  const runs = new Map<string, any>();
+  const workflows = new Map<string, any>(Object.entries(initialWorkflows));
+  const normalizeKey = (raw: any): string => {
+    const str = typeof raw === "object" && raw !== null ? String(raw) : String(raw || "");
+    const stripped = str.includes(":") ? str.split(":").slice(1).join(":") : str;
+    return stripped.replace(/[⟨⟩]/g, "").trim();
+  };
+
   return {
     queries,
+    runs,
+    workflows,
     query: async (sql: string, vars?: Record<string, any>) => {
       queries.push({ sql, vars });
+      if (sql.startsWith("CREATE $id CONTENT $data") && vars?.id) {
+        const key = normalizeKey(vars.id);
+        runs.set(key, { id: `workflow_run:${key}`, ...structuredClone(vars.data) });
+      } else if (sql.startsWith("UPDATE $id CONTENT $data") && vars?.id) {
+        const key = normalizeKey(vars.id);
+        runs.set(key, { id: `workflow_run:${key}`, ...structuredClone(vars.data) });
+      } else if (sql.startsWith("UPDATE $id MERGE $data") && vars?.id) {
+        const key = normalizeKey(vars.id);
+        const existing = runs.get(key) || {};
+        runs.set(key, { ...existing, ...structuredClone(vars.data), id: `workflow_run:${key}` });
+      } else if (sql.includes("FROM workflow_run WHERE status = 'waiting_approval'")) {
+        const waiting = Array.from(runs.values())
+          .filter((r) => r.status === "waiting_approval")
+          .map((r) => structuredClone(r));
+        return [waiting];
+      }
       return [[]];
     },
-    select: async () => [],
+    select: async (thing: any) => {
+      const str = typeof thing === "object" && thing !== null ? String(thing) : String(thing || "");
+      const key = normalizeKey(thing);
+      if (str.startsWith("workflow_run:") || (!str.startsWith("workflow:") && runs.has(key))) {
+        const rec = runs.get(key);
+        return rec ? structuredClone(rec) : null;
+      }
+      if (str.startsWith("workflow:") || workflows.has(key)) {
+        const wf = workflows.get(key);
+        return wf ? structuredClone(wf) : null;
+      }
+      return [];
+    },
   };
 }
 
@@ -738,5 +779,241 @@ describe("runWorkflowBackground", () => {
       workflowStreamManager.off("wf:test-sse-fail", onWf);
       workflowStreamManager.off("run:workflow_run:run-sse-fail", onRun);
     }
+  });
+
+  it("pauses on approval step and resumes downstream steps only after group member approves", async () => {
+    const workflow: WorkflowDefinition = {
+      id: "workflow:wf-approval-1",
+      name: "Deploy With Approval",
+      direction: "read",
+      protoContent: "",
+      serverAddress: "localhost:50051",
+      useTls: false,
+      steps: [
+        {
+          id: "prepare",
+          type: "transform",
+          requestBodyTemplate: "{}",
+          transformExpression: '{"env": form.env, "build": "v42"}',
+        } as any,
+        {
+          id: "gate_1",
+          type: "approval",
+          sourceStepIds: ["prepare"],
+          approvalGroup: "ops.approvers",
+          approvalTitle: "Deploy {{ steps.prepare.response.build }}?",
+          approvalMessage: "Target env: {{ form.env }}",
+        } as any,
+        {
+          id: "after_approve",
+          type: "transform",
+          sourceStepIds: ["gate_1"],
+          requestBodyTemplate: "{}",
+          transformExpression:
+            '{"approvedBy": steps.gate_1.response.decidedBy.username, "comment": steps.gate_1.response.comment, "build": steps.prepare.response.build}',
+        } as any,
+      ],
+    };
+    const mockDb = createMockDb({ "wf-approval-1": workflow });
+    const events: string[] = [];
+    const onWf = (p: any) => events.push(p.type);
+    workflowStreamManager.on("wf:wf-approval-1", onWf);
+
+    try {
+      await runWorkflowBackground(
+        workflow,
+        "workflow_run:run-app-1",
+        {
+          form: { env: "prod" },
+          $user: { sub: "req-user", username: "requester", roles: ["user"], groups: [] },
+          __triggerOrigin: {
+            source: "dashboard",
+            dashboardId: "dashboard:dash-1",
+            dashboardName: "Prod Deploy",
+            dashboardDescription: "Release controls",
+          },
+        },
+        mockDb
+      );
+
+      const pausedRun = mockDb.runs.get("run-app-1");
+      expect(pausedRun.status).toBe("waiting_approval");
+      expect(pausedRun.triggerOrigin.dashboardName).toBe("Prod Deploy");
+      expect(pausedRun.triggerOrigin.dashboardDescription).toBe("Release controls");
+      expect(pausedRun.pendingApproval.group).toBe("ops.approvers");
+      expect(pausedRun.pendingApproval.title).toBe("Deploy v42?");
+      expect(pausedRun.pendingApproval.message).toBe("Target env: prod");
+      expect(pausedRun.logs.map((l: any) => [l.stepId, l.status])).toEqual([
+        ["prepare", "success"],
+        ["gate_1", "waiting_approval"],
+      ]);
+      expect(pausedRun.context.steps.after_approve).toBeUndefined();
+      expect(events).toContain("approval_required");
+
+      // Parent-group member ("ops") approves
+      const approverCtx = buildAccessContext({
+        sub: "lead-1",
+        username: "ops-lead",
+        idpRole: "user",
+        dbClaims: ["ops:use"],
+      });
+      const res = await decideWorkflowApproval({
+        db: mockDb,
+        runId: "workflow_run:run-app-1",
+        decision: "approved",
+        comment: "Looks safe",
+        ctx: approverCtx,
+        awaitResume: true,
+      });
+
+      expect(res.ok).toBe(true);
+      const completedRun = mockDb.runs.get("run-app-1");
+      expect(completedRun.status).toBe("completed");
+      expect(completedRun.pendingApproval).toBeNull();
+      expect(completedRun.approvalHistory.length).toBe(1);
+      expect(completedRun.approvalHistory[0].decision).toBe("approved");
+      expect(completedRun.context.steps.after_approve.response).toEqual({
+        approvedBy: "ops-lead",
+        comment: "Looks safe",
+        build: "v42",
+      });
+      expect(completedRun.logs.map((l: any) => [l.stepId, l.status])).toEqual([
+        ["prepare", "success"],
+        ["gate_1", "success"],
+        ["after_approve", "success"],
+      ]);
+      expect(events).toContain("workflow_complete");
+    } finally {
+      workflowStreamManager.off("wf:wf-approval-1", onWf);
+    }
+  });
+
+  it("handles rejection, self-approval blocking, unauthorized approvers, multi-gate workflows, and timeout expiry", async () => {
+    const workflow: WorkflowDefinition = {
+      id: "workflow:wf-approval-multi",
+      name: "Two Gate Approval",
+      direction: "read",
+      protoContent: "",
+      serverAddress: "localhost:50051",
+      useTls: false,
+      steps: [
+        {
+          id: "s1",
+          type: "transform",
+          requestBodyTemplate: "{}",
+          transformExpression: '{"step": 1}',
+        } as any,
+        {
+          id: "gate_a",
+          type: "approval",
+          sourceStepIds: ["s1"],
+          approvalGroup: "qa",
+          approvalDisallowSelf: true,
+        } as any,
+        {
+          id: "gate_b",
+          type: "approval",
+          sourceStepIds: ["gate_a"],
+          approvalGroup: "security",
+          approvalTimeoutMinutes: 5,
+        } as any,
+        {
+          id: "final",
+          type: "transform",
+          sourceStepIds: ["gate_b"],
+          requestBodyTemplate: "{}",
+          transformExpression: '{"done": true}',
+        } as any,
+      ],
+    };
+
+    const mockDb = createMockDb({ "wf-approval-multi": workflow });
+    await runWorkflowBackground(
+      workflow,
+      "workflow_run:run-multi-1",
+      { $user: { sub: "u_req", username: "req", roles: ["user"], groups: ["qa"] } },
+      mockDb
+    );
+    expect(mockDb.runs.get("run-multi-1").pendingApproval.stepId).toBe("gate_a");
+
+    // 1. Outsider is rejected with 403
+    const outsider = buildAccessContext({ sub: "u_out", username: "out", idpRole: "user", dbClaims: ["sales:use"] });
+    const outRes = await decideWorkflowApproval({
+      db: mockDb,
+      runId: "run-multi-1",
+      decision: "approved",
+      ctx: outsider,
+      awaitResume: true,
+    });
+    expect(outRes.ok).toBe(false);
+    expect(outRes.status).toBe(403);
+
+    // 2. Self-approval is blocked with 403
+    const selfCtx = buildAccessContext({ sub: "u_req", username: "req", idpRole: "admin", dbClaims: ["qa:manager"] });
+    const selfRes = await decideWorkflowApproval({
+      db: mockDb,
+      runId: "run-multi-1",
+      decision: "approved",
+      ctx: selfCtx,
+      awaitResume: true,
+    });
+    expect(selfRes.ok).toBe(false);
+    expect(selfRes.status).toBe(403);
+    expect(mockDb.runs.get("run-multi-1").status).toBe("waiting_approval");
+
+    // 3. Different QA member approves -> advances and pauses at gate_b
+    const qaCtx = buildAccessContext({ sub: "u_qa", username: "qa-lead", idpRole: "user", dbClaims: ["qa:use"] });
+    const appA = await decideWorkflowApproval({
+      db: mockDb,
+      runId: "run-multi-1",
+      decision: "approved",
+      ctx: qaCtx,
+      awaitResume: true,
+    });
+    expect(appA.ok).toBe(true);
+    const midRun = mockDb.runs.get("run-multi-1");
+    expect(midRun.status).toBe("waiting_approval");
+    expect(midRun.pendingApproval.stepId).toBe("gate_b");
+    expect(midRun.context.steps.final).toBeUndefined();
+
+    // 4. Rejecting at gate_b fails the run and skips final step
+    const secCtx = buildAccessContext({ sub: "u_sec", username: "sec-eng", idpRole: "user", dbClaims: ["security:use"] });
+    const rejB = await decideWorkflowApproval({
+      db: mockDb,
+      runId: "run-multi-1",
+      decision: "rejected",
+      comment: "Missing CVE scan",
+      ctx: secCtx,
+      awaitResume: true,
+    });
+    expect(rejB.ok).toBe(true);
+    const failedRun = mockDb.runs.get("run-multi-1");
+    expect(failedRun.status).toBe("failed");
+    expect(failedRun.pendingApproval).toBeNull();
+    expect(failedRun.context.steps.final).toBeUndefined();
+    expect(failedRun.logs.find((l: any) => l.stepId === "gate_b")?.status).toBe("error");
+
+    // 5. Expiration sweep fails overdue approvals and returns 410 on late decision
+    await runWorkflowBackground(workflow, "workflow_run:run-exp-1", {}, mockDb);
+    const expRun = mockDb.runs.get("run-exp-1");
+    expRun.pendingApproval.expiresAt = "2020-01-01T00:00:00.000Z";
+    const lateRes = await decideWorkflowApproval({
+      db: mockDb,
+      runId: "run-exp-1",
+      decision: "approved",
+      ctx: qaCtx,
+      awaitResume: true,
+    });
+    expect(lateRes.ok).toBe(false);
+    expect(lateRes.status).toBe(410);
+    expect(mockDb.runs.get("run-exp-1").status).toBe("failed");
+
+    // Sweep also cleans up any expired runs
+    await runWorkflowBackground(workflow, "workflow_run:run-exp-2", {}, mockDb);
+    mockDb.runs.get("run-exp-2").pendingApproval.expiresAt = "2020-01-01T00:00:00.000Z";
+    const swept = await sweepExpiredApprovals(mockDb);
+    expect(swept).toBe(1);
+    expect(mockDb.runs.get("run-exp-2").status).toBe("failed");
+    expect(mockDb.runs.get("run-exp-2").approvalHistory[0].decision).toBe("expired");
   });
 });

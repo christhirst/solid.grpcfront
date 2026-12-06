@@ -164,6 +164,16 @@ export function getStepDisplayInfo(type: string, category?: StepCategory) {
         text: cat === "transform" ? "text-purple-400" : "text-emerald-400",
         bg: cat === "transform" ? "bg-purple-500/10" : "bg-emerald-500/10"
       };
+    case "approval":
+      return {
+        category: "transform" as StepCategory,
+        label: "Approval Gate",
+        icon: "✅",
+        color: "amber",
+        border: "border-amber-500",
+        text: "text-amber-400",
+        bg: "bg-amber-500/10"
+      };
     case "grpc_stream":
     case "rest_stream":
     case "surreal_live":

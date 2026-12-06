@@ -33,7 +33,7 @@ function get(obj: any, path: string | string[], defValue?: any) {
   return result === undefined ? defValue : result;
 }
 
-const DATA_SOURCE_STEP_TYPES = new Set(["grpc", "rest", "database", "s3", "oauth_token", "authz", "transform", "text_transform"]);
+const DATA_SOURCE_STEP_TYPES = new Set(["grpc", "rest", "database", "s3", "oauth_token", "authz", "approval", "transform", "text_transform"]);
 
 function isDataSourceStep(step: any) {
   return !!step && (!step.type || DATA_SOURCE_STEP_TYPES.has(step.type));
@@ -347,6 +347,29 @@ export default function WorkflowBuilder() {
     })
   );
 
+  const [availableGroups] = createClientResource(
+    () => (isServer ? false : true),
+    async (shouldFetch) => {
+      if (!shouldFetch) return [] as string[];
+      try {
+        const res = await fetch("/api/user/groups", { credentials: "include" });
+        const json = await res.json();
+        if (!json?.success || !json?.data) return [] as string[];
+        const names = new Set<string>();
+        for (const name of json.data.existingGroupNames || []) {
+          if (typeof name === "string" && name.trim()) names.add(name.trim());
+        }
+        for (const grp of json.data.groups || []) {
+          if (typeof grp?.name === "string" && grp.name.trim()) names.add(grp.name.trim());
+        }
+        return Array.from(names).sort((a, b) => a.localeCompare(b));
+      } catch {
+        return [] as string[];
+      }
+    },
+    { initialValue: [] as string[] }
+  );
+
   // Parsed state
   // Share in-flight discovery across steps using the same connection and configuration.
   const reflectionRequests = new Map<string, Promise<ReflectionResult>>();
@@ -476,6 +499,7 @@ export default function WorkflowBuilder() {
 
         es.addEventListener("workflow_complete", handleEnd);
         es.addEventListener("workflow_failed", handleEnd);
+        es.addEventListener("approval_required", handleEnd);
 
         es.onerror = () => {
           es.close();
@@ -841,6 +865,12 @@ export default function WorkflowBuilder() {
        newStep.authzResourceId = "default";
        newStep.authzResourceProperties = "{}";
        newStep.authzContext = "{}";
+    } else if (type === "approval") {
+       newStep.approvalGroup = availableGroups()?.[0] || "";
+       newStep.approvalTitle = "";
+       newStep.approvalMessage = "";
+       newStep.approvalDisallowSelf = false;
+       newStep.approvalTimeoutMinutes = undefined;
     }
 
     setSteps(produce((s: any[]) => s.push(newStep)));
@@ -1041,7 +1071,11 @@ export default function WorkflowBuilder() {
         if (token !== activePollToken) return true;
         if (json.success && json.data) {
           setRunData(json.data);
-          if (json.data.status === "completed" || json.data.status === "failed") {
+          if (
+            json.data.status === "completed" ||
+            json.data.status === "failed" ||
+            json.data.status === "waiting_approval"
+          ) {
             setIsRunning(false);
             return true;
           }
@@ -1362,23 +1396,54 @@ export default function WorkflowBuilder() {
                 <div class={`card p-4 flex flex-col gap-3 border ${
                   runData().status === "completed" 
                     ? "border-emerald-500/20 bg-emerald-500/5 text-emerald-400" 
+                    : runData().status === "waiting_approval"
+                      ? "border-amber-500/30 bg-amber-500/10 text-amber-300"
                     : runData().status === "failed" 
                       ? "border-red-500/20 bg-red-500/5 text-red-400" 
                       : "border-blue-500/20 bg-blue-500/5 text-blue-400"
                 }`}>
                   <div class="flex flex-col md:flex-row md:items-center justify-between gap-3">
-                    <div class="flex items-center gap-3">
+                    <div class="flex flex-wrap items-center gap-3">
                       <span class="flex h-2 w-2 relative">
                         <span class={`animate-ping absolute inline-flex h-full w-full rounded-full opacity-75 ${
-                          runData().status === "completed" ? "bg-emerald-400" : runData().status === "failed" ? "bg-red-400" : "bg-blue-400"
+                          runData().status === "completed"
+                            ? "bg-emerald-400"
+                            : runData().status === "waiting_approval"
+                              ? "bg-amber-400"
+                              : runData().status === "failed"
+                                ? "bg-red-400"
+                                : "bg-blue-400"
                         }`}></span>
                         <span class={`relative inline-flex rounded-full h-2 w-2 ${
-                          runData().status === "completed" ? "bg-emerald-500" : runData().status === "failed" ? "bg-red-500" : "bg-blue-500"
+                          runData().status === "completed"
+                            ? "bg-emerald-500"
+                            : runData().status === "waiting_approval"
+                              ? "bg-amber-500"
+                              : runData().status === "failed"
+                                ? "bg-red-500"
+                                : "bg-blue-500"
                         }`}></span>
                       </span>
                       <span class="text-xs font-bold uppercase tracking-wider">
-                        Workflow Run Status: {runData().status}
+                        <Show
+                          when={runData().status === "waiting_approval"}
+                          fallback={<>Workflow Run Status: {runData().status}</>}
+                        >
+                          Waiting for Approval
+                          <Show when={runData().pendingApproval?.group}>
+                            {" "}(Group: {runData().pendingApproval.group})
+                          </Show>
+                        </Show>
                       </span>
+                      <Show when={runData().status === "waiting_approval"}>
+                        <a
+                          href="/approvals"
+                          rel="external"
+                          class="text-xs font-semibold underline text-amber-200 hover:text-white"
+                        >
+                          Open Approvals Inbox →
+                        </a>
+                      </Show>
                       <Show when={runData().startTime}>
                         <span class="text-[10px] text-[#8b8b9e] font-mono" title={`Started: ${runData().startTime}${runData().endTime ? ` | Ended: ${runData().endTime}` : ""}`}>
                           {formatTraceTimestamp(runData().startTime)}
@@ -1500,6 +1565,9 @@ export default function WorkflowBuilder() {
                     </div>
                     <button type="button" onClick={() => addStep("authz", "transform")} class="w-full text-left px-3 py-1.5 text-xs text-emerald-300 hover:bg-[#222234] rounded-lg flex items-center gap-2 transition-colors">
                       <span>🛡️</span> Authorization Gate (AuthZEN / Cerbos)
+                    </button>
+                    <button type="button" onClick={() => addStep("approval", "transform")} class="w-full text-left px-3 py-1.5 text-xs text-amber-300 hover:bg-[#222234] rounded-lg flex items-center gap-2 transition-colors">
+                      <span>✅</span> Approval Gate (Wait for Group)
                     </button>
                     <button type="button" onClick={() => addStep("transform", "transform")} class="w-full text-left px-3 py-1.5 text-xs text-purple-300 hover:bg-[#222234] rounded-lg flex items-center gap-2 transition-colors">
                       <span>🔀</span> JSONata Transformer / Merger
@@ -1784,6 +1852,7 @@ export default function WorkflowBuilder() {
                             <option value="authz">🛡️ Authorization (AuthZEN / Cerbos)</option>
                           </optgroup>
                           <optgroup label="🔀 2. Transforms (Processing)">
+                            <option value="approval">✅ Approval Gate (Wait for Group)</option>
                             <option value="transform">🔀 JSONata Transformer / Merger</option>
                             <option value="text_transform">🧪 Text / Regex Pipeline (sed / grep / PEM)</option>
                           </optgroup>
@@ -4105,6 +4174,121 @@ export default function WorkflowBuilder() {
                       );
                     })()}
                   </Show>
+
+                  {/* Human Approval Gate Step */}
+                  <Show when={step.type === "approval"}>
+                    <div class="rounded-xl border border-amber-500/25 bg-[#120f08] p-4 space-y-4 mt-2">
+                      <div class="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/15 pb-3">
+                        <div class="flex items-center gap-2">
+                          <span class="text-base">✅</span>
+                          <div>
+                            <h4 class="text-xs font-bold text-amber-300 uppercase tracking-wider">
+                              Group Approval Gate
+                            </h4>
+                            <p class="text-[11px] text-[#8b8b9e]">
+                              Pauses execution here until a member of the configured group approves in{" "}
+                              <a href="/approvals" rel="external" class="text-amber-300 underline hover:text-white">/approvals</a>.
+                              Downstream steps wait automatically.
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div>
+                          <label class="mb-1 block text-xs font-semibold text-[#c4c4d4]">
+                            Approver Group <span class="text-rose-400">*</span>
+                          </label>
+                          <input
+                            type="text"
+                            list={`approval-groups-${step.id}`}
+                            value={step.approvalGroup || ""}
+                            onInput={(e) => updateStep(index(), "approvalGroup", e.currentTarget.value)}
+                            placeholder="e.g. ops.approvers or managers"
+                            class="w-full rounded-lg border border-[#2a2a3a] bg-[#0a0a0f] px-3 py-2 text-xs font-mono text-amber-200 focus:border-amber-500 focus:outline-none"
+                          />
+                          <datalist id={`approval-groups-${step.id}`}>
+                            <For each={availableGroups()}>
+                              {(grp) => <option value={grp} />}
+                            </For>
+                          </datalist>
+                          <p class="mt-1 text-[10px] text-[#5b5b6e]">
+                            Supports parent-group hierarchy (e.g. <code class="font-mono">ops</code> covers <code class="font-mono">ops.approvers</code>). Admins can always approve.
+                          </p>
+                        </div>
+
+                        <div>
+                          <label class="mb-1 block text-xs font-semibold text-[#c4c4d4]">
+                            Expiration Timeout (Minutes) <span class="text-[10px] text-[#5b5b6e]">(optional)</span>
+                          </label>
+                          <input
+                            type="number"
+                            min="1"
+                            step="1"
+                            value={step.approvalTimeoutMinutes ?? ""}
+                            onInput={(e) => {
+                              const raw = e.currentTarget.value.trim();
+                              const num = raw === "" ? undefined : Number(raw);
+                              updateStep(
+                                index(),
+                                "approvalTimeoutMinutes",
+                                num !== undefined && Number.isFinite(num) && num > 0 ? num : undefined
+                              );
+                            }}
+                            placeholder="Blank = wait indefinitely"
+                            class="w-full rounded-lg border border-[#2a2a3a] bg-[#0a0a0f] px-3 py-2 text-xs font-mono text-white focus:border-amber-500 focus:outline-none"
+                          />
+                          <p class="mt-1 text-[10px] text-[#5b5b6e]">
+                            If unapproved before timeout, the run automatically fails as expired.
+                          </p>
+                        </div>
+
+                        <div>
+                          <label class="mb-1 block text-xs font-semibold text-[#c4c4d4]">
+                            Prompt Title <span class="text-[10px] text-[#5b5b6e]">(optional, supports {"{{ ... }}"})</span>
+                          </label>
+                          <input
+                            type="text"
+                            value={step.approvalTitle || ""}
+                            onInput={(e) => updateStep(index(), "approvalTitle", e.currentTarget.value)}
+                            placeholder="e.g. Approve deployment for {{ form.service }}"
+                            class="w-full rounded-lg border border-[#2a2a3a] bg-[#0a0a0f] px-3 py-2 text-xs text-white focus:border-amber-500 focus:outline-none"
+                          />
+                        </div>
+
+                        <div class="flex items-center pt-5">
+                          <label class="flex items-center gap-2 text-xs text-zinc-200 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={Boolean(step.approvalDisallowSelf)}
+                              onChange={(e) => updateStep(index(), "approvalDisallowSelf", e.currentTarget.checked)}
+                              class="rounded bg-[#0a0a0f] border-[#2a2a3a] text-amber-500"
+                            />
+                            <span>Disallow self-approval (requester cannot approve own run)</span>
+                          </label>
+                        </div>
+
+                        <div class="md:col-span-2">
+                          <label class="mb-1 block text-xs font-semibold text-[#c4c4d4]">
+                            Message / Context for Approvers <span class="text-[10px] text-[#5b5b6e]">(optional, supports {"{{ ... }}"})</span>
+                          </label>
+                          <textarea
+                            rows={3}
+                            value={step.approvalMessage || ""}
+                            onInput={(e) => updateStep(index(), "approvalMessage", e.currentTarget.value)}
+                            placeholder="e.g. Requested by {{ $user.username }} — review target {{ steps.step_1.response.id }} before continuing."
+                            class="w-full rounded-lg border border-[#2a2a3a] bg-[#0a0a0f] p-2.5 text-xs text-zinc-200 focus:border-amber-500 focus:outline-none"
+                          />
+                        </div>
+                      </div>
+
+                      <div class="rounded-lg border border-amber-500/15 bg-[#0a0a0f] px-3 py-2 text-[10px] text-[#8b8b9e] font-mono">
+                        Downstream outputs: <span class="text-amber-300">{`{{ steps.${step.id}.response.decision }}`}</span>,{" "}
+                        <span class="text-amber-300">{`{{ steps.${step.id}.response.decidedBy.username }}`}</span>,{" "}
+                        <span class="text-amber-300">{`{{ steps.${step.id}.response.comment }}`}</span>
+                      </div>
+                    </div>
+                  </Show>
                   
                   {/* Visualization Data Mapping */}
                   <Show when={step.type === "table" || step.type === "chart"}>
@@ -4627,9 +4811,13 @@ export default function WorkflowBuilder() {
                               <div class="flex items-center justify-between mb-2 border-b border-[#2a2a3a]/30 pb-1.5">
                                 <div class="flex items-center gap-2">
                                   <span class={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
-                                    log()!.status === "success" ? "bg-emerald-500/20 text-emerald-400" : "bg-red-500/20 text-red-400"
+                                    log()!.status === "success"
+                                      ? "bg-emerald-500/20 text-emerald-400"
+                                      : log()!.status === "waiting_approval"
+                                        ? "bg-amber-500/20 text-amber-300"
+                                        : "bg-red-500/20 text-red-400"
                                   }`}>
-                                    {log()!.status}
+                                    {log()!.status === "waiting_approval" ? "waiting approval" : log()!.status}
                                   </span>
                                   <Show when={log()!.latencyMs}>
                                     <span class="text-[10px] text-[#5b5b6e] font-mono">{log()!.latencyMs}ms</span>
@@ -4641,7 +4829,7 @@ export default function WorkflowBuilder() {
                                   </Show>
                                 </div>
                                 
-                                <Show when={!step.type || step.type === "grpc" || step.type === "rest" || step.type === "database" || step.type === "transform" || step.type === "text_transform" || step.type === "s3" || step.type === "authz"}>
+                                <Show when={!step.type || step.type === "grpc" || step.type === "rest" || step.type === "database" || step.type === "transform" || step.type === "text_transform" || step.type === "s3" || step.type === "authz" || step.type === "approval"}>
                                   <div class="flex p-0.5 bg-[#12121a] border border-[#2a2a3a] rounded-lg shadow-sm">
                                     <button
                                       type="button"
@@ -4672,7 +4860,7 @@ export default function WorkflowBuilder() {
                               </div>
                               
                               <div class="flex-1 flex flex-col justify-start overflow-hidden">
-                                <Show when={!step.type || step.type === "grpc" || step.type === "rest" || step.type === "database" || step.type === "transform" || step.type === "text_transform" || step.type === "s3" || step.type === "authz"}>
+                                <Show when={!step.type || step.type === "grpc" || step.type === "rest" || step.type === "database" || step.type === "transform" || step.type === "text_transform" || step.type === "s3" || step.type === "authz" || step.type === "approval"}>
                                   <Show when={resultTab() === "payload"}>
                                     <pre class="text-[11px] text-blue-300 font-mono overflow-auto max-h-[140px] bg-[#0a0a0f] p-2.5 rounded-lg border border-[#2a2a3a]/40 custom-scrollbar whitespace-pre-wrap break-all flex-1">
                                       {typeof log()!.request === "string" ? log()!.request : JSON.stringify(log()!.request, null, 2)}

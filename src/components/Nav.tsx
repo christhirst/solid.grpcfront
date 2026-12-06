@@ -59,6 +59,7 @@ export default function Nav() {
   const [profileData, setProfileData] = createSignal<UserProfileData | null>(null);
   const [configOpen, setConfigOpen] = createSignal(false);
   const [mobileConfigOpen, setMobileConfigOpen] = createSignal(false);
+  const [pendingApprovalsCount, setPendingApprovalsCount] = createSignal(0);
   let configDropdownRef: HTMLLIElement | undefined;
 
   const isConfigActive = createMemo(() => configLinks.some((l) => currentPath() === l.path));
@@ -142,6 +143,22 @@ export default function Nav() {
 
   let disposed = false;
   let healthInterval: ReturnType<typeof setInterval> | undefined;
+  let approvalsInterval: ReturnType<typeof setInterval> | undefined;
+
+  const refreshApprovalCount = async () => {
+    if (isServer || disposed || !session()) {
+      setPendingApprovalsCount(0);
+      return;
+    }
+    try {
+      const res = await fetch("/api/approvals?countOnly=1", { credentials: "include" });
+      if (!res.ok || disposed) return;
+      const json = await res.json();
+      if (!disposed && json?.success && typeof json.data?.pendingCount === "number") {
+        setPendingApprovalsCount(json.data.pendingCount);
+      }
+    } catch {}
+  };
 
   const checkDbHealth = async () => {
     if (isServer || disposed || document.hidden || !isPrivileged()) return;
@@ -173,6 +190,7 @@ export default function Nav() {
     onCleanup(() => {
       disposed = true;
       if (healthInterval) clearInterval(healthInterval);
+      if (approvalsInterval) clearInterval(approvalsInterval);
       window.removeEventListener("popstate", onPopState);
     });
 
@@ -194,16 +212,30 @@ export default function Nav() {
     });
 
     const openSettings = () => { if (session()) setSettingsOpen(true); };
-    const onGroupsChanged = () => { refreshProfile(); };
+    const onGroupsChanged = () => {
+      refreshProfile();
+      void refreshApprovalCount();
+    };
+    const onApprovalsUpdated = () => {
+      void refreshApprovalCount();
+    };
+    const onWindowFocus = () => {
+      if (session()) void refreshApprovalCount();
+    };
     const onVisibilityChange = () => {
       if (!document.hidden && isPrivileged()) checkDbHealth();
+      if (!document.hidden && session()) void refreshApprovalCount();
     };
     window.addEventListener("open-user-settings", openSettings);
     window.addEventListener("user-groups-changed", onGroupsChanged);
+    window.addEventListener("approvals-updated", onApprovalsUpdated);
+    window.addEventListener("focus", onWindowFocus);
     document.addEventListener("visibilitychange", onVisibilityChange);
     onCleanup(() => {
       window.removeEventListener("open-user-settings", openSettings);
       window.removeEventListener("user-groups-changed", onGroupsChanged);
+      window.removeEventListener("approvals-updated", onApprovalsUpdated);
+      window.removeEventListener("focus", onWindowFocus);
       document.removeEventListener("visibilitychange", onVisibilityChange);
     });
 
@@ -211,6 +243,12 @@ export default function Nav() {
     if (disposed) return;
     if (session()) {
       await refreshProfile();
+      await refreshApprovalCount();
+      if (!disposed) {
+        approvalsInterval = setInterval(() => {
+          if (!document.hidden) void refreshApprovalCount();
+        }, 30000);
+      }
     }
     if (!disposed && isPrivileged()) {
       checkDbHealth();
@@ -313,6 +351,20 @@ export default function Nav() {
                 </a>
               </li>
             </Show>
+            <li>
+              <a
+                href="/approvals"
+                rel="external"
+                class={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition-colors duration-200 ${active("/approvals")}`}
+              >
+                <span>Approvals</span>
+                <Show when={pendingApprovalsCount() > 0}>
+                  <span class="rounded-full bg-amber-500/20 border border-amber-500/40 px-1.5 py-0.2 text-[10px] font-bold text-amber-300">
+                    {pendingApprovalsCount()}
+                  </span>
+                </Show>
+              </a>
+            </li>
             {/* Config dropdown (Creator & Admin) */}
             <Show when={visibleConfigLinks().length > 0}>
               <li class="relative" ref={configDropdownRef}>
@@ -596,6 +648,19 @@ export default function Nav() {
                   Requests
                 </a>
               </Show>
+              <a
+                href="/approvals"
+                rel="external"
+                onClick={() => setMobileOpen(false)}
+                class={`flex items-center justify-between rounded-lg px-4 py-2.5 text-sm font-medium transition-colors duration-200 ${active("/approvals")}`}
+              >
+                <span>Approvals</span>
+                <Show when={pendingApprovalsCount() > 0}>
+                  <span class="rounded-full bg-amber-500/20 border border-amber-500/40 px-2 py-0.5 text-[10px] font-bold text-amber-300">
+                    {pendingApprovalsCount()}
+                  </span>
+                </Show>
+              </a>
               {/* Mobile Config Accordion */}
               <Show when={visibleConfigLinks().length > 0}>
                 <div class="rounded-xl border border-zinc-800/60 bg-zinc-900/30 p-2 my-1">
@@ -719,6 +784,21 @@ export default function Nav() {
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="3" width="7" height="7"></rect><rect x="14" y="3" width="7" height="7"></rect><rect x="14" y="14" width="7" height="7"></rect><rect x="3" y="14" width="7" height="7"></rect></svg>
             Library
           </a>
+          <Show when={session()}>
+            <a
+              href="/approvals"
+              rel="external"
+              class={`relative flex flex-col items-center gap-0.5 px-3 py-1 rounded-lg text-[10px] font-medium transition-colors ${activeMobile('/approvals')}`}
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 11l3 3L22 4"></path><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path></svg>
+              Approvals
+              <Show when={pendingApprovalsCount() > 0}>
+                <span class="absolute -top-0.5 right-1 min-w-[16px] h-4 px-1 rounded-full bg-amber-500 text-[#050508] text-[9px] font-extrabold flex items-center justify-center">
+                  {pendingApprovalsCount()}
+                </span>
+              </Show>
+            </a>
+          </Show>
           <a
             href="/"
             rel="external"
