@@ -101,13 +101,24 @@ export async function PUT(event: APIEvent) {
       if (typeof body.disableOwnerBypass === "boolean") {
         patch.disableOwnerBypass = body.disableOwnerBypass;
       }
+      let clearSimulatedRole = false;
       if (body.simulatedRole !== undefined) {
-        patch.simulatedRole = normalizePlatformRole(body.simulatedRole) || null;
+        const normalizedSimRole = normalizePlatformRole(body.simulatedRole);
+        if (normalizedSimRole) {
+          patch.simulatedRole = normalizedSimRole;
+        } else {
+          clearSimulatedRole = true;
+        }
       }
-      await db.query(`UPSERT $profile MERGE $patch;`, {
-        profile: new RecordId("user_profile", user.sub),
-        patch,
-      });
+      await db.query(
+        clearSimulatedRole
+          ? `UPSERT $profile MERGE $patch; UPDATE $profile SET simulatedRole = NONE;`
+          : `UPSERT $profile MERGE $patch;`,
+        {
+          profile: new RecordId("user_profile", user.sub),
+          patch,
+        }
+      );
     }
 
     invalidateAccessContextCache(user.sub);

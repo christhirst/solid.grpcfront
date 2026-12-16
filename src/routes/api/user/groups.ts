@@ -193,14 +193,16 @@ export async function POST(event: APIEvent) {
       const groupName = validation.normalized;
       const recordId = new RecordId("group_namespace", groupName);
 
-      const groupRecord = {
+      const groupRecord: Record<string, any> = {
         name: groupName,
-        parent: validation.parent,
         owner: user.sub,
         description: typeof body.description === "string" ? body.description.trim() : "",
         created_at: now,
         updated_at: now,
       };
+      if (validation.parent) {
+        groupRecord.parent = validation.parent;
+      }
 
       await db.query(`UPSERT $id CONTENT $data;`, {
         id: recordId,
@@ -311,16 +313,19 @@ export async function POST(event: APIEvent) {
       const existingNs = Array.isArray(existingNsRes) ? existingNsRes[0] : existingNsRes;
       if (!existingNs) {
         const segments = groupName.split(".");
+        const nsData: Record<string, any> = {
+          name: groupName,
+          owner: user.sub,
+          description: "",
+          created_at: now,
+          updated_at: now,
+        };
+        if (segments.length > 1) {
+          nsData.parent = segments.slice(0, -1).join(".");
+        }
         await db.query(`UPSERT $id CONTENT $data;`, {
           id: nsId,
-          data: {
-            name: groupName,
-            parent: segments.length > 1 ? segments.slice(0, -1).join(".") : null,
-            owner: user.sub,
-            description: "",
-            created_at: now,
-            updated_at: now,
-          },
+          data: nsData,
         });
       }
 
