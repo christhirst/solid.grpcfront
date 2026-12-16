@@ -524,6 +524,25 @@ describe("$user runtime variables and authz step detection", () => {
     expect(names).toContain("doc_owner");
     expect(names).toContain("$user.userdata");
   });
+
+  it("classifies loop variables ({{ item.* }}, {{ loop.* }}, and custom loopItemVar) as internal 'up' refs", () => {
+    const tokens = parseBracketTokens('{"id": "{{ item.id }}", "idx": {{ loop.index }}, "tenant": "{{ form_tenant }}"}');
+    const itemTok = tokens.find((t) => t.name === "item.id");
+    const loopTok = tokens.find((t) => t.name === "loop.index");
+    const formTok = tokens.find((t) => t.name === "form_tenant");
+
+    expect(itemTok?.direction).toBe("up");
+    expect(loopTok?.direction).toBe("up");
+    expect(formTok?.direction).toBe("down");
+
+    const wfWithCustomVar = {
+      steps: [
+        { id: "lp", type: "loop", loopItemVar: "wf" },
+        { id: "del", type: "grpc", sourceStepIds: ["lp"], requestBodyTemplate: '{"id": "{{ wf.id }}", "reason": "{{ reason }}"}' },
+      ],
+    };
+    expect(extractFormVariables(wfWithCustomVar)).toEqual(["reason"]);
+  });
 });
 
 

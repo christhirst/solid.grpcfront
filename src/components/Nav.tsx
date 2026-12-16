@@ -4,6 +4,7 @@ import { signIn, signOut } from "@auth/solid-start/client";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { applyTheme, readStoredTheme, type ThemeMode } from "~/lib/theme";
+import { workflowNavActions } from "~/lib/workflowHeaderActions";
 import type { UserProfileData } from "~/components/UserProfileModal";
 
 const UserProfileModal = lazy(() => import("~/components/UserProfileModal"));
@@ -424,11 +425,68 @@ export default function Nav() {
                 About
               </a>
             </li>
+            <Show when={workflowNavActions()}>
+              {(actions) => (
+                <li class="ml-2 pl-2 border-l border-zinc-800/80 flex items-center">
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="sm"
+                    onClick={() => actions().onRun()}
+                    disabled={actions().isRunning() || actions().isSaving()}
+                    title={`Run "${actions().workflowName() || "workflow"}" without saving`}
+                  >
+                    <Show
+                      when={actions().isRunning()}
+                      fallback={
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                          <polygon points="5 3 19 12 5 21 5 3" />
+                        </svg>
+                      }
+                    >
+                      <svg class="animate-spin h-3.5 w-3.5 text-white" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                        <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />
+                        <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
+                      </svg>
+                    </Show>
+                    <span>{actions().isRunning() ? "Running..." : "Run"}</span>
+                  </Button>
+                </li>
+              )}
+            </Show>
           </Show>
         </ul>
 
         {/* Right Corner (Status + Auth) */}
         <div class="flex items-center gap-3">
+          <Show when={workflowNavActions()}>
+            {(actions) => (
+              <Button
+                type="button"
+                variant="primary"
+                size="sm"
+                class="lg:hidden"
+                onClick={() => actions().onRun()}
+                disabled={actions().isRunning() || actions().isSaving()}
+                title={`Run "${actions().workflowName() || "workflow"}" without saving`}
+              >
+                <Show
+                  when={actions().isRunning()}
+                  fallback={
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                      <polygon points="5 3 19 12 5 21 5 3" />
+                    </svg>
+                  }
+                >
+                  <svg class="animate-spin h-3.5 w-3.5 text-white" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                    <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />
+                    <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
+                  </svg>
+                </Show>
+                <span>{actions().isRunning() ? "Running" : "Run"}</span>
+              </Button>
+            )}
+          </Show>
           <button
             type="button"
             onClick={toggleTheme}

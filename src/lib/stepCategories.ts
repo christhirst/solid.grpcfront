@@ -4,7 +4,17 @@
  */
 
 import type { FormValidatorType } from "./formValidator";
-export type { FormValidatorType };
+import type {
+  TransformFilterRule,
+  TransformFieldMapping,
+  TransformOutputMode,
+} from "./dataTransformer";
+export type {
+  FormValidatorType,
+  TransformFilterRule,
+  TransformFieldMapping,
+  TransformOutputMode,
+};
 
 export type StepCategory = "source" | "transform" | "target";
 
@@ -32,6 +42,7 @@ export function getStepCategory(type?: string, explicitCategory?: StepCategory, 
   switch (type) {
     case "transform":
     case "text_transform":
+    case "loop":
     case "approval":
       return "transform";
     default:
@@ -63,7 +74,7 @@ export interface StepVariable {
 
 export interface WorkflowStep {
   id: string;
-  type?: "grpc" | "table" | "chart" | "database" | "rest" | "grpc_stream" | "rest_stream" | "surreal_live" | "infographic" | "transform" | "text_transform" | "s3" | "oauth_token" | "authz" | "approval";
+  type?: "grpc" | "table" | "chart" | "database" | "rest" | "grpc_stream" | "rest_stream" | "surreal_live" | "infographic" | "transform" | "text_transform" | "loop" | "s3" | "oauth_token" | "authz" | "approval";
   category?: StepCategory;
   /** Data flow direction: "read" fetches data FROM the source, "write" sends data TO the source. */
   direction?: "read" | "write";
@@ -71,6 +82,27 @@ export interface WorkflowStep {
   variables?: StepVariable[];
   transformExpression?: string;
   transformType?: "jsonata" | "filter" | "map" | "merge";
+  transformMode?: "visual" | "jsonata";
+  transformInputPath?: string;
+  transformFilterLogic?: "all" | "any";
+  transformFilters?: TransformFilterRule[];
+  transformMapFields?: TransformFieldMapping[];
+  transformPluckField?: string;
+  transformSortBy?: string;
+  transformSortDir?: "asc" | "desc";
+  transformDedupeBy?: string;
+  transformLimit?: number;
+  transformOutputMode?: TransformOutputMode;
+  transformWrapKey?: string;
+  /** Loop / For-Each step fields */
+  loopItemsPath?: string;
+  loopItemVar?: string;
+  loopConcurrency?: number;
+  loopOnError?: "stop" | "continue";
+  loopMaxIterations?: number;
+  loopOnLimit?: "error" | "truncate";
+  loopDelayMs?: number;
+  runAfterLoop?: boolean;
   /** Text / Regex / PEM Pipeline step fields */
   textInputPath?: string;
   textTemplate?: string;

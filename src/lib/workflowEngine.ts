@@ -38,7 +38,14 @@ import {
   type NormalizedAuthzInput,
 } from "~/lib/authzenProto";
 import { getStepCategory, type StepCategory, type WorkflowStep, type StepVariable } from "./stepCategories";
+import {
+  collectLoopBodyStepIds,
+  executeVisualTransform,
+  mergeTransformSources,
+  resolveInputArray,
+} from "./dataTransformer";
 export {
+  collectLoopBodyStepIds,
   getStepCategory,
   type StepCategory,
   type WorkflowStep,
@@ -452,7 +459,7 @@ export interface WorkflowDefinition {
 
 export interface WorkflowRunLog {
   stepId: string;
-  stepType?: "grpc" | "table" | "chart" | "database" | "rest" | "grpc_stream" | "rest_stream" | "surreal_live" | "transform" | "text_transform" | "infographic" | "s3" | "authz" | "oauth_token" | "approval";
+  stepType?: "grpc" | "table" | "chart" | "database" | "rest" | "grpc_stream" | "rest_stream" | "surreal_live" | "transform" | "text_transform" | "loop" | "infographic" | "s3" | "authz" | "oauth_token" | "approval";
   status: "success" | "error" | "waiting_approval";
   request: any;
   response?: any;
@@ -776,7 +783,7 @@ export function sortStepsTopologically(steps: WorkflowStep[]): WorkflowStep[] {
 }
 
 export function isBarrierStep(step: WorkflowStep, workflowDirection?: "read" | "write"): boolean {
-  if (step.type === "approval") return true;
+  if (step.type === "approval" || step.type === "loop") return true;
   if ((step as any).direction === "write") return true;
   if (workflowDirection === "write" && (step as any).direction !== "read") return true;
   if (step.type === "oauth_token" || step.type === "authz") return true;
@@ -1540,7 +1547,8 @@ async function _runWorkflowBackground(
     const runContext = context;
 
     const executeSingleStep = async (
-      rawStep: WorkflowStep
+      rawStep: WorkflowStep,
+      contextOverride?: typeof runContext
     ): Promise<{
       outcome: "continue" | "abort" | "pause";
       step: WorkflowStep;
@@ -1558,8 +1566,9 @@ async function _runWorkflowBackground(
           }
         }
       }
-      // Shallow per-step view over shared runContext so parallel steps keep __stepLiteralVars & inline auth isolated
-      const context: typeof runContext = { ...runContext, __stepLiteralVars: stepLiteralVars };
+      // Shallow per-step view over base context so parallel steps / loop iterations stay isolated
+      const baseStepCtx = contextOverride || runContext;
+      const context: typeof runContext = { ...baseStepCtx, __stepLiteralVars: stepLiteralVars };
       const stepLogs: WorkflowRunLog[] = [];
       let pendingApproval: PendingApprovalInfo | undefined;
       const pushStepLog = (entry: WorkflowRunLog) => {
@@ -1669,6 +1678,7 @@ async function _runWorkflowBackground(
         let streamError: string | undefined = undefined;
         let stepProtoContent = step.protoContent || protoContent;
         let connTimeoutMs: number | undefined;
+        const metadata: Record<string, string> = {};
 
         // Resolve gRPC connection details from saved connection
         if (step.connectionId) {
@@ -1686,9 +1696,41 @@ async function _runWorkflowBackground(
                   if (rawProto?.content) stepProtoContent = rawProto.content;
                 } catch {}
               }
+              if (conn.metadata) {
+                try {
+                  const connMeta = typeof conn.metadata === "string" ? JSON.parse(conn.metadata) : conn.metadata;
+                  for (const [k, v] of Object.entries(connMeta || {})) {
+                    metadata[k] = String(v);
+                  }
+                } catch {}
+              }
             }
           } catch (e) {
             console.error("[WORKFLOW] Could not resolve gRPC connection for stream step:", e);
+          }
+        }
+
+        if (stepAuthHeader) {
+          metadata["Authorization"] = stepAuthHeader;
+        }
+
+        if (step.headersTemplate) {
+          try {
+            const parsedHeaders = JSON.parse(step.headersTemplate);
+            const evaluatedHeaders = evaluatePayload(parsedHeaders, context);
+            for (const [key, value] of Object.entries(evaluatedHeaders || {})) {
+              const strVal = String(value ?? "").trim();
+              if (
+                key.toLowerCase() === "authorization" &&
+                (!strVal || strVal === "Bearer" || strVal === "Basic") &&
+                stepAuthHeader
+              ) {
+                continue;
+              }
+              metadata[key] = String(value);
+            }
+          } catch (e) {
+            console.error(`Failed to parse/evaluate headers for stream step ${step.id}:`, e);
           }
         }
 
@@ -1717,6 +1759,7 @@ async function _runWorkflowBackground(
               serviceName: step.serviceName || "",
               methodName: step.methodName || "",
               requestBody: requestPayload,
+              metadata,
               timeoutMs: grpcStreamTimeoutMs,
             },
 
@@ -1983,34 +2026,86 @@ async function _runWorkflowBackground(
       if (step.type === "transform") {
         let transformedResult: any;
         let transformError: string | undefined;
+        let transformMeta: Record<string, any> = {
+          sourceStepIds: step.sourceStepIds,
+        };
+        let transformRequestLog: any = step.transformExpression;
 
         try {
           const sourceIds = (step.sourceStepIds && step.sourceStepIds.length > 0)
             ? step.sourceStepIds
             : [];
 
-          const sourcesData = sourceIds
-            .map((srcId: string) => context.steps[srcId]?.response)
-            .filter((v: any) => v !== undefined);
+          const sourceEntries = sourceIds
+            .map((srcId: string) => ({ stepId: srcId, data: context.steps[srcId]?.response }))
+            .filter((entry) => entry.data !== undefined);
 
-          const primaryInput = sourcesData.length === 1 ? sourcesData[0] : sourcesData;
+          const primaryInput =
+            sourceEntries.length === 1
+              ? sourceEntries[0].data
+              : mergeTransformSources(sourceEntries, step.mergeStrategy || "concat");
 
-          const evaluationScope = {
-            ...context,
-            steps: context.steps,
-            source: primaryInput,
-            sources: sourcesData,
-            data: primaryInput,
-          };
+          const hasVisualConfig = Boolean(
+            step.transformInputPath ||
+              (Array.isArray(step.transformFilters) && step.transformFilters.length > 0) ||
+              (Array.isArray(step.transformMapFields) && step.transformMapFields.length > 0) ||
+              step.transformPluckField ||
+              step.transformSortBy ||
+              step.transformDedupeBy ||
+              step.transformLimit ||
+              step.transformOutputMode
+          );
+          const effectiveMode = step.transformMode || (hasVisualConfig ? "visual" : "jsonata");
 
-          const exprString = (step.transformExpression || "").trim() || "$";
-          const expression = getCompiledJsonata(exprString);
-          transformedResult = await expression.evaluate(evaluationScope, {
-            user: context.$user,
-          });
+          if (effectiveMode === "visual") {
+            const visualConfig = {
+              inputPath: step.transformInputPath,
+              filterLogic: step.transformFilterLogic,
+              filters: step.transformFilters,
+              mapFields: step.transformMapFields,
+              pluckField: step.transformPluckField,
+              sortBy: step.transformSortBy,
+              sortDir: step.transformSortDir,
+              dedupeBy: step.transformDedupeBy,
+              limit: step.transformLimit,
+              outputMode: step.transformOutputMode,
+              wrapKey: step.transformWrapKey,
+            };
+            const visualRes = executeVisualTransform(primaryInput, visualConfig);
+            transformedResult = visualRes.output;
+            transformRequestLog = visualConfig;
+            transformMeta = {
+              sourceStepIds: step.sourceStepIds,
+              mode: "visual",
+              resolvedPath: visualRes.resolvedPath,
+              totalInputItems: visualRes.totalInputItems,
+              matchedCount: visualRes.matchedCount,
+            };
+          } else {
+            const evaluationScope = {
+              ...context,
+              steps: context.steps,
+              source: primaryInput,
+              sources: sourceEntries.map((e) => e.data),
+              data: primaryInput,
+            };
 
-          if (transformedResult === undefined) {
-            transformedResult = null;
+            const exprString = (step.transformExpression || "").trim() || "$";
+            const expression = getCompiledJsonata(exprString);
+            transformedResult = await expression.evaluate(evaluationScope, {
+              user: context.$user,
+              item: context.item,
+              loop: context.loop,
+            });
+
+            if (transformedResult === undefined) {
+              transformedResult = null;
+            }
+            transformMeta = {
+              sourceStepIds: step.sourceStepIds,
+              mode: "jsonata",
+              transformExpression: step.transformExpression,
+            };
           }
         } catch (err: any) {
           transformError = err.message || String(err);
@@ -2019,7 +2114,7 @@ async function _runWorkflowBackground(
 
         const success = !transformError;
         context.steps[step.id] = {
-          request: step.transformExpression,
+          request: transformRequestLog,
           response: transformedResult,
           error: transformError,
         };
@@ -2028,13 +2123,10 @@ async function _runWorkflowBackground(
           stepId: step.id,
           stepType: "transform",
           status: success ? "success" : "error",
-          request: step.transformExpression,
+          request: transformRequestLog,
           response: transformedResult,
           error: transformError,
-          meta: {
-            sourceStepIds: step.sourceStepIds,
-            transformExpression: step.transformExpression,
-          },
+          meta: transformMeta,
         });
 
         if (!success) {
@@ -3413,6 +3505,360 @@ async function _runWorkflowBackground(
     for (const wave of waves) {
       const remainingWave = wave.filter((s) => !completedStepIdSet.has(s.id));
       if (remainingWave.length === 0) continue;
+
+      if (remainingWave.length === 1 && remainingWave[0].type === "loop") {
+        const rawLoopStep = remainingWave[0];
+        const loopStep = await resolveObjectSecrets({ ...rawLoopStep }, STEP_SECRET_FIELDS);
+        const loopStartMs = Date.now();
+        const loopStartIso = new Date().toISOString();
+
+        emitWorkflowEvent(runId, workflow.id || "", "step_start", {
+          stepId: loopStep.id,
+          stepType: "loop",
+          timestamp: loopStartIso,
+        });
+
+        const bodyStepIds = collectLoopBodyStepIds(loopStep.id, executionSteps);
+        const bodySteps = bodyStepIds
+          .map((id) => executionSteps.find((s) => s.id === id))
+          .filter((s): s is WorkflowStep => Boolean(s));
+
+        const srcIds = Array.isArray(loopStep.sourceStepIds) ? loopStep.sourceStepIds : [];
+        const srcEntries = srcIds
+          .map((id) => ({ stepId: id, data: runContext.steps[id]?.response }))
+          .filter((entry) => entry.data !== undefined);
+        const rawLoopInput =
+          srcEntries.length === 1
+            ? srcEntries[0].data
+            : srcEntries.length > 1
+              ? mergeTransformSources(srcEntries, "concat")
+              : null;
+
+        const explicitItemsPath = loopStep.loopItemsPath
+          ? interpolateTemplate(loopStep.loopItemsPath, runContext).trim()
+          : "";
+        let { items, resolvedPath } = resolveInputArray(rawLoopInput, explicitItemsPath);
+
+        const itemVar = (loopStep.loopItemVar || "item").trim() || "item";
+        const onError = loopStep.loopOnError === "continue" ? "continue" : "stop";
+        const concurrency = Math.min(10, Math.max(1, Number(loopStep.loopConcurrency) || 1));
+        const maxIterations = Math.min(1000, Math.max(1, Number(loopStep.loopMaxIterations) || 100));
+        const onLimit = loopStep.loopOnLimit === "truncate" ? "truncate" : "error";
+        const delayMs = Math.min(60000, Math.max(0, Number(loopStep.loopDelayMs) || 0));
+
+        if (items.length > maxIterations && onLimit === "error") {
+          const limitErr = `Loop step "${loopStep.id}" received ${items.length} items, exceeding maxIterations (${maxIterations}). Raise maxIterations or set onLimit to "truncate".`;
+          runContext.steps[loopStep.id] = {
+            request: { total: items.length, maxIterations, itemsPath: resolvedPath },
+            response: null,
+            error: limitErr,
+          };
+          runRecord.logs.push({
+            stepId: loopStep.id,
+            stepType: "loop",
+            status: "error",
+            request: { total: items.length, maxIterations, itemsPath: resolvedPath },
+            error: limitErr,
+            latencyMs: Date.now() - loopStartMs,
+            timestamp: new Date().toISOString(),
+          });
+          emitWorkflowEvent(runId, workflow.id || "", "step_failed", { stepId: loopStep.id, error: limitErr });
+          runRecord.status = "failed";
+          runRecord.endTime = new Date().toISOString();
+          runRecord.pendingApproval = null;
+          runRecord.completedStepIds = Array.from(completedStepIdSet);
+          await saveRunState(true);
+          emitWorkflowEvent(runId, workflow.id || "", "workflow_failed", {
+            runId,
+            workflowId: workflow.id,
+            status: "failed",
+            error: limitErr,
+            endTime: runRecord.endTime,
+          });
+          return;
+        }
+
+        let truncated = false;
+        if (items.length > maxIterations && onLimit === "truncate") {
+          items = items.slice(0, maxIterations);
+          truncated = true;
+        }
+
+        completedStepIdSet.add(loopStep.id);
+        for (const bStep of bodySteps) {
+          completedStepIdSet.add(bStep.id);
+        }
+
+        if (items.length === 0) {
+          const emptySummary = {
+            total: 0,
+            executed: 0,
+            succeeded: 0,
+            failed: 0,
+            truncated,
+            results: [],
+          };
+          runContext.steps[loopStep.id] = {
+            request: { total: 0, itemsPath: resolvedPath, concurrency, onError },
+            response: emptySummary,
+          };
+          runRecord.logs.push({
+            stepId: loopStep.id,
+            stepType: "loop",
+            status: "success",
+            request: { total: 0, itemsPath: resolvedPath, concurrency, onError },
+            response: emptySummary,
+            latencyMs: Date.now() - loopStartMs,
+            timestamp: new Date().toISOString(),
+            meta: { bodyStepIds },
+          });
+          for (const bStep of bodySteps) {
+            runContext.steps[bStep.id] = { request: { iterations: 0 }, response: [] };
+            runRecord.logs.push({
+              stepId: bStep.id,
+              stepType: bStep.type as any,
+              status: "success",
+              request: { iterations: 0, skipped: true },
+              response: [],
+              latencyMs: 0,
+              timestamp: new Date().toISOString(),
+              meta: { loopStepId: loopStep.id, skipped: true, iterations: [] },
+            });
+            emitWorkflowEvent(runId, workflow.id || "", "step_complete", {
+              stepId: bStep.id,
+              response: [],
+              latencyMs: 0,
+            });
+          }
+          emitWorkflowEvent(runId, workflow.id || "", "step_complete", {
+            stepId: loopStep.id,
+            response: emptySummary,
+            latencyMs: Date.now() - loopStartMs,
+          });
+          saveRunState(false);
+          continue;
+        }
+
+        const iterationResults: Array<any> = new Array(items.length).fill(undefined);
+        const perBodyOutputs = new Map<string, Array<{ executed: boolean; response: any; request: any; error?: string; latencyMs: number; status: "success" | "error" }>>();
+        for (const bStep of bodySteps) {
+          perBodyOutputs.set(
+            bStep.id,
+            new Array(items.length).fill(null).map(() => ({
+              executed: false,
+              response: undefined,
+              request: undefined,
+              latencyMs: 0,
+              status: "success" as const,
+            }))
+          );
+        }
+
+        let stopRequested = false;
+
+        const runOneIteration = async (idx: number) => {
+          if (stopRequested) return;
+          const currentItem = items[idx];
+          const loopMeta = {
+            index: idx,
+            number: idx + 1,
+            count: items.length,
+            isFirst: idx === 0,
+            isLast: idx === items.length - 1,
+            item: currentItem,
+            stepId: loopStep.id,
+          };
+          const iterContext: typeof runContext = {
+            ...runContext,
+            item: currentItem,
+            $item: currentItem,
+            [itemVar]: currentItem,
+            loop: loopMeta,
+            $loop: loopMeta,
+            steps: {
+              ...runContext.steps,
+              [loopStep.id]: { request: loopMeta, response: currentItem },
+            },
+          };
+
+          let iterError: string | undefined;
+          const iterStepResponses: Record<string, any> = {};
+
+          for (const bStep of bodySteps) {
+            const singleRes = await executeSingleStep(bStep, iterContext);
+            const lastLog = singleRes.logs[singleRes.logs.length - 1];
+            const bArr = perBodyOutputs.get(bStep.id)!;
+            const stepErr =
+              singleRes.outcome === "abort"
+                ? lastLog?.error || "Loop body step failed"
+                : singleRes.outcome === "pause"
+                  ? "Approval gates are not supported inside a loop body"
+                  : undefined;
+
+            bArr[idx] = {
+              executed: true,
+              response: iterContext.steps[bStep.id]?.response ?? lastLog?.response,
+              request: iterContext.steps[bStep.id]?.request ?? lastLog?.request,
+              error: stepErr,
+              latencyMs: lastLog?.latencyMs || 0,
+              status: stepErr ? "error" : "success",
+            };
+            iterStepResponses[bStep.id] = bArr[idx].response;
+
+            if (stepErr) {
+              iterError = stepErr;
+              if (onError === "stop") {
+                stopRequested = true;
+              }
+              break;
+            }
+          }
+
+          iterationResults[idx] = {
+            index: idx,
+            status: iterError ? "error" : "success",
+            item: currentItem,
+            outputs: iterStepResponses,
+            ...(iterError ? { error: iterError } : {}),
+          };
+
+          emitWorkflowEvent(runId, workflow.id || "", "step_chunk", {
+            stepId: loopStep.id,
+            chunk: {
+              iteration: idx + 1,
+              total: items.length,
+              status: iterError ? "error" : "success",
+              item: currentItem,
+              error: iterError,
+            },
+          });
+
+          if (concurrency === 1 && delayMs > 0 && idx < items.length - 1 && !stopRequested) {
+            await new Promise((r) => setTimeout(r, delayMs));
+          }
+        };
+
+        if (concurrency <= 1) {
+          for (let idx = 0; idx < items.length; idx++) {
+            if (stopRequested) break;
+            await runOneIteration(idx);
+          }
+        } else {
+          let nextIdx = 0;
+          const workers = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+            while (!stopRequested) {
+              const myIdx = nextIdx++;
+              if (myIdx >= items.length) break;
+              await runOneIteration(myIdx);
+            }
+          });
+          await Promise.all(workers);
+        }
+
+        const executedResults = iterationResults.filter((r) => r !== undefined);
+        const succeededCount = executedResults.filter((r) => r.status === "success").length;
+        const failedCount = executedResults.filter((r) => r.status === "error").length;
+        const firstFailure = executedResults.find((r) => r.status === "error");
+        const loopSummary = {
+          total: items.length,
+          executed: executedResults.length,
+          succeeded: succeededCount,
+          failed: failedCount,
+          truncated,
+          results: executedResults,
+        };
+
+        for (const bStep of bodySteps) {
+          const entries = (perBodyOutputs.get(bStep.id) || []).filter((e) => e.executed);
+          const aggResponses = entries.map((e) => e.response);
+          const aggRequests = entries.map((e) => e.request);
+          const bFirstErr = entries.find((e) => e.status === "error")?.error;
+          const bLatency = entries.reduce((sum, e) => sum + e.latencyMs, 0);
+
+          runContext.steps[bStep.id] = {
+            request: { iterations: entries.length, payloads: aggRequests },
+            response: aggResponses,
+            ...(bFirstErr ? { error: bFirstErr } : {}),
+          };
+
+          runRecord.logs.push({
+            stepId: bStep.id,
+            stepType: bStep.type as any,
+            status: bFirstErr && (onError === "stop" || entries.every((e) => e.status === "error"))
+              ? "error"
+              : "success",
+            request: { iterations: entries.length, payloads: aggRequests },
+            response: aggResponses,
+            ...(bFirstErr ? { error: bFirstErr } : {}),
+            latencyMs: bLatency,
+            timestamp: new Date().toISOString(),
+            meta: {
+              loopStepId: loopStep.id,
+              iterationCount: entries.length,
+              iterations: entries,
+            },
+          });
+
+          emitWorkflowEvent(runId, workflow.id || "", "step_complete", {
+            stepId: bStep.id,
+            response: aggResponses,
+            latencyMs: bLatency,
+          });
+        }
+
+        const loopFailed = onError === "stop" && failedCount > 0;
+        const loopErrorMsg = loopFailed
+          ? `Loop stopped at iteration ${firstFailure.index + 1}/${items.length}: ${firstFailure.error}`
+          : undefined;
+
+        runContext.steps[loopStep.id] = {
+          request: { total: items.length, itemsPath: resolvedPath, concurrency, onError },
+          response: loopSummary,
+          ...(loopErrorMsg ? { error: loopErrorMsg } : {}),
+        };
+
+        runRecord.logs.push({
+          stepId: loopStep.id,
+          stepType: "loop",
+          status: loopFailed ? "error" : "success",
+          request: { total: items.length, itemsPath: resolvedPath, concurrency, onError },
+          response: loopSummary,
+          ...(loopErrorMsg ? { error: loopErrorMsg } : {}),
+          latencyMs: Date.now() - loopStartMs,
+          timestamp: new Date().toISOString(),
+          meta: { bodyStepIds },
+        });
+
+        applyUpstreamStepVariables(loopStep, runContext, runRecord.logs);
+
+        if (loopFailed) {
+          emitWorkflowEvent(runId, workflow.id || "", "step_failed", {
+            stepId: loopStep.id,
+            error: loopErrorMsg,
+          });
+          runRecord.status = "failed";
+          runRecord.endTime = new Date().toISOString();
+          runRecord.pendingApproval = null;
+          runRecord.completedStepIds = Array.from(completedStepIdSet);
+          await saveRunState(true);
+          emitWorkflowEvent(runId, workflow.id || "", "workflow_failed", {
+            runId,
+            workflowId: workflow.id,
+            status: "failed",
+            error: loopErrorMsg,
+            endTime: runRecord.endTime,
+          });
+          return;
+        }
+
+        emitWorkflowEvent(runId, workflow.id || "", "step_complete", {
+          stepId: loopStep.id,
+          response: loopSummary,
+          latencyMs: Date.now() - loopStartMs,
+        });
+        saveRunState(false);
+        continue;
+      }
 
       const waveResults = remainingWave.length === 1
         ? [await executeSingleStep(remainingWave[0])]

@@ -636,10 +636,18 @@ export async function saveDashboard(
       ? existing.content_tags
       : [];
 
+  const resolvedDescription =
+    typeof fields.description === "string"
+      ? fields.description
+      : typeof existing?.description === "string"
+        ? existing.description
+        : "";
+
   const now = new Date().toISOString();
   const data: Record<string, any> = {
     ...existing,
     ...fields,
+    description: resolvedDescription,
     tags: resolvedTags,
     content_tags: resolvedContentTags,
     owner: effectiveOwner,

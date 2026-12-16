@@ -69,6 +69,8 @@ export function getPipelineStepIcon(type?: string): string {
       return "🔀";
     case "text_transform":
       return "🧪";
+    case "loop":
+      return "🔁";
     case "rest":
       return "🌐";
     case "database":

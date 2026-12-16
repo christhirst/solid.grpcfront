@@ -19,32 +19,12 @@ export async function POST(event: APIEvent) {
     const url = new URL(event.request.url);
 
     const dbId = (id || "").replace(/^workflow:/, "").replace(/[⟨⟩]/g, "").trim();
-    let records: any = [];
 
-    try {
-      const recordId = new RecordId("workflow", dbId);
-      const result = await db.select(recordId);
-      records = Array.isArray(result) ? result : result ? [result] : [];
-    } catch (e) {
-      records = []; // record doesn't exist
-    }
-
-    if (!records || records.length === 0 || !records[0]) {
-      return new Response(JSON.stringify({ success: false, error: "Workflow not found" }), {
-        status: 404,
-        headers: { "Content-Type": "application/json" },
-      });
-    }
-
-    const workflow = {
-      ...(Array.isArray(records) ? records[0] : records),
-      id: `workflow:${dbId}`,
-    };
-
-    // Read form data from payload if present
+    // Read form, dashboard, and optional unsaved draft payload
     let formPayload: Record<string, any> = {};
     let hasFormBody = false;
     let bodyDashboardId = "";
+    let workflowDraft: any = null;
     try {
       const body = await readJsonBody(event);
       if (body && body.form && typeof body.form === "object") {
@@ -54,27 +34,97 @@ export async function POST(event: APIEvent) {
       if (body && (body.dashboard || body.dashboardId)) {
         bodyDashboardId = String(body.dashboard || body.dashboardId);
       }
+      if (body && body.workflowDraft && typeof body.workflowDraft === "object" && !Array.isArray(body.workflowDraft)) {
+        workflowDraft = body.workflowDraft;
+      }
     } catch (e) {
       // Ignored
     }
 
     const dashboardIdParam = url.searchParams.get("dashboard") || bodyDashboardId;
-    const directAllowed =
-      ctx.capabilities.canManageWorkflows &&
-      canAccessObject(ctx, workflow, "workflow", "use");
-    const dashboardAllowed =
-      !directAllowed &&
-      Boolean(dashboardIdParam) &&
-      (await canUseWorkflowViaDashboard(db, ctx, dashboardIdParam, dbId));
+    let workflow: any;
+    let directAllowed = false;
+    let dashboardAllowed = false;
 
-    if (!directAllowed && !dashboardAllowed) {
-      return Response.json(
-        {
-          success: false,
-          error: "You do not have permission (use) to execute this workflow.",
-        },
-        { status: 403 }
-      );
+    if (dbId === "new") {
+      if (!ctx.capabilities.canManageWorkflows) {
+        return Response.json(
+          { success: false, error: "You do not have permission to execute draft workflows." },
+          { status: 403 }
+        );
+      }
+      if (!workflowDraft || !Array.isArray(workflowDraft.steps)) {
+        return Response.json(
+          { success: false, error: "Draft workflow payload is required when running an unsaved workflow." },
+          { status: 400 }
+        );
+      }
+      directAllowed = true;
+      workflow = {
+        ...workflowDraft,
+        id: "workflow:new",
+        owner: ctx.sub,
+      };
+    } else {
+      let records: any = [];
+
+      try {
+        const recordId = new RecordId("workflow", dbId);
+        const result = await db.select(recordId);
+        records = Array.isArray(result) ? result : result ? [result] : [];
+      } catch (e) {
+        records = []; // record doesn't exist
+      }
+
+      if (!records || records.length === 0 || !records[0]) {
+        return new Response(JSON.stringify({ success: false, error: "Workflow not found" }), {
+          status: 404,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+
+      const savedWorkflow = {
+        ...(Array.isArray(records) ? records[0] : records),
+        id: `workflow:${dbId}`,
+      };
+
+      directAllowed =
+        ctx.capabilities.canManageWorkflows &&
+        canAccessObject(ctx, savedWorkflow, "workflow", "use");
+      dashboardAllowed =
+        !directAllowed &&
+        Boolean(dashboardIdParam) &&
+        (await canUseWorkflowViaDashboard(db, ctx, dashboardIdParam, dbId));
+
+      if (!directAllowed && !dashboardAllowed) {
+        return Response.json(
+          {
+            success: false,
+            error: "You do not have permission (use) to execute this workflow.",
+          },
+          { status: 403 }
+        );
+      }
+
+      if (workflowDraft && !directAllowed) {
+        return Response.json(
+          {
+            success: false,
+            error: "Only workflow editors may run unsaved workflow drafts.",
+          },
+          { status: 403 }
+        );
+      }
+
+      // Apply unsaved draft overrides in memory without writing back to SurrealDB
+      workflow = workflowDraft
+        ? {
+            ...savedWorkflow,
+            ...workflowDraft,
+            id: `workflow:${dbId}`,
+            owner: savedWorkflow.owner,
+          }
+        : savedWorkflow;
     }
 
     if (hasFormBody || Boolean(dashboardIdParam)) {

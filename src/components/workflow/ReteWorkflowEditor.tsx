@@ -121,7 +121,9 @@ export function getStepDisplayInfo(type: string, category?: StepCategory) {
     case "infographic":
       return { category: "target" as StepCategory, label: "Infographic Target", icon: "🦋", color: "rose", border: "border-rose-500", text: "text-rose-400", bg: "bg-rose-500/10" };
     case "transform":
-      return { category: "transform" as StepCategory, label: "JSONata Transformer", icon: "🔀", color: "purple", border: "border-purple-500", text: "text-purple-400", bg: "bg-purple-500/10" };
+      return { category: "transform" as StepCategory, label: "Data Transformer", icon: "🔀", color: "purple", border: "border-purple-500", text: "text-purple-400", bg: "bg-purple-500/10" };
+    case "loop":
+      return { category: "transform" as StepCategory, label: "Loop (For Each)", icon: "🔁", color: "amber", border: "border-amber-500", text: "text-amber-400", bg: "bg-amber-500/10" };
     case "text_transform":
       return { category: "transform" as StepCategory, label: "Text / Regex Pipeline", icon: "🧪", color: "purple", border: "border-purple-500", text: "text-purple-400", bg: "bg-purple-500/10" };
     case "rest":
@@ -554,6 +556,25 @@ export default function ReteWorkflowEditor(props: ReteWorkflowEditorProps) {
       infographicTemplate: "list-row-simple-horizontal-arrow",
       transformExpression: "$",
       transformType: "jsonata",
+      ...(type === "transform"
+        ? {
+            transformMode: "visual" as const,
+            transformFilterLogic: "all" as const,
+            transformFilters: [],
+            transformOutputMode: "array" as const,
+          }
+        : {}),
+      ...(type === "loop"
+        ? {
+            loopItemsPath: "",
+            loopItemVar: "item",
+            loopOnError: "stop" as const,
+            loopConcurrency: 1,
+            loopMaxIterations: 100,
+            loopOnLimit: "error" as const,
+            loopDelayMs: 0,
+          }
+        : {}),
       textInputPath: "",
       textPipelineMode: "pipeline",
       textPipelineCommand: `sed 's/\\\\n/\\n/g; s/["[],]//g' | grep -v '^[[:space:]]*$'`,
@@ -745,6 +766,10 @@ export default function ReteWorkflowEditor(props: ReteWorkflowEditorProps) {
           node.step.s3Bucket ||
           node.step.chartType ||
           node.step.infographicTemplate ||
+          (node.stepType === "loop" ? node.step.loopItemsPath || "For Each Item" : "") ||
+          (node.stepType === "transform" && (node.step.transformFilters || []).length > 0
+            ? `${(node.step.transformFilters || []).length} filter(s)`
+            : "") ||
           "";
         return {
           id: node.id,
@@ -856,7 +881,13 @@ export default function ReteWorkflowEditor(props: ReteWorkflowEditorProps) {
                     onClick={() => handleAddNode("transform", "transform")}
                     class="w-full text-left px-3 py-1.5 hover:bg-[#222234] text-xs text-purple-300 rounded-lg flex items-center gap-2"
                   >
-                    <span>🔀</span> <span>JSONata Transformer / Merger</span>
+                    <span>🔀</span> <span>Data Transformer (Filter / Map)</span>
+                  </button>
+                  <button
+                    onClick={() => handleAddNode("loop", "transform")}
+                    class="w-full text-left px-3 py-1.5 hover:bg-[#222234] text-xs text-amber-300 rounded-lg flex items-center gap-2"
+                  >
+                    <span>🔁</span> <span>Loop (For Each Item)</span>
                   </button>
                   <button
                     onClick={() => handleAddNode("text_transform", "transform")}

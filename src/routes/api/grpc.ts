@@ -5,9 +5,9 @@ export async function POST(event: APIEvent) {
   try {
     const body: GrpcCallParams = await new Response(event.request.body).json();
 
-    if (!body.protoContent || !body.serverAddress || !body.serviceName || !body.methodName) {
+    if ((!body.protoContent && !body.descriptorSet) || !body.serverAddress || !body.serviceName || !body.methodName) {
       return new Response(
-        JSON.stringify({ error: "Missing required fields: protoContent, serverAddress, serviceName, methodName" }),
+        JSON.stringify({ error: "Missing required fields: serverAddress, serviceName, methodName, and protoContent or descriptorSet" }),
         { status: 400, headers: { "Content-Type": "application/json" } }
       );
     }

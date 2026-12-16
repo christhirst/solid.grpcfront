@@ -43,7 +43,15 @@ export function parseBracketTokens(text?: string): StepVariable[] {
       raw === "access_token" ||
       raw === "token" ||
       raw === "$user" ||
-      raw.startsWith("$user.");
+      raw.startsWith("$user.") ||
+      raw === "item" ||
+      raw.startsWith("item.") ||
+      raw === "$item" ||
+      raw.startsWith("$item.") ||
+      raw === "loop" ||
+      raw.startsWith("loop.") ||
+      raw === "$loop" ||
+      raw.startsWith("$loop.");
     const isCalculation = CALC_KEYWORD_RE.test(raw) || CALC_OPERATOR_RE.test(raw);
 
     // Upstream (Green): Calculated expressions, queries, or step references
@@ -169,6 +177,8 @@ export function detectStepVariables(step: any): StepVariable[] {
     step.databasePass,
     step.databaseNs,
     step.transformExpression,
+    step.transformInputPath,
+    step.loopItemsPath,
     step.s3Bucket,
     step.s3Prefix,
     step.s3Pattern,
@@ -227,10 +237,23 @@ function collectWorkflowVariables(
   if (!workflow) return [];
   const vars = new Set<string>();
 
+  const customLoopVars = new Set<string>();
+  for (const step of workflow.steps || []) {
+    if (step?.type === "loop") {
+      const v = typeof step.loopItemVar === "string" ? step.loopItemVar.trim() : "";
+      if (v) customLoopVars.add(v);
+    }
+  }
+
   // 1. Check all steps for detected or configured downstream variables
   for (const step of workflow.steps || []) {
     for (const v of detectStepVariables(step)) {
       const cleanName = stripFormPrefix(v.name);
+      const isCustomLoopToken = Array.from(customLoopVars).some(
+        (lv) => cleanName === lv || cleanName.startsWith(`${lv}.`)
+      );
+      if (isCustomLoopToken) continue;
+
       if (stepVarMap && !stepVarMap.has(cleanName)) {
         stepVarMap.set(cleanName, v);
       }

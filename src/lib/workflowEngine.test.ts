@@ -1016,4 +1016,305 @@ describe("runWorkflowBackground", () => {
     expect(mockDb.runs.get("run-exp-2").status).toBe("failed");
     expect(mockDb.runs.get("run-exp-2").approvalHistory[0].decision).toBe("expired");
   });
+
+  it("runs ListWorkflows -> Visual Filter -> Loop -> DeleteWorkflow end-to-end via real gRPC and executes post-loop step once", async () => {
+    const grpc = await import("@grpc/grpc-js");
+    const protoLoader = await import("@grpc/proto-loader");
+    const { writeFileSync, rmSync, mkdtempSync } = await import("fs");
+    const { join } = await import("path");
+    const { tmpdir } = await import("os");
+
+    const wfProto = `
+      syntax = "proto3";
+      package wfbatch.v1;
+      message Empty {}
+      message WorkflowItem {
+        string id = 1;
+        string name = 2;
+        string description = 3;
+      }
+      message ListWorkflowsResponse {
+        repeated WorkflowItem workflows = 1;
+      }
+      message DeleteWorkflowRequest {
+        string id = 1;
+      }
+      message DeleteResponse {
+        bool deleted = 1;
+        string id = 2;
+      }
+      service WorkflowService {
+        rpc ListWorkflows (Empty) returns (ListWorkflowsResponse);
+        rpc DeleteWorkflow (DeleteWorkflowRequest) returns (DeleteResponse);
+      }
+    `;
+
+    const tmpDir = mkdtempSync(join(tmpdir(), "wf-loop-test-"));
+    const deletedIds: string[] = [];
+    const server = new grpc.Server();
+
+    try {
+      const protoPath = join(tmpDir, "wf.proto");
+      writeFileSync(protoPath, wfProto, "utf-8");
+      const pkgDef = await protoLoader.load(protoPath, {
+        keepCase: true,
+        longs: String,
+        enums: String,
+        bytes: String,
+        defaults: true,
+        oneofs: true,
+      });
+      const grpcObj: any = grpc.loadPackageDefinition(pkgDef);
+
+      server.addService(grpcObj.wfbatch.v1.WorkflowService.service, {
+        ListWorkflows: (_call: any, cb: any) => {
+          cb(null, {
+            workflows: [
+              { id: "wf_keep", name: "Documented", description: "Has docs" },
+              { id: "wf_empty", name: "Blank Desc", description: "" },
+              { id: "wf_ws", name: "Spaces Desc", description: "   " },
+            ],
+          });
+        },
+        DeleteWorkflow: (call: any, cb: any) => {
+          const id = call.request?.id;
+          if (id === "wf_fail") {
+            cb({ code: grpc.status.PERMISSION_DENIED, details: "Locked workflow" });
+            return;
+          }
+          deletedIds.push(id);
+          cb(null, { deleted: true, id });
+        },
+      });
+
+      const port = await new Promise<number>((resolve, reject) => {
+        server.bindAsync("127.0.0.1:0", grpc.ServerCredentials.createInsecure(), (err, boundPort) =>
+          err ? reject(err) : resolve(boundPort)
+        );
+      });
+
+      const wf: WorkflowDefinition = {
+        id: "workflow:batch-cleanup",
+        name: "Cleanup Empty Workflows",
+        direction: "write",
+        protoContent: wfProto,
+        serverAddress: `127.0.0.1:${port}`,
+        useTls: false,
+        steps: [
+          {
+            id: "step_list",
+            type: "grpc",
+            category: "source",
+            direction: "read",
+            serviceName: "wfbatch.v1.WorkflowService",
+            methodName: "ListWorkflows",
+            requestBodyTemplate: "{}",
+          },
+          {
+            id: "step_filter",
+            type: "transform",
+            sourceStepIds: ["step_list"],
+            transformMode: "visual",
+            transformFilters: [{ id: "f1", field: "description", operator: "is_empty" }],
+          },
+          {
+            id: "step_loop",
+            type: "loop",
+            sourceStepIds: ["step_filter"],
+            loopItemVar: "item",
+            loopOnError: "stop",
+          },
+          {
+            id: "step_delete",
+            type: "grpc",
+            category: "transform",
+            direction: "write",
+            sourceStepIds: ["step_loop"],
+            serviceName: "wfbatch.v1.WorkflowService",
+            methodName: "DeleteWorkflow",
+            requestBodyTemplate: '{"id": "{{ item.id }}"}',
+          },
+          {
+            id: "step_summary",
+            type: "transform",
+            sourceStepIds: ["step_delete"],
+            runAfterLoop: true,
+            transformMode: "visual",
+            transformOutputMode: "count",
+          },
+        ],
+      };
+
+      const mockDb = createMockDb({ "batch-cleanup": wf });
+      await runWorkflowBackground(wf, "workflow_run:run-loop-e2e", {}, mockDb);
+
+      const saved = mockDb.runs.get("run-loop-e2e");
+      expect(saved.status).toBe("completed");
+      expect(deletedIds).toEqual(["wf_empty", "wf_ws"]);
+      expect(saved.context.steps.step_loop.response.succeeded).toBe(2);
+      expect(saved.context.steps.step_loop.response.failed).toBe(0);
+      expect(saved.context.steps.step_delete.response).toEqual([
+        { deleted: true, id: "wf_empty" },
+        { deleted: true, id: "wf_ws" },
+      ]);
+      expect(saved.context.steps.step_summary.response).toEqual({ count: 2, total: 2 });
+    } finally {
+      server.forceShutdown();
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("skips loop body on 0 matched items and honors default stop vs continue on error", async () => {
+    const emptyWf: WorkflowDefinition = {
+      id: "workflow:loop-empty",
+      name: "Loop Empty",
+      direction: "write",
+      protoContent: "",
+      serverAddress: "127.0.0.1:50051",
+      useTls: false,
+      steps: [
+        {
+          id: "src",
+          type: "transform",
+          transformMode: "jsonata",
+          transformExpression: '{"items": [{"id": "a", "keep": true}]}',
+        },
+        {
+          id: "flt",
+          type: "transform",
+          sourceStepIds: ["src"],
+          transformMode: "visual",
+          transformFilters: [{ id: "f1", field: "keep", operator: "equals", value: "false" }],
+        },
+        {
+          id: "lp",
+          type: "loop",
+          sourceStepIds: ["flt"],
+        },
+        {
+          id: "body_step",
+          type: "transform",
+          sourceStepIds: ["lp"],
+          transformMode: "jsonata",
+          transformExpression: "$error('should not run when 0 items match')",
+        },
+      ],
+    };
+
+    const db1 = createMockDb({ "loop-empty": emptyWf });
+    await runWorkflowBackground(emptyWf, "workflow_run:run-loop-empty", {}, db1);
+    const r1 = db1.runs.get("run-loop-empty");
+    expect(r1.status).toBe("completed");
+    expect(r1.context.steps.lp.response.total).toBe(0);
+    expect(r1.context.steps.body_step.response).toEqual([]);
+
+    // Default loopOnError = "stop" aborts immediately on first failing item
+    const stopWf: WorkflowDefinition = {
+      id: "workflow:loop-stop",
+      name: "Loop Stop On Error",
+      direction: "write",
+      protoContent: "",
+      serverAddress: "127.0.0.1:50051",
+      useTls: false,
+      steps: [
+        {
+          id: "src",
+          type: "transform",
+          transformMode: "jsonata",
+          transformExpression: '[{"id": 1, "bad": false}, {"id": 2, "bad": true}, {"id": 3, "bad": false}]',
+        },
+        {
+          id: "lp",
+          type: "loop",
+          sourceStepIds: ["src"],
+          // loopOnError intentionally omitted to verify default === "stop"
+        },
+        {
+          id: "work",
+          type: "transform",
+          sourceStepIds: ["lp"],
+          transformMode: "jsonata",
+          transformExpression: 'item.bad ? $error("boom on item 2") : {"done": item.id}',
+        },
+      ],
+    };
+
+    const db2 = createMockDb({ "loop-stop": stopWf });
+    await runWorkflowBackground(stopWf, "workflow_run:run-loop-stop", {}, db2);
+    const r2 = db2.runs.get("run-loop-stop");
+    expect(r2.status).toBe("failed");
+    expect(r2.context.steps.lp.response.executed).toBe(2);
+    expect(r2.context.steps.lp.response.succeeded).toBe(1);
+    expect(r2.context.steps.lp.response.failed).toBe(1);
+
+    // Explicitly setting loopOnError = "continue" runs all remaining items
+    const contWf: WorkflowDefinition = {
+      ...stopWf,
+      id: "workflow:loop-cont",
+      steps: stopWf.steps.map((s) => (s.id === "lp" ? { ...s, loopOnError: "continue" as const } : s)),
+    };
+    const db3 = createMockDb({ "loop-cont": contWf });
+    await runWorkflowBackground(contWf, "workflow_run:run-loop-cont", {}, db3);
+    const r3 = db3.runs.get("run-loop-cont");
+    expect(r3.status).toBe("completed");
+    expect(r3.context.steps.lp.response.executed).toBe(3);
+    expect(r3.context.steps.lp.response.succeeded).toBe(2);
+    expect(r3.context.steps.lp.response.failed).toBe(1);
+  });
+
+  it("supports maxIterations limit behavior, parallel concurrency, and mergeStrategy on transform", async () => {
+    const wf: WorkflowDefinition = {
+      id: "workflow:loop-conc",
+      name: "Parallel Loop & Merge",
+      direction: "read",
+      protoContent: "",
+      serverAddress: "127.0.0.1:50051",
+      useTls: false,
+      steps: [
+        {
+          id: "s1",
+          type: "transform",
+          transformMode: "jsonata",
+          transformExpression: '{"rows": [{"v": 1}, {"v": 2}]}',
+        },
+        {
+          id: "s2",
+          type: "transform",
+          transformMode: "jsonata",
+          transformExpression: '{"extra": "ok"}',
+        },
+        {
+          id: "merged",
+          type: "transform",
+          sourceStepIds: ["s1", "s2"],
+          mergeStrategy: "merge_object",
+          transformMode: "visual",
+          transformInputPath: "rows",
+        },
+        {
+          id: "lp",
+          type: "loop",
+          sourceStepIds: ["merged"],
+          loopConcurrency: 2,
+          loopMaxIterations: 1,
+          loopOnLimit: "truncate",
+        },
+        {
+          id: "each",
+          type: "transform",
+          sourceStepIds: ["lp"],
+          transformMode: "jsonata",
+          transformExpression: '{"doubled": item.v * 2, "num": loop.number}',
+        },
+      ],
+    };
+
+    const db = createMockDb({ "loop-conc": wf });
+    await runWorkflowBackground(wf, "workflow_run:run-loop-conc", {}, db);
+    const r = db.runs.get("run-loop-conc");
+    expect(r.status).toBe("completed");
+    expect(r.context.steps.merged.response).toEqual([{ v: 1 }, { v: 2 }]);
+    expect(r.context.steps.lp.response.truncated).toBe(true);
+    expect(r.context.steps.each.response).toEqual([{ doubled: 2, num: 1 }]);
+  });
 });

@@ -1,7 +1,11 @@
 import { getStepCategory, type StepCategory, type StepVariable, isOAuthProvider } from "~/lib/stepCategories";
+import { collectLoopBodyStepIds, extractItemFields, resolveInputArray } from "~/lib/dataTransformer";
+import { setWorkflowNavActions } from "~/lib/workflowHeaderActions";
 import { clientOnly } from "@solidjs/start";
 import GrpcMethodPicker, { type ReflectionResult } from "~/components/workflow/GrpcMethodPicker";
 import S3FilePicker from "~/components/workflow/S3FilePicker";
+import TransformStepEditor from "~/components/workflow/TransformStepEditor";
+import LoopStepEditor from "~/components/workflow/LoopStepEditor";
 
 const ReteWorkflowEditor = clientOnly(() => import("~/components/workflow/ReteWorkflowEditor"));
 import { createSignal, createEffect, on, untrack, onMount, onCleanup, For, Show, createMemo, Index, useTransition, lazy, Suspense } from "solid-js";
@@ -33,7 +37,7 @@ function get(obj: any, path: string | string[], defValue?: any) {
   return result === undefined ? defValue : result;
 }
 
-const DATA_SOURCE_STEP_TYPES = new Set(["grpc", "rest", "database", "s3", "oauth_token", "authz", "approval", "transform", "text_transform"]);
+const DATA_SOURCE_STEP_TYPES = new Set(["grpc", "rest", "database", "s3", "oauth_token", "authz", "approval", "transform", "text_transform", "loop"]);
 
 function isDataSourceStep(step: any) {
   return !!step && (!step.type || DATA_SOURCE_STEP_TYPES.has(step.type));
@@ -107,9 +111,16 @@ export default function WorkflowBuilder() {
     };
     window.addEventListener("user-groups-changed", handleConnectionsRefresh);
     window.addEventListener("focus", handleConnectionsRefresh);
+    setWorkflowNavActions({
+      workflowName: name,
+      isRunning,
+      isSaving,
+      onRun: runWorkflowWithoutSaving,
+    });
     onCleanup(() => {
       window.removeEventListener("user-groups-changed", handleConnectionsRefresh);
       window.removeEventListener("focus", handleConnectionsRefresh);
+      setWorkflowNavActions(null);
     });
 
     document.addEventListener('focusin', (e) => {
@@ -596,7 +607,7 @@ export default function WorkflowBuilder() {
       // Normalize loaded steps: Ensure every step has category and legacy sequential steps have sourceStepIds
       const rawSteps = data.steps || [];
       const normalizedSteps = rawSteps.map((s: any, idx: number) => {
-        const cat = s.category || getStepCategory(s.type);
+        const cat = s.category || getStepCategory(s.type, s.category, s.sourceStepIds);
         let sources = s.sourceStepIds;
         // If sources is not explicitly set and this is a downstream step (idx > 0), default to the preceding step
         if (!sources || sources.length === 0) {
@@ -647,28 +658,33 @@ export default function WorkflowBuilder() {
     }
   });
 
+  const buildWorkflowPayload = (includeId = true) => {
+    const currentIsNew = isNew();
+    return {
+      id: includeId && !currentIsNew ? `workflow:${params.id}` : undefined,
+      name: name(),
+      direction: direction(),
+      protoId: protoId() || undefined,
+      caId: caId() || undefined,
+      serverAddress: serverAddress(),
+      useTls: useTls(), // retained for backward compatibility; caId is the source of truth
+      schedule: schedule(),
+      connectionId: connectionId() || undefined,
+      graph: graphData() || workflow()?.graph || undefined,
+      steps: steps.map(s => ({
+        ...s,
+        type: s.type || "grpc",
+        columns: Array.isArray(s.columns) ? s.columns.filter((c: string) => typeof c === "string" && c.trim().length > 0) : s.columns,
+      })),
+    };
+  };
+
   const saveWorkflow = async (): Promise<string | null> => {
     setIsSaving(true);
     setActionMessage(null);
     try {
       const currentIsNew = isNew();
-      const payload = {
-        id: currentIsNew ? undefined : `workflow:${params.id}`,
-        name: name(),
-        direction: direction(),
-        protoId: protoId() || undefined,
-        caId: caId() || undefined,
-        serverAddress: serverAddress(),
-        useTls: useTls(), // retained for backward compatibility; caId is the source of truth
-        schedule: schedule(),
-        connectionId: connectionId() || undefined,
-        graph: graphData() || workflow()?.graph || undefined,
-        steps: steps.map(s => ({
-          ...s,
-          type: s.type || "grpc",
-          columns: Array.isArray(s.columns) ? s.columns.filter((c: string) => typeof c === "string" && c.trim().length > 0) : s.columns,
-        })),
-      };
+      const payload = buildWorkflowPayload(true);
 
       const endpoint = currentIsNew ? "/api/workflows" : `/api/workflows/${params.id}`;
       const method = currentIsNew ? "POST" : "PUT";
@@ -790,6 +806,25 @@ export default function WorkflowBuilder() {
       dataPath: "", xKey: "", yKey: "",
       transformExpression: "$",
       transformType: "jsonata",
+      ...(type === "transform"
+        ? {
+            transformMode: "visual" as const,
+            transformFilterLogic: "all" as const,
+            transformFilters: [],
+            transformOutputMode: "array" as const,
+          }
+        : {}),
+      ...(type === "loop"
+        ? {
+            loopItemsPath: "",
+            loopItemVar: "item",
+            loopOnError: "stop" as const,
+            loopConcurrency: 1,
+            loopMaxIterations: 100,
+            loopOnLimit: "error" as const,
+            loopDelayMs: 0,
+          }
+        : {}),
       textInputPath: "",
       textPipelineMode: "pipeline",
       textPipelineCommand: `sed 's/\\\\n/\\n/g; s/["[],]//g' | grep -v '^[[:space:]]*$'`,
@@ -974,6 +1009,34 @@ export default function WorkflowBuilder() {
 
       // 2. Trigger run
       const res = await fetch(`/api/workflows/${targetId}/run`, { method: "POST" });
+      const json = await res.json();
+
+      if (json.success) {
+        setRunId(json.runId);
+        pollRunData(json.runId);
+      } else {
+        setActionMessage({ type: "error", text: "Failed to start run: " + (json.error || `HTTP ${res.status}`) });
+        setIsRunning(false);
+      }
+    } catch (e: any) {
+      setActionMessage({ type: "error", text: "Failed to start run: " + (e.message || String(e)) });
+      setIsRunning(false);
+    }
+  };
+
+  const runWorkflowWithoutSaving = async () => {
+    if (isRunning() || isSaving()) return;
+    setIsRunning(true);
+    setRunData(null);
+    setActionMessage(null);
+
+    try {
+      const targetId = isNew() ? "new" : params.id;
+      const res = await fetch(`/api/workflows/${targetId}/run`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ workflowDraft: buildWorkflowPayload(false) }),
+      });
       const json = await res.json();
 
       if (json.success) {
@@ -1570,7 +1633,10 @@ export default function WorkflowBuilder() {
                       <span>✅</span> Approval Gate (Wait for Group)
                     </button>
                     <button type="button" onClick={() => addStep("transform", "transform")} class="w-full text-left px-3 py-1.5 text-xs text-purple-300 hover:bg-[#222234] rounded-lg flex items-center gap-2 transition-colors">
-                      <span>🔀</span> JSONata Transformer / Merger
+                      <span>🔀</span> Data Transformer (Filter / Map)
+                    </button>
+                    <button type="button" onClick={() => addStep("loop", "transform")} class="w-full text-left px-3 py-1.5 text-xs text-amber-300 hover:bg-[#222234] rounded-lg flex items-center gap-2 transition-colors">
+                      <span>🔁</span> Loop (For Each Item)
                     </button>
                     <button type="button" onClick={() => addStep("text_transform", "transform")} class="w-full text-left px-3 py-1.5 text-xs text-fuchsia-300 hover:bg-[#222234] rounded-lg flex items-center gap-2 transition-colors">
                       <span>🧪</span> Text / Regex Pipeline (sed / grep / PEM)
@@ -1712,7 +1778,33 @@ export default function WorkflowBuilder() {
 
                 return (
                   (() => {
-                    const stepCat = () => getStepCategory(step.type);
+                    const stepCat = () => getStepCategory(step.type, step.category, step.sourceStepIds);
+                    const parentLoopStep = createMemo(() => {
+                      for (const candidate of steps) {
+                        if (candidate?.type !== "loop" || candidate.id === step.id) continue;
+                        if (stepCat() === "target") continue;
+                        const isDirectSource = (step.sourceStepIds || []).includes(candidate.id);
+                        const inBody = collectLoopBodyStepIds(candidate.id, steps as any).includes(step.id);
+                        if (inBody || (step.runAfterLoop && isDirectSource)) {
+                          return candidate;
+                        }
+                      }
+                      return null;
+                    });
+                    const loopSampleFields = createMemo(() => {
+                      const lp = parentLoopStep();
+                      if (!lp) return [] as string[];
+                      const srcIds = Array.isArray(lp.sourceStepIds) ? lp.sourceStepIds : [];
+                      const logs = runData()?.logs || [];
+                      for (const sid of srcIds) {
+                        const l = logs.find((x: any) => x?.stepId === sid);
+                        if (l && l.response !== undefined) {
+                          const { items } = resolveInputArray(l.response, lp.loopItemsPath);
+                          return extractItemFields(items);
+                        }
+                      }
+                      return [] as string[];
+                    });
                     const borderCls = () =>
                       stepCat() === "target" ? "border-l-emerald-500" :
                       stepCat() === "transform" ? "border-l-purple-500" : "border-l-blue-500";
@@ -1730,16 +1822,66 @@ export default function WorkflowBuilder() {
                     <div class="absolute -left-[14px] -top-[14px] flex h-6 w-6 items-center justify-center rounded-full bg-purple-600 text-xs font-bold text-white ring-4 ring-[#0a0a0f]">
                       {index() + 1}
                     </div>
-                    <div class="mb-3 flex items-center justify-between">
-                      <span class={`text-[10px] font-bold px-2.5 py-0.5 rounded-full border ${badgeCls()}`}>
-                        {badgeText()}
-                      </span>
+                    <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+                      <div class="flex flex-wrap items-center gap-2">
+                        <span class={`text-[10px] font-bold px-2.5 py-0.5 rounded-full border ${badgeCls()}`}>
+                          {badgeText()}
+                        </span>
+                        <Show when={parentLoopStep()}>
+                          {(lp) => (
+                            <span class="text-[10px] font-bold px-2.5 py-0.5 rounded-full border bg-amber-500/15 text-amber-300 border-amber-500/30">
+                              🔁 {step.runAfterLoop ? `Runs Once After Loop (${lp().id})` : `Inside Loop (${lp().id})`}
+                            </span>
+                          )}
+                        </Show>
+                      </div>
+                      <Show when={parentLoopStep() && step.type !== "loop"}>
+                        <label class="inline-flex items-center gap-1.5 text-[11px] text-[#a0a0b5] cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(step.runAfterLoop)}
+                            onChange={(e) => updateStep(index(), "runAfterLoop", e.currentTarget.checked)}
+                            class="rounded border-[#2a2a3a] bg-[#0a0a0f] text-amber-500 focus:ring-amber-500"
+                          />
+                          <span>Run once after loop</span>
+                        </label>
+                      </Show>
                       <Show when={stepCat() === "target"}>
                         <span class="text-[10px] text-[#5b5b6e] italic">
                           No outgoing data flow
                         </span>
                       </Show>
                     </div>
+                    <Show when={parentLoopStep() && !step.runAfterLoop}>
+                      {(lp) => {
+                        const varName = () => (lp().loopItemVar || "item").trim() || "item";
+                        return (
+                          <div class="mb-3 px-3 py-2 rounded-lg bg-amber-950/20 border border-amber-500/20 flex flex-wrap items-center gap-1.5">
+                            <span class="text-[10px] font-semibold text-amber-300 mr-1">
+                              Loop Variables ({hasActiveInput() ? "click to insert" : "click to copy"}):
+                            </span>
+                            <For each={[`{{ ${varName()}.id }}`, `{{ ${varName()} }}`, "{{ loop.index }}", "{{ loop.count }}", ...loopSampleFields().filter((f) => f !== "id").map((f) => `{{ ${varName()}.${f} }}`)]}>
+                              {(tok) => (
+                                <button
+                                  type="button"
+                                  onMouseDown={(e) => {
+                                    e.preventDefault();
+                                    const inserted = insertTextAtCursor(tok);
+                                    if (!inserted && !isServer && navigator?.clipboard?.writeText) {
+                                      navigator.clipboard.writeText(tok);
+                                      setActionMessage({ type: "success", text: `Copied ${tok} to clipboard` });
+                                    }
+                                  }}
+                                  class="px-2 py-0.5 rounded bg-[#1d170d] hover:bg-amber-500/25 border border-amber-500/30 text-[10px] font-mono text-amber-200 transition-colors"
+                                >
+                                  {tok}
+                                </button>
+                              )}
+                            </For>
+                          </div>
+                        );
+                      }}
+                    </Show>
                     <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
                       {/* Left Column: Configuration */}
                       <div class="col-span-1 lg:col-span-7 space-y-4">
@@ -1760,7 +1902,7 @@ export default function WorkflowBuilder() {
                       </div>
 
                       {(() => {
-                        const candidateSteps = () => steps.filter((s) => s.id !== step.id && getStepCategory(s.type) !== "target");
+                        const candidateSteps = () => steps.filter((s) => s.id !== step.id && getStepCategory(s.type, s.category, s.sourceStepIds) !== "target");
                         const isConnected = (sId: string) => (step.sourceStepIds || []).includes(sId);
 
                         const toggleConnection = (sId: string) => {
@@ -1782,7 +1924,7 @@ export default function WorkflowBuilder() {
                               <div class="flex flex-wrap gap-2">
                                 <For each={candidateSteps()}>
                                   {(cStep) => {
-                                    const cCat = getStepCategory(cStep.type);
+                                    const cCat = getStepCategory(cStep.type, cStep.category, cStep.sourceStepIds);
                                     const connected = () => isConnected(cStep.id);
                                     return (
                                       <button
@@ -1853,7 +1995,8 @@ export default function WorkflowBuilder() {
                           </optgroup>
                           <optgroup label="🔀 2. Transforms (Processing)">
                             <option value="approval">✅ Approval Gate (Wait for Group)</option>
-                            <option value="transform">🔀 JSONata Transformer / Merger</option>
+                            <option value="transform">🔀 Data Transformer (Filter / Map)</option>
+                            <option value="loop">🔁 Loop (For Each Item)</option>
                             <option value="text_transform">🧪 Text / Regex Pipeline (sed / grep / PEM)</option>
                           </optgroup>
                           <optgroup label="🎯 3. Targets (Terminal Sinks)">
@@ -2993,89 +3136,24 @@ export default function WorkflowBuilder() {
 
                   {/* Database Query Config */}
                   
-                  {/* Transform Step Configuration (JSONata) */}
+                  {/* Visual Data Transformer + JSONata Editor */}
                   <Show when={step.type === "transform"}>
-                    <div class="rounded-xl border border-purple-500/30 bg-[#120e1c] p-4 space-y-3">
-                      <div class="flex items-center justify-between">
-                        <p class="text-[11px] font-bold text-purple-300 uppercase tracking-wider flex items-center gap-1.5">
-                          <span>🔀</span> JSONata Transformation Engine
-                        </p>
-                        <span class="text-[10px] text-purple-400/80 font-mono">jsonata v2</span>
-                      </div>
+                    <TransformStepEditor
+                      step={step}
+                      runLogs={runData()?.logs || []}
+                      onUpdate={(field, val) => updateStep(index(), field, val)}
+                      onUpdateMany={(patch) => setSteps(index(), patch)}
+                    />
+                  </Show>
 
-                      {/* Quick Presets */}
-                      <div>
-                        <label class="mb-1 block text-xs text-[#8b8b9e]">Quick Presets</label>
-                        <div class="flex flex-wrap gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => updateStep(index(), "transformExpression", "$")}
-                            class="px-2 py-1 rounded bg-[#1e1a2a] hover:bg-[#2e2640] border border-purple-500/20 text-[10px] text-purple-200"
-                          >
-                            Pass Through ($)
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => updateStep(index(), "transformExpression", "{\n  \"source_1\": steps.source_1.response,\n  \"source_2\": steps.source_2.response\n}")}
-                            class="px-2 py-1 rounded bg-[#1e1a2a] hover:bg-[#2e2640] border border-purple-500/20 text-[10px] text-purple-200"
-                          >
-                            Merge 2 Sources
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => updateStep(index(), "transformExpression", "source[status = 'ACTIVE']")}
-                            class="px-2 py-1 rounded bg-[#1e1a2a] hover:bg-[#2e2640] border border-purple-500/20 text-[10px] text-purple-200"
-                          >
-                            Filter Array
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => updateStep(index(), "transformExpression", "source.{\n  \"id\": id,\n  \"name\": name,\n  \"total\": price * quantity\n}")}
-                            class="px-2 py-1 rounded bg-[#1e1a2a] hover:bg-[#2e2640] border border-purple-500/20 text-[10px] text-purple-200"
-                          >
-                            Map & Compute
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => updateStep(index(), "transformExpression", "{\n  \"count\": $count(source),\n  \"totalAmount\": $sum(source.amount)\n}")}
-                            class="px-2 py-1 rounded bg-[#1e1a2a] hover:bg-[#2e2640] border border-purple-500/20 text-[10px] text-purple-200"
-                          >
-                            Math Aggregate
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => updateStep(index(), "transformExpression", "$toPem(source.data.ca_chain ? source.data.ca_chain : source)")}
-                            class="px-2 py-1 rounded bg-fuchsia-950/60 hover:bg-fuchsia-900/60 border border-fuchsia-500/30 text-[10px] text-fuchsia-200"
-                            title="Clean OpenBao / Vault CA chain or certificate into PEM format"
-                          >
-                            🔐 OpenBao Cert ➔ PEM ($toPem)
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => updateStep(index(), "transformExpression", `$pipeline(source.data.ca_chain ? source.data.ca_chain : source, "sed 's/\\\\\\\\n/\\\\n/g; s/[\\"[],]//g' | grep -v '^[[:space:]]*$'")`)}
-                            class="px-2 py-1 rounded bg-fuchsia-950/60 hover:bg-fuchsia-900/60 border border-fuchsia-500/30 text-[10px] text-fuchsia-200"
-                            title="Run sed + grep pipeline inside JSONata"
-                          >
-                            🧪 sed | grep ($pipeline)
-                          </button>
-                        </div>
-                      </div>
-
-                      {/* Expression Textarea */}
-                      <div>
-                        <label class="mb-1 flex items-center justify-between text-xs text-[#8b8b9e]">
-                          <span>Transformation Expression</span>
-                          <span class="text-[9px] text-[#5b5b6e]">Helpers: $toPem, $sed, $grep, $unescape, $base64Decode, $pipeline</span>
-                        </label>
-                        <textarea
-                          class="w-full rounded-lg border border-[#2a2a3a] bg-[#0a0a0f] p-3 text-xs text-purple-200 font-mono focus:border-purple-500 focus:outline-none resize-y"
-                          rows="6"
-                          placeholder="$"
-                          value={step.transformExpression || "$"}
-                          onInput={(e) => updateStep(index(), "transformExpression", e.currentTarget.value)}
-                        />
-                      </div>
-                    </div>
+                  {/* Loop / For Each Item Editor */}
+                  <Show when={step.type === "loop"}>
+                    <LoopStepEditor
+                      step={step}
+                      allSteps={steps}
+                      runLogs={runData()?.logs || []}
+                      onUpdate={(field, val) => updateStep(index(), field, val)}
+                    />
                   </Show>
 
                   {/* Text / Regex / PEM Pipeline Step Configuration */}
@@ -4829,7 +4907,7 @@ export default function WorkflowBuilder() {
                                   </Show>
                                 </div>
                                 
-                                <Show when={!step.type || step.type === "grpc" || step.type === "rest" || step.type === "database" || step.type === "transform" || step.type === "text_transform" || step.type === "s3" || step.type === "authz" || step.type === "approval"}>
+                                <Show when={!step.type || step.type === "grpc" || step.type === "rest" || step.type === "database" || step.type === "transform" || step.type === "text_transform" || step.type === "loop" || step.type === "s3" || step.type === "authz" || step.type === "approval"}>
                                   <div class="flex p-0.5 bg-[#12121a] border border-[#2a2a3a] rounded-lg shadow-sm">
                                     <button
                                       type="button"
@@ -4860,7 +4938,7 @@ export default function WorkflowBuilder() {
                               </div>
                               
                               <div class="flex-1 flex flex-col justify-start overflow-hidden">
-                                <Show when={!step.type || step.type === "grpc" || step.type === "rest" || step.type === "database" || step.type === "transform" || step.type === "text_transform" || step.type === "s3" || step.type === "authz" || step.type === "approval"}>
+                                <Show when={!step.type || step.type === "grpc" || step.type === "rest" || step.type === "database" || step.type === "transform" || step.type === "text_transform" || step.type === "loop" || step.type === "s3" || step.type === "authz" || step.type === "approval"}>
                                   <Show when={resultTab() === "payload"}>
                                     <pre class="text-[11px] text-blue-300 font-mono overflow-auto max-h-[140px] bg-[#0a0a0f] p-2.5 rounded-lg border border-[#2a2a3a]/40 custom-scrollbar whitespace-pre-wrap break-all flex-1">
                                       {typeof log()!.request === "string" ? log()!.request : JSON.stringify(log()!.request, null, 2)}

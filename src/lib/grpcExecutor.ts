@@ -1,27 +1,46 @@
 import * as grpc from "@grpc/grpc-js";
 import * as protoLoader from "@grpc/proto-loader";
+import protobuf from "protobufjs";
+import descriptor from "protobufjs/ext/descriptor/index.js";
 import { createHash } from "node:crypto";
 import { writeFileSync, rmSync, mkdtempSync } from "fs";
 import { join } from "path";
 import { tmpdir } from "os";
-import { toAuthzenGrpcRequest, fromAuthzenGrpcResponse } from "~/lib/authzenProto";
+import { coerceGrpcRequest, normalizeGrpcResponse } from "~/lib/grpcSchemaCodec";
 
 const LOADER_OPTIONS: protoLoader.Options = {
   keepCase: true,
   longs: String,
   enums: String,
+  bytes: String,
   defaults: true,
+  arrays: true,
+  objects: true,
   oneofs: true,
+  json: true,
 };
 
 const MAX_PROTO_CACHE = 50;
 const MAX_CLIENT_CACHE = 64;
 const CLIENT_IDLE_TTL_MS = 5 * 60 * 1000;
 
-const grpcObjectCache = new Map<string, Promise<any>>();
+interface CachedProtoEntry {
+  grpcObject: any;
+  root: protobuf.Root;
+}
+
+const grpcObjectCache = new Map<string, Promise<CachedProtoEntry>>();
 const grpcClientCache = new Map<string, { client: any; lastUsed: number }>();
 let protoHits = 0;
 let protoMisses = 0;
+
+class ClientSchemaError extends Error {
+  readonly errorSource = "client_schema" as const;
+  constructor(message: string) {
+    super(message);
+    this.name = "ClientSchemaError";
+  }
+}
 
 function sha1(text: string): string {
   return createHash("sha1").update(text).digest("hex");
@@ -66,14 +85,17 @@ export function _clearGrpcCachesForTest(): void {
 async function getOrLoadGrpcObject(
   protoContent: string,
   descriptorSet?: string
-): Promise<{ grpcObject: any; protoHash: string }> {
-  const protoHash = sha1(descriptorSet ? `desc:${descriptorSet}` : `proto:${protoContent || ""}`);
+): Promise<{ grpcObject: any; root: protobuf.Root; protoHash: string }> {
+  const protoHash = sha1(
+    descriptorSet ? `desc:${descriptorSet}` : `proto:${protoContent || ""}`
+  );
   const existing = grpcObjectCache.get(protoHash);
   if (existing) {
     protoHits++;
     grpcObjectCache.delete(protoHash);
     grpcObjectCache.set(protoHash, existing);
-    return { grpcObject: await existing, protoHash };
+    const loaded = await existing;
+    return { ...loaded, protoHash };
   }
 
   protoMisses++;
@@ -83,74 +105,335 @@ async function getOrLoadGrpcObject(
     grpcObjectCache.delete(oldestKey);
   }
 
-  const loadPromise = (async () => {
+  const loadPromise = (async (): Promise<CachedProtoEntry> => {
     let packageDefinition: protoLoader.PackageDefinition;
+    let root: protobuf.Root;
+
     if (descriptorSet) {
+      const buf = Buffer.from(descriptorSet, "base64");
       packageDefinition = protoLoader.loadFileDescriptorSetFromBuffer(
-        Buffer.from(descriptorSet, "base64"),
+        buf,
         LOADER_OPTIONS
       );
+      const decoded = descriptor.FileDescriptorSet.decode(buf);
+      root = (
+        protobuf.Root as typeof protobuf.Root & {
+          fromDescriptor(value: protobuf.Message): protobuf.Root;
+        }
+      ).fromDescriptor(decoded);
+      root.resolveAll();
     } else {
+      if (!protoContent || !protoContent.trim()) {
+        throw new ClientSchemaError(
+          "No .proto schema or server reflection descriptorSet provided."
+        );
+      }
       const tempDir = mkdtempSync(join(tmpdir(), "grpc-exec-"));
       try {
         const protoPath = join(tempDir, "service.proto");
         writeFileSync(protoPath, protoContent, "utf-8");
         packageDefinition = await protoLoader.load(protoPath, LOADER_OPTIONS);
+        root = new protobuf.Root();
+        await root.load(protoPath, { keepCase: true });
+        root.resolveAll();
       } finally {
         try {
           rmSync(tempDir, { recursive: true, force: true });
         } catch {}
       }
     }
-    return grpc.loadPackageDefinition(packageDefinition);
+
+    return {
+      grpcObject: grpc.loadPackageDefinition(packageDefinition),
+      root,
+    };
   })().catch((err) => {
     if (grpcObjectCache.get(protoHash) === loadPromise) {
       grpcObjectCache.delete(protoHash);
     }
-    throw err;
+    if (err instanceof ClientSchemaError) throw err;
+    throw new ClientSchemaError(
+      `Failed to load gRPC schema: ${err?.message || String(err)}`
+    );
   });
 
   grpcObjectCache.set(protoHash, loadPromise);
-  return { grpcObject: await loadPromise, protoHash };
+  const loaded = await loadPromise;
+  return { ...loaded, protoHash };
 }
 
-function findServiceRecursively(obj: any, target: string): any {
-  if (typeof obj === "function" && (obj.name === target || obj.service)) {
-    return obj;
+function isServiceConstructor(val: any): boolean {
+  return typeof val === "function" && Boolean(val.service);
+}
+
+function listAvailableServices(obj: any, prefix = ""): string[] {
+  if (!obj || typeof obj !== "object") return [];
+  const found: string[] = [];
+  for (const key of Object.keys(obj)) {
+    const val = obj[key];
+    const nextPath = prefix ? `${prefix}.${key}` : key;
+    if (isServiceConstructor(val)) {
+      found.push(nextPath);
+    } else if (val && typeof val === "object") {
+      found.push(...listAvailableServices(val, nextPath));
+    }
   }
-  if (obj && typeof obj === "object") {
-    for (const key of Object.keys(obj)) {
-      const found = findServiceRecursively(obj[key], target);
-      if (found) return found;
+  return found;
+}
+
+function findServiceByKeyName(
+  obj: any,
+  targetName: string,
+  caseInsensitive: boolean
+): any {
+  if (!obj || typeof obj !== "object") return null;
+  const expected = caseInsensitive ? targetName.toLowerCase() : targetName;
+  for (const key of Object.keys(obj)) {
+    const val = obj[key];
+    const keyNorm = caseInsensitive ? key.toLowerCase() : key;
+    if (keyNorm === expected && isServiceConstructor(val)) {
+      return val;
+    }
+    if (val && typeof val === "object") {
+      const nested = findServiceByKeyName(val, targetName, caseInsensitive);
+      if (nested) return nested;
     }
   }
   return null;
 }
 
 function findServiceConstructor(grpcObject: any, serviceName: string): any {
-  const parts = serviceName.split(".");
+  const cleanName = serviceName.trim().replace(/^\./, "");
+  if (!cleanName) return null;
+
+  const parts = cleanName.split(".");
   let current: any = grpcObject;
   for (const part of parts) {
-    if (current && current[part]) {
+    if (current && current[part] !== undefined) {
       current = current[part];
     } else {
       current = null;
       break;
     }
   }
-  if (typeof current === "function") return current;
+  if (isServiceConstructor(current)) return current;
 
   const shortName = parts[parts.length - 1];
-  if (typeof grpcObject[shortName] === "function") {
+  if (isServiceConstructor(grpcObject[shortName])) {
     return grpcObject[shortName];
   }
-  return findServiceRecursively(grpcObject, shortName);
+
+  return (
+    findServiceByKeyName(grpcObject, shortName, false) ||
+    findServiceByKeyName(grpcObject, shortName, true)
+  );
+}
+
+function findProtoService(
+  root: protobuf.Root,
+  serviceName: string
+): protobuf.Service | null {
+  const cleanName = serviceName.trim().replace(/^\./, "");
+  if (!cleanName) return null;
+
+  try {
+    return root.lookupService(cleanName);
+  } catch {}
+
+  const shortName = cleanName.split(".").pop() || cleanName;
+  const candidates: protobuf.Service[] = [];
+
+  function walk(ns: protobuf.NamespaceBase) {
+    for (const child of ns.nestedArray) {
+      if (child instanceof protobuf.Service) {
+        const full = child.fullName.replace(/^\./, "");
+        if (
+          full.toLowerCase() === cleanName.toLowerCase() ||
+          child.name.toLowerCase() === shortName.toLowerCase()
+        ) {
+          candidates.push(child);
+        }
+      } else if (child instanceof protobuf.Namespace) {
+        walk(child);
+      }
+    }
+  }
+
+  walk(root);
+  return candidates[0] || null;
+}
+
+function resolveGrpcMethod(
+  root: protobuf.Root,
+  ServiceConstructor: any,
+  client: any,
+  serviceName: string,
+  methodName: string
+): {
+  callableKey: string;
+  methodDef: any;
+  protoMethod: protobuf.Method | null;
+} {
+  const trimmed = methodName.trim();
+  const normalizedMethod = trimmed.includes("/")
+    ? trimmed.slice(trimmed.lastIndexOf("/") + 1)
+    : trimmed;
+
+  const candidates = new Set<string>();
+  if (normalizedMethod) {
+    candidates.add(normalizedMethod);
+    candidates.add(
+      normalizedMethod.charAt(0).toLowerCase() + normalizedMethod.slice(1)
+    );
+    candidates.add(
+      normalizedMethod.charAt(0).toUpperCase() + normalizedMethod.slice(1)
+    );
+  }
+
+  let callableKey: string | undefined;
+  for (const candidate of candidates) {
+    if (typeof client[candidate] === "function") {
+      callableKey = candidate;
+      break;
+    }
+  }
+
+  const serviceDef = ServiceConstructor.service || {};
+  if (!callableKey) {
+    const lowerTarget = normalizedMethod.toLowerCase();
+    for (const [defKey, defVal] of Object.entries<any>(serviceDef)) {
+      const orig = typeof defVal?.originalName === "string" ? defVal.originalName : "";
+      if (
+        (defKey.toLowerCase() === lowerTarget ||
+          orig.toLowerCase() === lowerTarget) &&
+        typeof client[defKey] === "function"
+      ) {
+        callableKey = defKey;
+        break;
+      }
+    }
+  }
+
+  if (!callableKey) {
+    const available = Object.keys(serviceDef).join(", ") || "none";
+    throw new ClientSchemaError(
+      `Method "${methodName}" not found on service "${serviceName}". Available methods: ${available}`
+    );
+  }
+
+  const methodDef = serviceDef[callableKey] || client[callableKey];
+  const protoService = findProtoService(root, serviceName);
+  let protoMethod: protobuf.Method | null = null;
+  if (protoService) {
+    const lowerTarget = normalizedMethod.toLowerCase();
+    protoMethod =
+      protoService.methods[callableKey] ||
+      protoService.methods[normalizedMethod] ||
+      protoService.methodsArray.find(
+        (m) => m.name.toLowerCase() === lowerTarget
+      ) ||
+      null;
+    if (protoMethod) {
+      protoMethod.resolve();
+    }
+  }
+
+  return { callableKey, methodDef, protoMethod };
+}
+
+function buildGrpcMetadata(metadata?: Record<string, string>): grpc.Metadata {
+  const grpcMetadata = new grpc.Metadata();
+  if (!metadata) return grpcMetadata;
+
+  for (const [rawKey, rawValue] of Object.entries(metadata)) {
+    if (rawValue === undefined || rawValue === null) continue;
+    const key = rawKey.trim().toLowerCase();
+    if (!key) continue;
+
+    if (key.endsWith("-bin")) {
+      const b64 = String(rawValue).trim().replace(/-/g, "+").replace(/_/g, "/");
+      grpcMetadata.add(key, Buffer.from(b64, "base64"));
+    } else {
+      const sanitized = String(rawValue).replace(/[\r\n]+/g, " ").trim();
+      grpcMetadata.add(key, sanitized);
+    }
+  }
+  return grpcMetadata;
+}
+
+function getGrpcStatusName(code: number): string {
+  const name = (grpc.status as unknown as Record<number, string>)[code];
+  return typeof name === "string" ? name : String(code);
+}
+
+export type GrpcErrorSource = "remote_grpc_server" | "client_schema" | "transport";
+
+interface FormattedGrpcError {
+  message: string;
+  errorSource: GrpcErrorSource;
+  grpcCode?: number;
+  grpcCodeName?: string;
+  grpcStatus?: string;
+  metadata?: any;
+}
+
+function formatGrpcError(
+  err: any,
+  serverAddress: string,
+  serviceName: string,
+  methodName: string
+): FormattedGrpcError {
+  if (err instanceof ClientSchemaError || err?.errorSource === "client_schema") {
+    return {
+      message: err?.message || "Unknown gRPC client schema error",
+      errorSource: "client_schema",
+    };
+  }
+
+  const hasGrpcCode = typeof err?.code === "number";
+  if (hasGrpcCode) {
+    const code = err.code as number;
+    const codeName = getGrpcStatusName(code);
+    const details =
+      typeof err.details === "string" && err.details.trim()
+        ? err.details.trim()
+        : err.message || "Unknown gRPC error";
+    const isTransport =
+      code === grpc.status.UNAVAILABLE ||
+      code === grpc.status.DEADLINE_EXCEEDED ||
+      code === grpc.status.CANCELLED;
+
+    const errorSource: GrpcErrorSource = isTransport
+      ? "transport"
+      : "remote_grpc_server";
+
+    const message = isTransport
+      ? `gRPC transport error (${codeName} / ${code}) calling ${serverAddress} ${serviceName}/${methodName}: ${details}`
+      : `Remote gRPC server (${serverAddress}) returned ${codeName} (${code}) on ${serviceName}/${methodName}: ${details}`;
+
+    return {
+      message,
+      errorSource,
+      grpcCode: code,
+      grpcCodeName: codeName,
+      grpcStatus: details,
+      metadata: err.metadata?.toJSON?.() || {},
+    };
+  }
+
+  return {
+    message: err?.message || String(err) || "Unknown gRPC error",
+    errorSource: "transport",
+  };
 }
 
 function getOrCreateGrpcClient(
   ServiceConstructor: any,
   protoHash: string,
-  params: Pick<GrpcCallParams, "serverAddress" | "serviceName" | "useTls" | "caCert" | "acceptInvalidCert">
+  params: Pick<
+    GrpcCallParams,
+    "serverAddress" | "serviceName" | "useTls" | "caCert" | "acceptInvalidCert"
+  >
 ): any {
   const caHash = params.caCert ? sha1(params.caCert) : "";
   const clientKey = `${params.serverAddress}|${params.useTls ? 1 : 0}|${caHash}|${params.acceptInvalidCert ? 1 : 0}|${protoHash}|${params.serviceName}`;
@@ -178,7 +461,9 @@ function getOrCreateGrpcClient(
         params.caCert ? Buffer.from(params.caCert) : null,
         undefined,
         undefined,
-        params.acceptInvalidCert ? { rejectUnauthorized: false, checkServerIdentity: () => undefined } : undefined
+        params.acceptInvalidCert
+          ? { rejectUnauthorized: false, checkServerIdentity: () => undefined }
+          : undefined
       )
     : grpc.credentials.createInsecure();
 
@@ -209,62 +494,72 @@ export interface GrpcCallResult {
   success: boolean;
   data?: any;
   error?: string;
+  errorSource?: GrpcErrorSource;
   grpcCode?: number;
+  grpcCodeName?: string;
   grpcStatus?: string;
   metadata?: any;
   latencyMs?: number;
 }
 
 /**
- * Common utility to execute a dynamic unary gRPC call from proto content.
+ * Common utility to execute a dynamic unary gRPC call from proto content or reflected descriptorSet.
  */
 export async function executeGrpcCall(params: GrpcCallParams): Promise<GrpcCallResult> {
   const { protoContent, serverAddress, serviceName, methodName, requestBody, metadata } = params;
 
   try {
-    const { grpcObject, protoHash } = await getOrLoadGrpcObject(protoContent, params.descriptorSet);
+    const { grpcObject, root, protoHash } = await getOrLoadGrpcObject(
+      protoContent,
+      params.descriptorSet
+    );
     const ServiceConstructor = findServiceConstructor(grpcObject, serviceName);
 
     if (!ServiceConstructor) {
-      throw new Error(`Service "${serviceName}" not found in proto definition. Available keys: ${Object.keys(grpcObject).join(", ")}`);
+      const available = listAvailableServices(grpcObject);
+      throw new ClientSchemaError(
+        `Service "${serviceName}" not found in proto definition. Available services: ${
+          available.length > 0 ? available.join(", ") : "none"
+        }`
+      );
     }
 
     const client = getOrCreateGrpcClient(ServiceConstructor, protoHash, params);
+    const { callableKey, protoMethod } = resolveGrpcMethod(
+      root,
+      ServiceConstructor,
+      client,
+      serviceName,
+      methodName
+    );
+
+    const effectiveRequestBody = protoMethod?.resolvedRequestType
+      ? coerceGrpcRequest(protoMethod.resolvedRequestType, requestBody ?? {})
+      : requestBody ?? {};
+
+    const grpcMetadata = buildGrpcMetadata(metadata);
+    const effectiveTimeoutMs = Number(params.timeoutMs) > 0 ? Number(params.timeoutMs) : 15000;
+    const deadline = new Date(Date.now() + effectiveTimeoutMs);
 
     const startTime = Date.now();
 
     const response = await new Promise<any>((resolve, reject) => {
-      if (typeof client[methodName] !== "function") {
-        reject(new Error(`Method "${methodName}" not found on service "${serviceName}"`));
-        return;
-      }
-
-
-      const effectiveTimeoutMs = Number(params.timeoutMs) > 0 ? Number(params.timeoutMs) : 15000;
-      const deadline = new Date(Date.now() + effectiveTimeoutMs);
-
-      // Create gRPC metadata if provided
-      const grpcMetadata = new grpc.Metadata();
-      if (metadata) {
-        for (const [key, value] of Object.entries(metadata)) {
-          grpcMetadata.add(key, value);
+      client[callableKey](
+        effectiveRequestBody,
+        grpcMetadata,
+        { deadline },
+        (err: any, rawResponse: any) => {
+          if (err) {
+            reject(err);
+          } else {
+            resolve(
+              protoMethod?.resolvedResponseType
+                ? normalizeGrpcResponse(protoMethod.resolvedResponseType, rawResponse)
+                : rawResponse
+            );
+          }
         }
-      }
-
-      const usesStructProto =
-        Boolean(protoContent && protoContent.includes("google/protobuf/struct.proto")) ||
-        serviceName.includes("authzen");
-      const effectiveRequestBody = usesStructProto
-        ? toAuthzenGrpcRequest(requestBody || {})
-        : requestBody;
-
-      client[methodName](effectiveRequestBody, grpcMetadata, { deadline }, (err: any, response: any) => {
-        if (err) {
-          reject(err);
-        } else {
-          resolve(usesStructProto ? fromAuthzenGrpcResponse(response) : response);
-        }
-      });
+      );
     });
 
     const latencyMs = Date.now() - startTime;
@@ -275,13 +570,15 @@ export async function executeGrpcCall(params: GrpcCallParams): Promise<GrpcCallR
       latencyMs,
     };
   } catch (err: any) {
-    const isGrpcError = err.code !== undefined && err.details !== undefined;
+    const formatted = formatGrpcError(err, serverAddress, serviceName, methodName);
     return {
       success: false,
-      error: err.message || "Unknown error",
-      grpcCode: isGrpcError ? err.code : undefined,
-      grpcStatus: isGrpcError ? err.details : undefined,
-      metadata: isGrpcError ? err.metadata?.toJSON?.() || {} : undefined,
+      error: formatted.message,
+      errorSource: formatted.errorSource,
+      grpcCode: formatted.grpcCode,
+      grpcCodeName: formatted.grpcCodeName,
+      grpcStatus: formatted.grpcStatus,
+      metadata: formatted.metadata,
     };
   }
 }
@@ -300,7 +597,8 @@ export async function executeGrpcStreamCall(
   onError: (error: any) => void,
   onEnd: () => void
 ): Promise<{ cancel: () => void }> {
-  const { protoContent, serviceName, methodName, requestBody, metadata, streamInputs } = params;
+  const { protoContent, serverAddress, serviceName, methodName, requestBody, metadata, streamInputs } =
+    params;
   let callStream: any = null;
   let cleaned = false;
 
@@ -308,63 +606,100 @@ export async function executeGrpcStreamCall(
     if (cleaned) return;
     cleaned = true;
     if (callStream && typeof callStream.cancel === "function") {
-      try { callStream.cancel(); } catch {}
+      try {
+        callStream.cancel();
+      } catch {}
     }
   };
 
+  const emitFormattedError = (err: any) => {
+    const formatted = formatGrpcError(err, serverAddress, serviceName, methodName);
+    const enriched = Object.assign(new Error(formatted.message), {
+      errorSource: formatted.errorSource,
+      grpcCode: formatted.grpcCode,
+      grpcCodeName: formatted.grpcCodeName,
+      grpcStatus: formatted.grpcStatus,
+      code: formatted.grpcCode,
+      details: formatted.grpcStatus,
+      metadata: formatted.metadata,
+    });
+    onError(enriched);
+  };
+
   try {
-    const { grpcObject, protoHash } = await getOrLoadGrpcObject(protoContent, params.descriptorSet);
+    const { grpcObject, root, protoHash } = await getOrLoadGrpcObject(
+      protoContent,
+      params.descriptorSet
+    );
     const ServiceConstructor = findServiceConstructor(grpcObject, serviceName);
 
     if (!ServiceConstructor) {
-      throw new Error(`Service "${serviceName}" not found in proto definition.`);
+      const available = listAvailableServices(grpcObject);
+      throw new ClientSchemaError(
+        `Service "${serviceName}" not found in proto definition. Available services: ${
+          available.length > 0 ? available.join(", ") : "none"
+        }`
+      );
     }
 
     const client = getOrCreateGrpcClient(ServiceConstructor, protoHash, params);
+    const { callableKey, methodDef, protoMethod } = resolveGrpcMethod(
+      root,
+      ServiceConstructor,
+      client,
+      serviceName,
+      methodName
+    );
 
-    if (typeof client[methodName] !== "function") {
-      throw new Error(`Method "${methodName}" not found on service "${serviceName}"`);
-    }
+    const coercePayload = (payload: any) =>
+      protoMethod?.resolvedRequestType
+        ? coerceGrpcRequest(protoMethod.resolvedRequestType, payload ?? {})
+        : payload ?? {};
 
-    const grpcMetadata = new grpc.Metadata();
-    if (metadata) {
-      for (const [key, value] of Object.entries(metadata)) {
-        grpcMetadata.add(key, value);
-      }
-    }
+    const normalizeChunk = (chunk: any) =>
+      protoMethod?.resolvedResponseType
+        ? normalizeGrpcResponse(protoMethod.resolvedResponseType, chunk)
+        : chunk;
 
-    // Identify method stream characteristics from client prototype or definition if available
-    const methodDef = ServiceConstructor.service?.[methodName] || client[methodName];
+    const grpcMetadata = buildGrpcMetadata(metadata);
+
     const isRequestStream = methodDef?.requestStream ?? false;
-    const isResponseStream = methodDef?.responseStream ?? true; // Default to streaming response if requested
+    const isResponseStream = methodDef?.responseStream ?? true;
 
     const effectiveTimeoutMs = Number(params.timeoutMs) > 0 ? Number(params.timeoutMs) : 60000;
     const deadline = new Date(Date.now() + effectiveTimeoutMs);
 
     if (isRequestStream && !isResponseStream) {
       // Client streaming
-      callStream = client[methodName](grpcMetadata, { deadline }, (err: any, response: any) => {
-        if (err) {
-          onError(err);
-        } else {
-          onData(response);
-          onEnd();
+      callStream = client[callableKey](
+        grpcMetadata,
+        { deadline },
+        (err: any, response: any) => {
+          if (err) {
+            emitFormattedError(err);
+          } else {
+            onData(normalizeChunk(response));
+            onEnd();
+          }
+          cleanup();
         }
-        cleanup();
-      });
+      );
 
-      const inputs = Array.isArray(streamInputs) && streamInputs.length > 0 ? streamInputs : [requestBody];
+      const inputs =
+        Array.isArray(streamInputs) && streamInputs.length > 0
+          ? streamInputs
+          : [requestBody];
       for (const input of inputs) {
-        callStream.write(input);
+        callStream.write(coercePayload(input));
       }
       callStream.end();
     } else if (isRequestStream && isResponseStream) {
       // Bidirectional streaming
-      callStream = client[methodName](grpcMetadata, { deadline });
+      callStream = client[callableKey](grpcMetadata, { deadline });
 
-      callStream.on("data", (data: any) => onData(data));
+      callStream.on("data", (data: any) => onData(normalizeChunk(data)));
       callStream.on("error", (err: any) => {
-        onError(err);
+        emitFormattedError(err);
         cleanup();
       });
       callStream.on("end", () => {
@@ -372,18 +707,25 @@ export async function executeGrpcStreamCall(
         cleanup();
       });
 
-      const inputs = Array.isArray(streamInputs) && streamInputs.length > 0 ? streamInputs : [requestBody];
+      const inputs =
+        Array.isArray(streamInputs) && streamInputs.length > 0
+          ? streamInputs
+          : [requestBody];
       for (const input of inputs) {
-        callStream.write(input);
+        callStream.write(coercePayload(input));
       }
       callStream.end();
     } else {
       // Server streaming (or standard call executed as stream)
-      callStream = client[methodName](requestBody, grpcMetadata, { deadline });
+      callStream = client[callableKey](
+        coercePayload(requestBody),
+        grpcMetadata,
+        { deadline }
+      );
 
-      callStream.on("data", (data: any) => onData(data));
+      callStream.on("data", (data: any) => onData(normalizeChunk(data)));
       callStream.on("error", (err: any) => {
-        onError(err);
+        emitFormattedError(err);
         cleanup();
       });
       callStream.on("end", () => {
@@ -396,7 +738,7 @@ export async function executeGrpcStreamCall(
       cancel: cleanup,
     };
   } catch (err: any) {
-    onError(err);
+    emitFormattedError(err);
     cleanup();
     return { cancel: () => {} };
   }

@@ -121,6 +121,12 @@ export async function PUT(event: APIEvent) {
     const workflow = {
       ...existing,
       ...bodyWithoutTags,
+      description:
+        typeof bodyWithoutTags?.description === "string"
+          ? bodyWithoutTags.description
+          : typeof existing?.description === "string"
+            ? existing.description
+            : "",
       id: recordId,
       owner,
       tags,

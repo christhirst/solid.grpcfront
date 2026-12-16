@@ -105,6 +105,7 @@ export async function POST(event: APIEvent) {
 
     const workflow = {
       ...body,
+      description: typeof body.description === "string" ? body.description : "",
       id: rawId,
       owner,
       tags,
