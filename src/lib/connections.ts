@@ -1,7 +1,7 @@
 import get from "lodash.get";
 import * as grpc from "@grpc/grpc-js";
 import { Surreal, RecordId } from "surrealdb";
-import { listS3Objects } from "~/lib/s3Executor";
+import { listS3Objects, signS3RequestV4 } from "~/lib/s3Executor";
 import {
   getCredentialSecuritySummary,
   CONNECTION_SECRET_FIELDS,
@@ -522,6 +522,1110 @@ export async function fetchPreRequestToken(rawConfig: {
       error: `Failed to fetch access token: ${err.message}`,
     };
   }
+}
+
+export interface JwtInspection {
+  iss?: string;
+  sub?: string;
+  aud?: string | string[];
+  scope?: string;
+  iat?: string;
+  exp?: string;
+  expired?: boolean;
+  expiresInSeconds?: number;
+}
+
+export interface AuthTestResult {
+  success: boolean;
+  warning?: boolean;
+  authTest: true;
+  type: ConnectionType;
+  authType?: string;
+  status?: number;
+  statusText?: string;
+  latencyMs?: number;
+  token?: string;
+  tokenResult?: any;
+  authDetails?: Record<string, any>;
+  response?: any;
+  message?: string;
+  error?: string;
+  oauthVerifiedAt?: string;
+}
+
+/**
+ * Safely decodes non-secret claims from a 3-part JWT (header.payload.signature).
+ * Returns null if the token is not a valid JWT or cannot be parsed.
+ */
+export function inspectJwtToken(token: string): JwtInspection | null {
+  if (typeof token !== "string") return null;
+  const trimmed = token.trim();
+  if (!trimmed) return null;
+  const parts = trimmed.split(".");
+  if (parts.length !== 3 || !parts[0] || !parts[1]) return null;
+
+  try {
+    const payloadRaw = Buffer.from(parts[1], "base64url").toString("utf8");
+    const claims = JSON.parse(payloadRaw);
+    if (!claims || typeof claims !== "object" || Array.isArray(claims)) {
+      return null;
+    }
+
+    const result: JwtInspection = {};
+    if (typeof claims.iss === "string") result.iss = claims.iss;
+    if (typeof claims.sub === "string") result.sub = claims.sub;
+    if (typeof claims.aud === "string" || Array.isArray(claims.aud)) {
+      result.aud = claims.aud;
+    }
+    if (typeof claims.scope === "string") result.scope = claims.scope;
+    if (typeof claims.iat === "number" && Number.isFinite(claims.iat)) {
+      result.iat = new Date(claims.iat * 1000).toISOString();
+    }
+    if (typeof claims.exp === "number" && Number.isFinite(claims.exp)) {
+      const expMs = claims.exp * 1000;
+      const nowMs = Date.now();
+      result.exp = new Date(expMs).toISOString();
+      result.expired = expMs <= nowMs;
+      result.expiresInSeconds = Math.round((expMs - nowMs) / 1000);
+    }
+
+    return result;
+  } catch {
+    return null;
+  }
+}
+
+async function resolveHttpTlsOptions(caId?: string, acceptInvalidCert?: boolean) {
+  if (!caId && !acceptInvalidCert) return undefined;
+  const caCert = await getCaCertContent(caId);
+  const isAcceptAll = Boolean(acceptInvalidCert || caId === "accept_all" || caId === "__accept_all__");
+  if (!caCert && !isAcceptAll) return undefined;
+  return {
+    ca: caCert,
+    rejectUnauthorized: !isAcceptAll,
+  };
+}
+
+function parseJsonObjectField(
+  raw: unknown,
+  label: string
+): { ok: true; data: Record<string, string> } | { ok: false; error: string } {
+  if (!raw) return { ok: true, data: {} };
+  try {
+    const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return { ok: false, error: `Invalid ${label}: expected a JSON object.` };
+    }
+    const out: Record<string, string> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      out[k] = String(v);
+    }
+    return { ok: true, data: out };
+  } catch (e: any) {
+    return { ok: false, error: `Invalid ${label}: ${e.message}` };
+  }
+}
+
+function extractS3XmlError(xmlText: string): string {
+  const codeMatch = xmlText.match(/<Code>([\s\S]*?)<\/Code>/i);
+  const msgMatch = xmlText.match(/<Message>([\s\S]*?)<\/Message>/i);
+  const code = codeMatch?.[1]?.trim();
+  const msg = msgMatch?.[1]?.trim();
+  if (code || msg) {
+    return `${code || "S3Error"}: ${msg || xmlText.slice(0, 300)}`;
+  }
+  return xmlText.slice(0, 300) || "Empty error response";
+}
+
+async function readHttpTestBody(res: Response): Promise<any> {
+  const contentType = res.headers.get("content-type");
+  if (contentType && contentType.includes("application/json")) {
+    return await res.json();
+  }
+  const text = await res.text();
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text.slice(0, 1000);
+  }
+}
+
+/**
+ * Test HTTP authentication only (OAuth token fetch, Basic, or Bearer).
+ */
+export async function testHttpAuth(rawConfig: any): Promise<AuthTestResult> {
+  const { resolveObjectSecrets } = await import("~/lib/openbao");
+  let config: any;
+  try {
+    config = await resolveObjectSecrets(rawConfig);
+  } catch (err: any) {
+    return {
+      success: false,
+      authTest: true,
+      type: "http",
+      error: err?.message || "Failed to resolve HTTP connection secrets.",
+    };
+  }
+
+  const authType = config.authType || (config.tokenPath || config.tokenUrl ? "oauth" : "none");
+
+  if (authType === "none") {
+    return {
+      success: false,
+      authTest: true,
+      type: "http",
+      authType: "none",
+      error: "No authentication configured (Auth Strategy is set to None). Select Basic, Bearer, or Pre-request OAuth to test authentication.",
+    };
+  }
+
+  if (authType === "oauth") {
+    if (!config.tokenUrl) {
+      return {
+        success: false,
+        authTest: true,
+        type: "http",
+        authType: "oauth",
+        error: "Token Endpoint URL is required to test Pre-request OAuth authentication.",
+      };
+    }
+
+    const tokenResult = await fetchPreRequestToken({
+      tokenUrl: config.tokenUrl,
+      tokenMethod: config.tokenMethod || config.method || "POST",
+      tokenAuthScheme: config.tokenAuthScheme || config.authScheme,
+      tokenUsername: config.tokenUsername ?? config.username,
+      tokenPassword: config.tokenPassword ?? config.password,
+      tokenBearerToken: config.tokenBearerToken ?? config.bearerToken,
+      tokenGrantType: config.tokenGrantType,
+      tokenClientId: config.tokenClientId,
+      tokenClientSecret: config.tokenClientSecret,
+      tokenScope: config.tokenScope,
+      tokenContentType: config.tokenContentType,
+      tokenBody: config.tokenBody ?? config.body,
+      tokenHeaders: config.tokenHeaders ?? config.headers,
+      tokenPath: config.tokenPath || "access_token",
+      caId: config.caId,
+      acceptInvalidCert: config.acceptInvalidCert,
+    });
+
+    if (!tokenResult.success) {
+      return {
+        success: false,
+        authTest: true,
+        type: "http",
+        authType: "oauth",
+        latencyMs: tokenResult.latencyMs,
+        tokenResult,
+        response: tokenResult.response,
+        error: tokenResult.error || "Pre-request OAuth token retrieval failed.",
+      };
+    }
+
+    const jwt = tokenResult.token ? inspectJwtToken(tokenResult.token) : null;
+    return {
+      success: true,
+      authTest: true,
+      type: "http",
+      authType: "oauth",
+      latencyMs: tokenResult.latencyMs,
+      token: tokenResult.token,
+      tokenResult,
+      authDetails: {
+        method: "OAuth / Pre-request Token",
+        tokenUrl: config.tokenUrl,
+        headerName: config.tokenHeaderName || "Authorization",
+        headerPrefix: config.tokenHeaderPrefix !== undefined ? config.tokenHeaderPrefix : "Bearer ",
+        tokenPath: config.tokenPath || "access_token",
+        ...(jwt ? { jwt } : {}),
+      },
+      response: tokenResult.response,
+      message: `OAuth authentication succeeded (${tokenResult.latencyMs ?? 0}ms). Access token retrieved from ${config.tokenUrl}.`,
+    };
+  }
+
+  if (authType === "basic" && !config.username && !config.password) {
+    return {
+      success: false,
+      authTest: true,
+      type: "http",
+      authType: "basic",
+      error: "Basic authentication requires a Username or Password.",
+    };
+  }
+
+  const rawBearer = typeof config.bearerToken === "string" ? config.bearerToken.trim() : "";
+  const jwt = authType === "bearer" && rawBearer ? inspectJwtToken(rawBearer) : null;
+
+  if (authType === "bearer" && !rawBearer) {
+    return {
+      success: false,
+      authTest: true,
+      type: "http",
+      authType: "bearer",
+      error: "Bearer Token is required to test Bearer authentication.",
+    };
+  }
+
+  if (!config.url) {
+    const expiredNote = jwt?.expired ? ` Note: Bearer token JWT expired at ${jwt.exp}.` : "";
+    return {
+      success: false,
+      authTest: true,
+      type: "http",
+      authType,
+      ...(jwt ? { authDetails: { method: "Bearer Token", jwt } } : {}),
+      error: `Endpoint / Base URL is required to verify ${authType === "basic" ? "Basic" : "Bearer"} authentication against the server.${expiredNote}`,
+    };
+  }
+
+  const parsedHeaders = parseJsonObjectField(config.headers, "custom headers JSON");
+  if (!parsedHeaders.ok) {
+    return {
+      success: false,
+      authTest: true,
+      type: "http",
+      authType,
+      error: parsedHeaders.error,
+    };
+  }
+
+  const headers: Record<string, string> = {
+    Accept: "application/json, text/plain, */*",
+    ...parsedHeaders.data,
+  };
+
+  if (authType === "basic") {
+    const encoded = Buffer.from(`${config.username || ""}:${config.password || ""}`).toString("base64");
+    headers["Authorization"] = `Basic ${encoded}`;
+  } else {
+    headers["Authorization"] = `Bearer ${rawBearer}`;
+  }
+
+  const startTime = Date.now();
+  try {
+    const tls = await resolveHttpTlsOptions(config.caId, config.acceptInvalidCert);
+    const fetchOptions: any = {
+      method: config.method || "GET",
+      headers,
+      signal: AbortSignal.timeout(10000),
+      ...(tls ? { tls } : {}),
+    };
+
+    const res = await fetch(normalizeHttpEndpointUrl(config.url), fetchOptions);
+    const latencyMs = Date.now() - startTime;
+    const resData = await readHttpTestBody(res);
+    const wwwAuthenticate = res.headers.get("www-authenticate") || undefined;
+
+    const authDetails: Record<string, any> =
+      authType === "basic"
+        ? {
+            method: "Basic Auth",
+            username: config.username || "(empty)",
+            status: res.status,
+            ...(wwwAuthenticate ? { wwwAuthenticate } : {}),
+          }
+        : {
+            method: "Bearer Token",
+            status: res.status,
+            ...(wwwAuthenticate ? { wwwAuthenticate } : {}),
+            ...(jwt ? { jwt } : {}),
+          };
+
+    if (res.status === 401) {
+      const expiredHint = authType === "bearer" && jwt?.expired ? ` Bearer token JWT expired at ${jwt.exp}.` : "";
+      return {
+        success: false,
+        authTest: true,
+        type: "http",
+        authType,
+        status: res.status,
+        statusText: res.statusText,
+        latencyMs,
+        authDetails,
+        response: resData,
+        error: `Authentication failed (HTTP 401 Unauthorized)${wwwAuthenticate ? ` [${wwwAuthenticate}]` : ""}.${expiredHint}`,
+      };
+    }
+
+    if (res.status === 403) {
+      return {
+        success: false,
+        authTest: true,
+        type: "http",
+        authType,
+        status: res.status,
+        statusText: res.statusText,
+        latencyMs,
+        authDetails,
+        response: resData,
+        error: "Authentication rejected / insufficient permissions (HTTP 403 Forbidden).",
+      };
+    }
+
+    if (res.ok) {
+      return {
+        success: true,
+        authTest: true,
+        type: "http",
+        authType,
+        status: res.status,
+        statusText: res.statusText,
+        latencyMs,
+        authDetails,
+        response: resData,
+        message: `${authType === "basic" ? "Basic" : "Bearer"} authentication succeeded (HTTP ${res.status}${res.statusText ? ` ${res.statusText}` : ""}).`,
+      };
+    }
+
+    return {
+      success: false,
+      authTest: true,
+      type: "http",
+      authType,
+      status: res.status,
+      statusText: res.statusText,
+      latencyMs,
+      authDetails,
+      response: resData,
+      error: `Server returned HTTP ${res.status} (${res.statusText || "Error"}); unable to confirm authentication. Check the endpoint URL and HTTP method.`,
+    };
+  } catch (err: any) {
+    return {
+      success: false,
+      authTest: true,
+      type: "http",
+      authType,
+      latencyMs: Date.now() - startTime,
+      ...(jwt ? { authDetails: { method: "Bearer Token", jwt } } : {}),
+      error: `HTTP Auth Check Failed: ${err?.message || err}`,
+    };
+  }
+}
+
+type GrpcProbeOutcome =
+  | { ok: true }
+  | { ok: false; code?: number; message: string };
+
+async function probeGrpcHealth(
+  client: grpc.Client,
+  metadata: grpc.Metadata,
+  timeoutMs = 5000
+): Promise<GrpcProbeOutcome> {
+  return await new Promise<GrpcProbeOutcome>((resolve) => {
+    client.makeUnaryRequest(
+      "/grpc.health.v1.Health/Check",
+      (b: Buffer) => b,
+      (b: Buffer) => b,
+      Buffer.alloc(0),
+      metadata,
+      { deadline: new Date(Date.now() + timeoutMs) },
+      (err) => {
+        if (!err) {
+          resolve({ ok: true });
+        } else {
+          resolve({
+            ok: false,
+            code: err.code,
+            message: err.details || err.message || "gRPC Health Check error",
+          });
+        }
+      }
+    );
+  });
+}
+
+async function probeGrpcReflectionAuth(
+  client: grpc.Client,
+  version: "v1" | "v1alpha",
+  metadata: grpc.Metadata,
+  timeoutMs = 5000
+): Promise<GrpcProbeOutcome> {
+  return await new Promise<GrpcProbeOutcome>((resolve) => {
+    let settled = false;
+    const stream = client.makeBidiStreamRequest(
+      `/grpc.reflection.${version}.ServerReflection/ServerReflectionInfo`,
+      (b: Buffer) => b,
+      (b: Buffer) => b,
+      metadata,
+      { deadline: new Date(Date.now() + timeoutMs) }
+    );
+
+    const finish = (outcome: GrpcProbeOutcome) => {
+      if (settled) return;
+      settled = true;
+      resolve(outcome);
+      try {
+        stream.cancel();
+      } catch {}
+    };
+
+    stream.on("data", () => {
+      finish({ ok: true });
+    });
+    stream.on("error", (err: any) => {
+      finish({
+        ok: false,
+        code: err?.code,
+        message: err?.details || err?.message || "gRPC Reflection probe error",
+      });
+    });
+    stream.on("status", (st: grpc.StatusObject) => {
+      if (st.code === grpc.status.OK) {
+        finish({ ok: true });
+      } else {
+        finish({
+          ok: false,
+          code: st.code,
+          message: st.details || "gRPC Reflection probe error",
+        });
+      }
+    });
+    stream.on("end", () => {
+      // Wait for status event if no data arrived; safety fallback below
+    });
+
+    try {
+      // Protobuf wire encoding for ServerReflectionRequest { list_services: "" } (field 7, wire type 2, len 0)
+      stream.write(Buffer.from([0x3a, 0x00]));
+      stream.end();
+    } catch (err: any) {
+      finish({ ok: false, message: err?.message || "Failed to write reflection probe" });
+    }
+  });
+}
+
+/**
+ * Test gRPC authentication (Pre-request OAuth token fetch, or Basic/Bearer metadata probe).
+ */
+export async function testGrpcAuth(rawConfig: any): Promise<AuthTestResult> {
+  const { resolveObjectSecrets } = await import("~/lib/openbao");
+  let config: any;
+  try {
+    config = await resolveObjectSecrets(rawConfig);
+  } catch (err: any) {
+    return {
+      success: false,
+      authTest: true,
+      type: "grpc",
+      error: err?.message || "Failed to resolve gRPC connection secrets.",
+    };
+  }
+
+  const authType = config.authType || "none";
+
+  if (authType === "none") {
+    return {
+      success: false,
+      authTest: true,
+      type: "grpc",
+      authType: "none",
+      error: "No authentication configured (Auth Strategy is set to None). Select Basic, Bearer, or Pre-request OAuth to test authentication.",
+    };
+  }
+
+  if (authType === "oauth") {
+    if (!config.tokenUrl) {
+      return {
+        success: false,
+        authTest: true,
+        type: "grpc",
+        authType: "oauth",
+        error: "Token Endpoint URL is required to test Pre-request OAuth authentication.",
+      };
+    }
+
+    const tokenResult = await fetchPreRequestToken({
+      tokenUrl: config.tokenUrl,
+      tokenMethod: config.tokenMethod || "POST",
+      tokenAuthScheme: config.tokenAuthScheme,
+      tokenUsername: config.tokenUsername,
+      tokenPassword: config.tokenPassword,
+      tokenBearerToken: config.tokenBearerToken,
+      tokenGrantType: config.tokenGrantType,
+      tokenClientId: config.tokenClientId,
+      tokenClientSecret: config.tokenClientSecret,
+      tokenScope: config.tokenScope,
+      tokenContentType: config.tokenContentType,
+      tokenBody: config.tokenBody,
+      tokenHeaders: config.tokenHeaders,
+      tokenPath: config.tokenPath || "access_token",
+      caId: config.caId,
+      acceptInvalidCert: config.acceptInvalidCert,
+    });
+
+    if (!tokenResult.success) {
+      return {
+        success: false,
+        authTest: true,
+        type: "grpc",
+        authType: "oauth",
+        latencyMs: tokenResult.latencyMs,
+        tokenResult,
+        response: tokenResult.response,
+        error: tokenResult.error || "Pre-request OAuth token retrieval failed.",
+      };
+    }
+
+    const jwt = tokenResult.token ? inspectJwtToken(tokenResult.token) : null;
+    return {
+      success: true,
+      authTest: true,
+      type: "grpc",
+      authType: "oauth",
+      latencyMs: tokenResult.latencyMs,
+      token: tokenResult.token,
+      tokenResult,
+      authDetails: {
+        method: "OAuth / Pre-request Token",
+        metadataKey: config.tokenMetadataKey || "authorization",
+        headerPrefix: config.tokenHeaderPrefix !== undefined ? config.tokenHeaderPrefix : "Bearer ",
+        tokenUrl: config.tokenUrl,
+        ...(jwt ? { jwt } : {}),
+      },
+      response: tokenResult.response,
+      message: `OAuth authentication succeeded (${tokenResult.latencyMs ?? 0}ms). Access token retrieved from ${config.tokenUrl}.`,
+    };
+  }
+
+  if (authType === "basic" && !config.username && !config.password) {
+    return {
+      success: false,
+      authTest: true,
+      type: "grpc",
+      authType: "basic",
+      error: "Basic authentication requires a Username or Password.",
+    };
+  }
+
+  const rawBearer = typeof config.bearerToken === "string" ? config.bearerToken.trim() : "";
+  const jwt = authType === "bearer" && rawBearer ? inspectJwtToken(rawBearer) : null;
+
+  if (authType === "bearer" && !rawBearer) {
+    return {
+      success: false,
+      authTest: true,
+      type: "grpc",
+      authType: "bearer",
+      error: "Bearer Token is required to test Bearer authentication.",
+    };
+  }
+
+  if (!config.serverAddress) {
+    return {
+      success: false,
+      authTest: true,
+      type: "grpc",
+      authType,
+      ...(jwt ? { authDetails: { method: "Bearer Token", jwt } } : {}),
+      error: "gRPC Server address (host:port) is required to test gRPC authentication.",
+    };
+  }
+
+  const parsedMeta = parseJsonObjectField(config.metadata, "gRPC metadata JSON");
+  if (!parsedMeta.ok) {
+    return {
+      success: false,
+      authTest: true,
+      type: "grpc",
+      authType,
+      error: parsedMeta.error,
+    };
+  }
+
+  const grpcMeta = new grpc.Metadata();
+  for (const [k, v] of Object.entries(parsedMeta.data)) {
+    if (k.trim()) grpcMeta.set(k.trim().toLowerCase(), v);
+  }
+  const authLabel = authType === "basic" ? "Basic Auth" : "Bearer Token";
+  const authValue =
+    authType === "basic"
+      ? `Basic ${Buffer.from(`${config.username || ""}:${config.password || ""}`).toString("base64")}`
+      : `Bearer ${rawBearer}`;
+  grpcMeta.set("authorization", authValue);
+
+  const baseAuthDetails: Record<string, any> = {
+    method: authLabel,
+    serverAddress: config.serverAddress,
+    ...(authType === "basic" ? { username: config.username || "(empty)" } : {}),
+    ...(jwt ? { jwt } : {}),
+  };
+
+  const startTime = Date.now();
+  let client: grpc.Client | null = null;
+  try {
+    let caCert: string | undefined;
+    if (config.caId) {
+      caCert = await getCaCertContent(config.caId);
+    }
+    const isAcceptAll = Boolean(
+      config.acceptInvalidCert || config.caId === "accept_all" || config.caId === "__accept_all__"
+    );
+    const credentials = config.useTls
+      ? grpc.credentials.createSsl(
+          caCert ? Buffer.from(caCert) : null,
+          undefined,
+          undefined,
+          isAcceptAll ? { rejectUnauthorized: false, checkServerIdentity: () => undefined } : undefined
+        )
+      : grpc.credentials.createInsecure();
+
+    client = new grpc.Client(config.serverAddress, credentials);
+
+    const isAuthRejected = (code?: number) =>
+      code === grpc.status.UNAUTHENTICATED || code === grpc.status.PERMISSION_DENIED;
+    const authCodeName = (code?: number) =>
+      code === grpc.status.UNAUTHENTICATED ? "UNAUTHENTICATED" : "PERMISSION_DENIED";
+
+    const healthOutcome = await probeGrpcHealth(client, grpcMeta, 5000);
+    if (healthOutcome.ok) {
+      return {
+        success: true,
+        authTest: true,
+        type: "grpc",
+        authType,
+        latencyMs: Date.now() - startTime,
+        authDetails: { ...baseAuthDetails, probe: "grpc.health.v1.Health/Check" },
+        message: `gRPC ${authLabel} authentication succeeded (verified via gRPC Health Check).`,
+      };
+    }
+
+    if (isAuthRejected(healthOutcome.code)) {
+      return {
+        success: false,
+        authTest: true,
+        type: "grpc",
+        authType,
+        latencyMs: Date.now() - startTime,
+        authDetails: { ...baseAuthDetails, probe: "grpc.health.v1.Health/Check" },
+        error: `gRPC authentication failed (${authCodeName(healthOutcome.code)}): ${healthOutcome.message}`,
+      };
+    }
+
+    if (healthOutcome.code !== grpc.status.UNIMPLEMENTED) {
+      return {
+        success: false,
+        authTest: true,
+        type: "grpc",
+        authType,
+        latencyMs: Date.now() - startTime,
+        authDetails: { ...baseAuthDetails, probe: "grpc.health.v1.Health/Check" },
+        error: `gRPC probe error: ${healthOutcome.message}`,
+      };
+    }
+
+    for (const version of ["v1", "v1alpha"] as const) {
+      const reflOutcome = await probeGrpcReflectionAuth(client, version, grpcMeta, 5000);
+      if (reflOutcome.ok) {
+        return {
+          success: true,
+          authTest: true,
+          type: "grpc",
+          authType,
+          latencyMs: Date.now() - startTime,
+          authDetails: { ...baseAuthDetails, probe: `grpc.reflection.${version}.ServerReflection` },
+          message: `gRPC ${authLabel} authentication succeeded (verified via Server Reflection ${version}).`,
+        };
+      }
+      if (isAuthRejected(reflOutcome.code)) {
+        return {
+          success: false,
+          authTest: true,
+          type: "grpc",
+          authType,
+          latencyMs: Date.now() - startTime,
+          authDetails: { ...baseAuthDetails, probe: `grpc.reflection.${version}.ServerReflection` },
+          error: `gRPC authentication failed (${authCodeName(reflOutcome.code)}): ${reflOutcome.message}`,
+        };
+      }
+      if (reflOutcome.code !== grpc.status.UNIMPLEMENTED) {
+        return {
+          success: false,
+          authTest: true,
+          type: "grpc",
+          authType,
+          latencyMs: Date.now() - startTime,
+          authDetails: { ...baseAuthDetails, probe: `grpc.reflection.${version}.ServerReflection` },
+          error: `gRPC probe error: ${reflOutcome.message}`,
+        };
+      }
+    }
+
+    const latencyMs = Date.now() - startTime;
+    if (authType === "bearer" && jwt?.expired) {
+      return {
+        success: false,
+        authTest: true,
+        type: "grpc",
+        authType,
+        latencyMs,
+        authDetails: { ...baseAuthDetails, probe: "UNIMPLEMENTED" },
+        error: `Bearer token JWT expired at ${jwt.exp} (standard Health & Reflection probes returned UNIMPLEMENTED).`,
+      };
+    }
+
+    return {
+      success: true,
+      warning: true,
+      authTest: true,
+      type: "grpc",
+      authType,
+      latencyMs,
+      authDetails: { ...baseAuthDetails, probe: "UNIMPLEMENTED" },
+      message: `Connected to gRPC server at ${config.serverAddress} and transmitted ${authLabel} authorization metadata without UNAUTHENTICATED/PERMISSION_DENIED rejection (standard Health & Reflection probes returned UNIMPLEMENTED).`,
+    };
+  } catch (err: any) {
+    return {
+      success: false,
+      authTest: true,
+      type: "grpc",
+      authType,
+      latencyMs: Date.now() - startTime,
+      authDetails: baseAuthDetails,
+      error: `gRPC Auth Check Failed: ${err?.message || err}`,
+    };
+  } finally {
+    try {
+      client?.close();
+    } catch {}
+  }
+}
+
+/**
+ * Test SurrealDB authentication across configured user scopes.
+ */
+export async function testSurrealDbAuth(rawConfig: any): Promise<AuthTestResult> {
+  const { resolveObjectSecrets } = await import("~/lib/openbao");
+  const { buildSurrealAuthAttempts, normalizeSurrealAuthLevel } = await import("~/lib/db");
+  let config: any;
+  try {
+    config = await resolveObjectSecrets(rawConfig);
+  } catch (err: any) {
+    return {
+      success: false,
+      authTest: true,
+      type: "surrealdb",
+      error: err?.message || "Failed to resolve SurrealDB connection secrets.",
+    };
+  }
+
+  const { url, username, password, namespace, database } = config;
+  const authLevel = normalizeSurrealAuthLevel(config.authLevel || config.userLevel);
+  const timeoutMs = Number(config.timeoutMs || config.timeout || 5000);
+
+  if (!url) {
+    return {
+      success: false,
+      authTest: true,
+      type: "surrealdb",
+      authType: "surrealdb",
+      error: "SurrealDB endpoint URL is required.",
+    };
+  }
+
+  if (!username && !password) {
+    return {
+      success: false,
+      authTest: true,
+      type: "surrealdb",
+      authType: "none",
+      error: "No SurrealDB credentials configured. Enter a username and password to test authentication.",
+    };
+  }
+
+  const effectiveUser = username || "root";
+  const startTime = Date.now();
+  const authAttempts = buildSurrealAuthAttempts(
+    effectiveUser,
+    password || "",
+    namespace,
+    database,
+    authLevel
+  );
+
+  const tryConnect = async (auth: Record<string, string>) => {
+    const s = new Surreal();
+    let timer: any;
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        try {
+          Promise.resolve(s.close()).catch(() => {});
+        } catch {}
+        reject(new Error(`Connection to SurrealDB at ${url} timed out after ${timeoutMs}ms.`));
+      }, timeoutMs);
+    });
+
+    const versionCheck = process.env.SURREALDB_VERSION_CHECK === "false" ? false : true;
+
+    try {
+      await Promise.race([
+        (async () => {
+          await s.connect(url, { authentication: auth as any, versionCheck });
+          if (namespace) {
+            await s.use({ namespace, database: database || undefined });
+          }
+          await s.query("RETURN true;");
+        })(),
+        timeoutPromise,
+      ]);
+      return s;
+    } catch (err) {
+      try {
+        Promise.resolve(s.close()).catch(() => {});
+      } catch {}
+      throw err;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  const attemptedScopes: Array<{ scope: string; ok: boolean; error?: string }> = [];
+  let lastError: any;
+  let transportError: string | null = null;
+
+  for (const auth of authAttempts) {
+    const scope = auth.database ? "database" : auth.namespace ? "namespace" : "root";
+    try {
+      const client = await tryConnect(auth);
+      try {
+        Promise.resolve(client.close()).catch(() => {});
+      } catch {}
+      attemptedScopes.push({ scope, ok: true });
+      const latencyMs = Date.now() - startTime;
+
+      return {
+        success: true,
+        authTest: true,
+        type: "surrealdb",
+        authType: "surrealdb",
+        latencyMs,
+        authDetails: {
+          method: "SurrealDB Signin",
+          username: effectiveUser,
+          requestedScope: authLevel,
+          authenticatedScope: scope,
+          ...(namespace ? { namespace } : {}),
+          ...(database ? { database } : {}),
+          attemptedScopes,
+        },
+        message: `SurrealDB authentication succeeded for user '${effectiveUser}' (scope: ${scope.toUpperCase()}${namespace ? `, NS: ${namespace}` : ""}${database ? `, DB: ${database}` : ""}).`,
+      };
+    } catch (err: any) {
+      const errMsg = err?.message || String(err);
+      attemptedScopes.push({ scope, ok: false, error: errMsg });
+      lastError = err;
+      const lower = errMsg.toLowerCase();
+      if (
+        lower.includes("timed out") ||
+        lower.includes("econnrefused") ||
+        lower.includes("enotfound") ||
+        lower.includes("websocket") ||
+        lower.includes("unable to connect")
+      ) {
+        transportError = errMsg;
+        break;
+      }
+    }
+  }
+
+  return {
+    success: false,
+    authTest: true,
+    type: "surrealdb",
+    authType: "surrealdb",
+    latencyMs: Date.now() - startTime,
+    authDetails: {
+      method: "SurrealDB Signin",
+      username: effectiveUser,
+      requestedScope: authLevel,
+      ...(namespace ? { namespace } : {}),
+      ...(database ? { database } : {}),
+      attemptedScopes,
+    },
+    error: transportError
+      ? `Unable to reach SurrealDB at ${url} to verify credentials: ${transportError}`
+      : `SurrealDB authentication failed for user '${effectiveUser}': ${lastError?.message || lastError}`,
+  };
+}
+
+/**
+ * Test S3 SigV4 authentication.
+ */
+export async function testS3Auth(rawConfig: any): Promise<AuthTestResult> {
+  const { resolveObjectSecrets } = await import("~/lib/openbao");
+  let config: any;
+  try {
+    config = await resolveObjectSecrets(rawConfig);
+  } catch (err: any) {
+    return {
+      success: false,
+      authTest: true,
+      type: "s3",
+      authType: "sigv4",
+      error: err?.message || "Failed to resolve S3 connection secrets.",
+    };
+  }
+
+  const accessKeyId = typeof config.accessKeyId === "string" ? config.accessKeyId.trim() : "";
+  const secretAccessKey = typeof config.secretAccessKey === "string" ? config.secretAccessKey.trim() : "";
+  const sessionToken = typeof config.sessionToken === "string" ? config.sessionToken.trim() : "";
+
+  if (!accessKeyId || !secretAccessKey) {
+    return {
+      success: false,
+      authTest: true,
+      type: "s3",
+      authType: "sigv4",
+      error: "S3 SigV4 authentication requires both Access Key ID and Secret Access Key.",
+    };
+  }
+
+  let rawEndpoint = (config.endpoint || config.url || "https://s3.amazonaws.com").trim();
+  if (rawEndpoint && !rawEndpoint.startsWith("http://") && !rawEndpoint.startsWith("https://")) {
+    rawEndpoint = `https://${rawEndpoint}`;
+  }
+  const region = (config.region || "us-east-1").trim() || "us-east-1";
+  const bucket = (config.bucket || "").trim().replace(/^s3:\/\//i, "").replace(/\/+$/, "");
+  const acceptInvalidCert = Boolean(
+    config.acceptInvalidCert || config.caId === "accept_all" || config.caId === "__accept_all__"
+  );
+
+  let caCert: string | undefined;
+  if (config.caId) {
+    caCert = await getCaCertContent(config.caId);
+  }
+
+  const baseAuthDetails: Record<string, any> = {
+    method: "AWS SigV4",
+    accessKeyId,
+    region,
+    ...(bucket ? { bucket } : {}),
+    hasSessionToken: Boolean(sessionToken),
+  };
+
+  if (bucket) {
+    const res = await listS3Objects({
+      endpoint: rawEndpoint,
+      region,
+      bucket,
+      accessKeyId,
+      secretAccessKey,
+      sessionToken: sessionToken || undefined,
+      prefix: config.prefix,
+      forcePathStyle: config.forcePathStyle !== undefined ? Boolean(config.forcePathStyle) : true,
+      caCert,
+      acceptInvalidCert,
+      maxKeys: 1,
+    });
+
+    if (!res.success) {
+      return {
+        success: false,
+        authTest: true,
+        type: "s3",
+        authType: "sigv4",
+        latencyMs: res.latencyMs,
+        authDetails: baseAuthDetails,
+        error: res.error || "S3 SigV4 authentication failed.",
+      };
+    }
+
+    return {
+      success: true,
+      authTest: true,
+      type: "s3",
+      authType: "sigv4",
+      latencyMs: res.latencyMs,
+      authDetails: baseAuthDetails,
+      message: `S3 SigV4 authentication succeeded for bucket s3://${bucket} (${res.latencyMs}ms).`,
+    };
+  }
+
+  const startTime = Date.now();
+  try {
+    const targetUrl = new URL("/", rawEndpoint);
+    const signedHeaders = signS3RequestV4({
+      method: "GET",
+      url: targetUrl,
+      region,
+      accessKeyId,
+      secretAccessKey,
+      sessionToken: sessionToken || undefined,
+    });
+
+    const fetchOptions: any = {
+      method: "GET",
+      headers: {
+        Accept: "application/xml, text/xml, */*",
+        ...signedHeaders,
+      },
+      signal: AbortSignal.timeout(10000),
+    };
+    if (caCert || acceptInvalidCert) {
+      fetchOptions.tls = {
+        ca: caCert,
+        rejectUnauthorized: !acceptInvalidCert,
+      };
+    }
+
+    const res = await fetch(targetUrl.toString(), fetchOptions);
+    const latencyMs = Date.now() - startTime;
+    const xmlText = await res.text();
+
+    if (!res.ok) {
+      const detail = extractS3XmlError(xmlText);
+      return {
+        success: false,
+        authTest: true,
+        type: "s3",
+        authType: "sigv4",
+        status: res.status,
+        statusText: res.statusText,
+        latencyMs,
+        authDetails: { ...baseAuthDetails, status: res.status },
+        error: `S3 SigV4 authentication failed (HTTP ${res.status}): ${detail}`,
+      };
+    }
+
+    return {
+      success: true,
+      authTest: true,
+      type: "s3",
+      authType: "sigv4",
+      status: res.status,
+      statusText: res.statusText,
+      latencyMs,
+      authDetails: { ...baseAuthDetails, status: res.status },
+      message: `S3 SigV4 authentication succeeded against ${rawEndpoint} (HTTP ${res.status}, ${latencyMs}ms).`,
+    };
+  } catch (err: any) {
+    return {
+      success: false,
+      authTest: true,
+      type: "s3",
+      authType: "sigv4",
+      latencyMs: Date.now() - startTime,
+      authDetails: baseAuthDetails,
+      error: `S3 SigV4 Request Failed: ${err?.message || err}`,
+    };
+  }
+}
+
+/**
+ * Dispatcher for testing authentication across all connection protocols.
+ */
+export async function testConnectionAuth(rawConfig: any): Promise<AuthTestResult> {
+  const normalized = normalizeConnection(rawConfig);
+  if (normalized.type === "grpc") {
+    return testGrpcAuth(normalized);
+  }
+  if (normalized.type === "surrealdb") {
+    return testSurrealDbAuth(normalized);
+  }
+  if (normalized.type === "s3") {
+    return testS3Auth(normalized);
+  }
+  return testHttpAuth(normalized);
 }
 
 /**

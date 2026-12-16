@@ -211,6 +211,7 @@ export default function Connections() {
   // Testing & Saving States
   const [testResult, setTestResult] = createSignal<any>(null);
   const [isTesting, setIsTesting] = createSignal(false);
+  const [isTestingAuth, setIsTestingAuth] = createSignal(false);
   const [isSaving, setIsSaving] = createSignal(false);
   const [isDeleting, setIsDeleting] = createSignal<string | null>(null);
   const [inlineTestingId, setInlineTestingId] = createSignal<string | null>(null);
@@ -683,6 +684,38 @@ export default function Connections() {
       setTestResult({ success: false, error: e.message });
     } finally {
       setIsTesting(false);
+    }
+  };
+
+  const testAuthentication = async () => {
+    setIsTestingAuth(true);
+    setTestResult(null);
+
+    try {
+      const payload = getPayload();
+      const bodyPayload = selectedConnection()?.id
+        ? { ...payload, connectionId: selectedConnection()?.id }
+        : payload;
+      const clientTimeoutMs = Math.max(((payload as any).timeoutMs || 5000) + 5000, 15000);
+      const res = await fetch("/api/connections/test-auth", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify(bodyPayload),
+        signal: AbortSignal.timeout(clientTimeoutMs),
+      });
+      const json = await res.json();
+      setTestResult(json);
+      if (json.success && json.oauthVerifiedAt && selectedConnection()?.id) {
+        setSelectedConnection((prev: any) =>
+          prev ? { ...prev, oauthVerifiedAt: json.oauthVerifiedAt, oauthLastError: null } : prev
+        );
+        refetch();
+      }
+    } catch (e: any) {
+      setTestResult({ success: false, authTest: true, error: e.message });
+    } finally {
+      setIsTestingAuth(false);
     }
   };
 
@@ -2377,7 +2410,7 @@ export default function Connections() {
                           <button
                             type="button"
                             onClick={testTokenOnly}
-                            disabled={isTestingToken()}
+                            disabled={isTesting() || isTestingAuth() || isTestingToken()}
                             class="px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 text-[11px] font-semibold transition-colors disabled:opacity-40"
                           >
                             {isTestingToken() ? "Fetching Token..." : "🔑 Fetch Token Only"}
@@ -2500,7 +2533,7 @@ export default function Connections() {
                                 class="w-full rounded-lg border border-[#2a2a3a] bg-[#1e1e2e] p-2 text-xs text-white font-mono focus:border-amber-500 focus:outline-none"
                                 value={tokenGrantType()}
                                 onChange={(e) => {
-                                  const gt = e.currentTarget.value;
+                                  const gt = e.currentTarget.value as "password" | "client_credentials" | "custom";
                                   setTokenGrantType(gt);
                                   syncFormEncodedBody({ grantType: gt });
                                 }}
@@ -2550,7 +2583,7 @@ export default function Connections() {
                                   onInput={(e) => {
                                     const u = e.currentTarget.value;
                                     setTokenUsername(u);
-                                    syncFormEncodedBody({ username: u });
+                                    syncFormEncodedBody({ user: u });
                                   }}
                                   placeholder="admin"
                                 />
@@ -2656,23 +2689,42 @@ export default function Connections() {
               {/* ---------------- LIVE TEST RESULTS PANEL ---------------- */}
               <Show when={testResult()}>
                 <div class={`p-4 rounded-xl border text-xs space-y-2 ${
-                  testResult().success
-                    ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-300"
-                    : "bg-red-500/10 border-red-500/30 text-red-300"
+                  testResult().success && testResult().warning
+                    ? "bg-amber-500/10 border-amber-500/30 text-amber-300"
+                    : testResult().success
+                      ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-300"
+                      : "bg-red-500/10 border-red-500/30 text-red-300"
                 }`}>
                   <div class="flex items-center justify-between font-bold uppercase tracking-wider">
                     <span class="flex items-center gap-1.5">
-                      {testResult().success ? (
-                        <>
-                          <svg class="h-4 w-4 text-emerald-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"></polyline></svg>
-                          Test Succeeded
-                        </>
-                      ) : (
-                        <>
-                          <svg class="h-4 w-4 text-red-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
-                          Test Failed
-                        </>
-                      )}
+                      <Show
+                        when={testResult().success}
+                        fallback={
+                          <>
+                            <svg class="h-4 w-4 text-red-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+                            <Show when={testResult().authTest} fallback="Test Failed">
+                              Authentication Failed
+                            </Show>
+                          </>
+                        }
+                      >
+                        <Show
+                          when={testResult().warning}
+                          fallback={
+                            <>
+                              <svg class="h-4 w-4 text-emerald-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                              <Show when={testResult().authTest} fallback="Test Succeeded">
+                                Authentication Succeeded
+                              </Show>
+                            </>
+                          }
+                        >
+                          <svg class="h-4 w-4 text-amber-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>
+                          <Show when={testResult().authTest} fallback="Test Checked">
+                            Authentication Checked
+                          </Show>
+                        </Show>
+                      </Show>
                     </span>
                     <Show when={testResult().latencyMs !== undefined}>
                       <span class="font-mono text-[10px] lowercase text-[#8b8b9e]">{testResult().latencyMs}ms</span>
@@ -2685,6 +2737,114 @@ export default function Connections() {
 
                   <Show when={testResult().error}>
                     <p class="text-xs font-mono break-all text-red-400">{testResult().error}</p>
+                  </Show>
+
+                  {/* Auth Verification Details (Method, Scope, JWT claims, etc.) */}
+                  <Show when={testResult().authDetails}>
+                    <div class="p-2.5 rounded bg-black/40 border border-[#2a2a3a] text-[11px] space-y-1.5">
+                      <div class="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono">
+                        <Show when={testResult().authDetails.method}>
+                          <span>
+                            <span class="text-[#8b8b9e]">Method:</span>{" "}
+                            <span class="text-white font-semibold">{testResult().authDetails.method}</span>
+                          </span>
+                        </Show>
+                        <Show when={testResult().authDetails.status !== undefined}>
+                          <span>
+                            <span class="text-[#8b8b9e]">HTTP:</span>{" "}
+                            <span class="text-white">{testResult().authDetails.status}</span>
+                          </span>
+                        </Show>
+                        <Show when={testResult().authDetails.username}>
+                          <span>
+                            <span class="text-[#8b8b9e]">User:</span>{" "}
+                            <span class="text-white">{testResult().authDetails.username}</span>
+                          </span>
+                        </Show>
+                        <Show when={testResult().authDetails.accessKeyId}>
+                          <span>
+                            <span class="text-[#8b8b9e]">Access Key:</span>{" "}
+                            <span class="text-white">{testResult().authDetails.accessKeyId}</span>
+                          </span>
+                        </Show>
+                        <Show when={testResult().authDetails.region}>
+                          <span>
+                            <span class="text-[#8b8b9e]">Region:</span>{" "}
+                            <span class="text-white">{testResult().authDetails.region}</span>
+                          </span>
+                        </Show>
+                        <Show when={testResult().authDetails.authenticatedScope}>
+                          <span>
+                            <span class="text-[#8b8b9e]">Scope:</span>{" "}
+                            <span class="text-emerald-300 uppercase">{testResult().authDetails.authenticatedScope}</span>
+                          </span>
+                        </Show>
+                        <Show when={testResult().authDetails.probe}>
+                          <span>
+                            <span class="text-[#8b8b9e]">Probe:</span>{" "}
+                            <span class="text-purple-300">{testResult().authDetails.probe}</span>
+                          </span>
+                        </Show>
+                      </div>
+
+                      <Show when={testResult().authDetails.wwwAuthenticate}>
+                        <div class="font-mono text-[10px] text-amber-300 break-all">
+                          <span class="text-[#8b8b9e]">WWW-Authenticate:</span> {testResult().authDetails.wwwAuthenticate}
+                        </div>
+                      </Show>
+
+                      <Show when={Array.isArray(testResult().authDetails.attemptedScopes) && testResult().authDetails.attemptedScopes.length > 0}>
+                        <div class="flex flex-wrap items-center gap-1.5 pt-0.5">
+                          <span class="text-[10px] text-[#8b8b9e]">Attempted Scopes:</span>
+                          <For each={testResult().authDetails.attemptedScopes}>
+                            {(attempt: any) => (
+                              <span
+                                class={`px-1.5 py-0.5 rounded border font-mono text-[10px] ${
+                                  attempt.ok
+                                    ? "bg-emerald-500/15 border-emerald-500/30 text-emerald-300"
+                                    : "bg-red-500/10 border-red-500/30 text-red-300"
+                                }`}
+                                title={attempt.error || "Succeeded"}
+                              >
+                                {attempt.ok ? "✓" : "✗"} {attempt.scope}
+                              </span>
+                            )}
+                          </For>
+                        </div>
+                      </Show>
+
+                      <Show when={testResult().authDetails.jwt}>
+                        <div class="pt-1 border-t border-[#2a2a3a]/60 flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-[10px]">
+                          <span class="text-amber-300 font-bold">JWT Claims:</span>
+                          <Show when={testResult().authDetails.jwt.sub}>
+                            <span>
+                              <span class="text-[#8b8b9e]">sub:</span> {testResult().authDetails.jwt.sub}
+                            </span>
+                          </Show>
+                          <Show when={testResult().authDetails.jwt.iss}>
+                            <span>
+                              <span class="text-[#8b8b9e]">iss:</span> {testResult().authDetails.jwt.iss}
+                            </span>
+                          </Show>
+                          <Show when={testResult().authDetails.jwt.exp}>
+                            <span>
+                              <span class="text-[#8b8b9e]">exp:</span> {testResult().authDetails.jwt.exp}
+                            </span>
+                          </Show>
+                          <Show when={testResult().authDetails.jwt.expired !== undefined}>
+                            <span
+                              class={`px-1.5 py-0.2 rounded border font-bold ${
+                                testResult().authDetails.jwt.expired
+                                  ? "bg-red-500/15 border-red-500/30 text-red-300"
+                                  : "bg-emerald-500/15 border-emerald-500/30 text-emerald-300"
+                              }`}
+                            >
+                              {testResult().authDetails.jwt.expired ? "Expired" : "Valid"}
+                            </span>
+                          </Show>
+                        </div>
+                      </Show>
+                    </div>
                   </Show>
 
                   {/* If pre-request token was fetched */}
@@ -2718,26 +2878,48 @@ export default function Connections() {
               </Show>
 
               {/* ---------------- FORM ACTION BUTTONS ---------------- */}
-              <div class="pt-4 border-t border-[#2a2a3a]/60 flex items-center justify-between">
-                <button
-                  onClick={testConnection}
-                  disabled={isTesting()}
-                  class="btn-secondary text-xs flex items-center gap-2 disabled:opacity-40"
-                >
-                  <Show when={isTesting()} fallback={
-                    <>
-                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
-                      Test Connection
-                    </>
-                  }>
-                    <svg class="animate-spin h-3.5 w-3.5 text-blue-500" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>
-                    Testing Connection...
-                  </Show>
-                </button>
+              <div class="pt-4 border-t border-[#2a2a3a]/60 flex flex-wrap items-center justify-between gap-3">
+                <div class="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={testConnection}
+                    disabled={isTesting() || isTestingAuth() || isTestingToken()}
+                    class="btn-secondary text-xs flex items-center gap-2 disabled:opacity-40"
+                  >
+                    <Show when={isTesting()} fallback={
+                      <>
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
+                        Test Connection
+                      </>
+                    }>
+                      <svg class="animate-spin h-3.5 w-3.5 text-blue-500" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>
+                      Testing Connection...
+                    </Show>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={testAuthentication}
+                    disabled={isTesting() || isTestingAuth() || isTestingToken()}
+                    class="btn-secondary text-xs flex items-center gap-2 disabled:opacity-40 !border-amber-500/40 !text-amber-300 hover:!bg-amber-500/10 hover:!border-amber-400/60"
+                    title="Verify authentication credentials / token retrieval for this connection"
+                  >
+                    <Show when={isTestingAuth()} fallback={
+                      <>
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path><polyline points="9 12 11 14 15 10"></polyline></svg>
+                        Test Auth
+                      </>
+                    }>
+                      <svg class="animate-spin h-3.5 w-3.5 text-amber-400" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>
+                      Testing Auth...
+                    </Show>
+                  </button>
+                </div>
 
                 <div class="flex items-center gap-3">
-                  <button onClick={cancelEdit} class="btn-secondary text-xs">Cancel</button>
+                  <button type="button" onClick={cancelEdit} class="btn-secondary text-xs">Cancel</button>
                   <button
+                    type="button"
                     onClick={saveConnection}
                     disabled={isSaving() || !name().trim()}
                     class="btn-primary bg-blue-600 hover:bg-blue-500 text-white text-xs disabled:opacity-40 flex items-center gap-2"

@@ -1,0 +1,6 @@
+Able to set json variables in the worklow for better overview.
+So we have nice readable text fields with automatice linebreaks which
+will not be present in the json
+Anordenbar wie man will
+Github action push to dockerhub
+Also connect mcp server and show tools

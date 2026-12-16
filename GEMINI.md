@@ -3,7 +3,8 @@
 Welcome to **SolidFlow** (`solid.grpcfront`). This document outlines the application's vision, system architecture, domain models, security boundaries, and coding standards. AI agents working on this codebase MUST consult and adhere to these guidelines.
 
 ---
-
+## ** never start sub agents without model parameter
+Research, Reading: cheap models; Only complex tasks with frontier models
 ## 1. Vision & Core Purpose
 
 SolidFlow is an end-to-end platform designed to **display data**, **automate workflows**, and **enrich/transform information** across distributed systems.
@@ -176,4 +177,3 @@ When assisting on this repository:
    - Proportional root font scaling (`16px` default -> `17px` at `>=1536px` -> `18px` at `>=1920px` -> `19px` at `>=2560px`).
    - Containers expand across ultra-wide viewports (`2xl:max-w-[90rem]`, `3xl:max-w-[110rem]`).
    - Dashboard galleries display up to 4 columns on `2xl` and `3xl` displays.
-
