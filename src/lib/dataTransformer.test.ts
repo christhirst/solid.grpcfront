@@ -1,15 +1,20 @@
 import { describe, expect, it } from "bun:test";
 import {
+  applyFieldEdits,
+  applyStringOp,
   collectLoopBodyStepIds,
   detectArrayPaths,
+  detectStepCycles,
   evaluateFilterRule,
   executeVisualTransform,
   extractItemFields,
   generateEquivalentJsonata,
+  getDownstreamStepIds,
+  hasInvalidLoopItemsPath,
   mergeTransformSources,
   resolveInputArray,
 } from "./dataTransformer";
-import type { WorkflowStep } from "./stepCategories";
+import { getStepCategory, isDualRoleStepType, type WorkflowStep } from "./stepCategories";
 
 const SAMPLE_WORKFLOWS_RESPONSE = {
   workflows: [
@@ -175,5 +180,127 @@ describe("dataTransformer", () => {
     ];
 
     expect(collectLoopBodyStepIds("loop_1", steps)).toEqual(["del", "audit"]);
+  });
+
+  it("applies string delete, find/replace, regex, prefix/suffix, trim_chars, and case ops immutably", () => {
+    const raw = {
+      workflows: [
+        { id: "workflow:`134611a3-a432-44a5-901c-87d2fee92d03`", description: "", meta: { tag: "  PROD-Env  " } },
+        { id: "workflow:⟨aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee⟩", description: null, meta: { tag: "  dev-env " } },
+        { id: "workflow:`keep-me`", description: "documented", meta: { tag: "prod" } },
+      ],
+    };
+
+    const res = executeVisualTransform(raw, {
+      filters: [{ id: "f1", field: "description", operator: "is_empty" }],
+      fieldEdits: [
+        { id: "e1", field: "id", op: "strip_prefix", find: "workflow:" },
+        { id: "e2", field: "id", op: "trim_chars", find: "`⟨⟩" },
+        { id: "e3", field: "meta.tag", op: "trim" },
+        { id: "e4", field: "meta.tag", op: "lowercase" },
+        { id: "e5", field: "id", op: "prepend", replace: "wf_", targetField: "prefixedId" },
+      ],
+    });
+
+    expect(res.matchedCount).toBe(2);
+    expect(res.output[0].id).toBe("134611a3-a432-44a5-901c-87d2fee92d03");
+    expect(res.output[1].id).toBe("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
+    expect(res.output[0].meta.tag).toBe("prod-env");
+    expect(res.output[1].meta.tag).toBe("dev-env");
+    expect(res.output[0].prefixedId).toBe("wf_134611a3-a432-44a5-901c-87d2fee92d03");
+
+    // Verify original upstream objects were not mutated
+    expect(raw.workflows[0].id).toBe("workflow:`134611a3-a432-44a5-901c-87d2fee92d03`");
+    expect(raw.workflows[0].meta.tag).toBe("  PROD-Env  ");
+  });
+
+  it("supports delete, replace, regex_replace, strip_suffix, uppercase, append, and primitive string arrays", () => {
+    expect(applyStringOp("Workflow:abc-Workflow:", { id: "1", field: "", op: "delete", find: "workflow:" })).toBe("abc-");
+    expect(applyStringOp("Workflow:abc-workflow:", { id: "2", field: "", op: "delete", find: "workflow:", caseSensitive: true })).toBe("Workflow:abc-");
+    expect(applyStringOp("foo-BAR-foo", { id: "3", field: "", op: "replace", find: "foo", replace: "$1" })).toBe("$1-BAR-$1");
+    expect(applyStringOp("workflow:`abc-123`", { id: "4", field: "", op: "regex_replace", find: "^workflow:[`⟨]?|[`⟩]$", replace: "" })).toBe("abc-123");
+    expect(applyStringOp("report.json", { id: "5", field: "", op: "strip_suffix", find: ".json" })).toBe("report");
+    expect(applyStringOp("hello", { id: "6", field: "", op: "uppercase" })).toBe("HELLO");
+    expect(applyStringOp("abc", { id: "7", field: "", op: "append", replace: ".txt" })).toBe("abc.txt");
+    expect(applyStringOp(null, { id: "8", field: "", op: "delete", find: "x" })).toBeNull();
+    expect(applyStringOp(42, { id: "9", field: "", op: "replace", find: "4", replace: "5" })).toBe(42);
+
+    const prim = executeVisualTransform(["workflow:`one`", "workflow:`two`"], {
+      fieldEdits: [
+        { id: "p1", field: "", op: "delete", find: "workflow:" },
+        { id: "p2", field: "", op: "trim_chars", find: "`" },
+      ],
+    });
+    expect(prim.output).toEqual(["one", "two"]);
+
+    // Verify fieldEdits run before mapFields and pluckField
+    const mapped = executeVisualTransform([{ id: "workflow:`xyz`" }], {
+      fieldEdits: [
+        { id: "m1", field: "id", op: "delete", find: "workflow:" },
+        { id: "m2", field: "id", op: "delete", find: "`" },
+      ],
+      mapFields: [{ id: "mf1", targetKey: "clean_id", sourcePath: "id" }],
+    });
+    expect(mapped.output).toEqual([{ clean_id: "xyz" }]);
+
+    // Verify applyFieldEdits leaves non-matching regex intact without throwing
+    expect(applyFieldEdits({ id: "abc" }, [{ id: "badre", field: "id", op: "regex_replace", find: "[unclosed", replace: "" }])).toEqual({ id: "abc" });
+  });
+
+  it("includes fieldEdits when generating equivalent JSONata", () => {
+    const expr = generateEquivalentJsonata({
+      inputPath: "workflows",
+      filters: [{ id: "f1", field: "description", operator: "is_empty" }],
+      fieldEdits: [
+        { id: "e1", field: "id", op: "strip_prefix", find: "workflow:" },
+        { id: "e2", field: "id", op: "trim_chars", find: "`" },
+      ],
+      outputMode: "array",
+    });
+    expect(expr).toContain("$merge");
+    expect(expr).toContain("$replace");
+    expect(expr).toContain("workflow:");
+  });
+
+  it("computes downstream step IDs, detects cycles, validates loopItemsPath, and promotes connected dual-role steps", () => {
+    const dag: WorkflowStep[] = [
+      { id: "list", type: "grpc", category: "source", sourceStepIds: [] },
+      { id: "flt", type: "transform", sourceStepIds: ["list"] },
+      { id: "lp", type: "loop", sourceStepIds: ["flt"] },
+      { id: "del", type: "grpc", category: "source", sourceStepIds: ["lp"] },
+    ];
+    expect(detectStepCycles(dag)).toEqual([]);
+    expect(Array.from(getDownstreamStepIds("lp", dag))).toEqual(["del"]);
+    expect(Array.from(getDownstreamStepIds("list", dag)).sort()).toEqual(["del", "flt", "lp"]);
+
+    // Dual-role gRPC step with upstream source auto-promotes from "source" to "transform"
+    expect(isDualRoleStepType("grpc")).toBe(true);
+    expect(isDualRoleStepType("loop")).toBe(false);
+    expect(isDualRoleStepType("table")).toBe(false);
+    expect(getStepCategory("grpc", "source", ["lp"])).toBe("transform");
+    expect(getStepCategory("grpc", "source", [])).toBe("source");
+
+    // 2-step cycle (like loop <-> delete)
+    const cyclic: WorkflowStep[] = [
+      { id: "list", type: "grpc", sourceStepIds: [] },
+      { id: "flt", type: "transform", sourceStepIds: ["list"] },
+      { id: "lp", type: "loop", sourceStepIds: ["flt", "del"] },
+      { id: "del", type: "grpc", sourceStepIds: ["lp"] },
+    ];
+    const cycles = detectStepCycles(cyclic);
+    expect(cycles.length).toBe(1);
+    expect(cycles[0]).toContain("lp");
+    expect(cycles[0]).toContain("del");
+
+    // Self-loop cycle
+    expect(detectStepCycles([{ id: "self", type: "transform", sourceStepIds: ["self"] }])).toEqual([["self", "self"]]);
+
+    // Invalid loopItemsPath detection
+    expect(hasInvalidLoopItemsPath("{{ item.id }}")).toBe(true);
+    expect(hasInvalidLoopItemsPath("{{ $item }}")).toBe(true);
+    expect(hasInvalidLoopItemsPath("{{ loop.index }}")).toBe(true);
+    expect(hasInvalidLoopItemsPath("{{ wf.id }}", "wf")).toBe(true);
+    expect(hasInvalidLoopItemsPath("workflows")).toBe(false);
+    expect(hasInvalidLoopItemsPath("")).toBe(false);
   });
 });

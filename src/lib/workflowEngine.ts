@@ -40,7 +40,9 @@ import {
 import { getStepCategory, type StepCategory, type WorkflowStep, type StepVariable } from "./stepCategories";
 import {
   collectLoopBodyStepIds,
+  detectStepCycles,
   executeVisualTransform,
+  hasInvalidLoopItemsPath,
   mergeTransformSources,
   resolveInputArray,
 } from "./dataTransformer";
@@ -1475,7 +1477,17 @@ async function _runWorkflowBackground(
       }
     }
 
-    // 1b. Prefetch tokens for any step connections (or fallback OAuth connection if a step uses {{ access_token }} / {{ auth.access_token }})
+    // 1b. Reject circular sourceStepIds dependencies before execution so loop body steps
+    // can never silently execute out of order before their parent loop.
+    const stepCycles = detectStepCycles(steps || []);
+    if (stepCycles.length > 0) {
+      const cycleDesc = stepCycles.map((c) => c.join(" -> ")).join("; ");
+      throw new Error(
+        `Circular step dependency detected (${cycleDesc}). Remove the circular link in Connected Upstream Sources and try again.`
+      );
+    }
+
+    // 1c. Prefetch tokens for any step connections (or fallback OAuth connection if a step uses {{ access_token }} / {{ auth.access_token }})
     const executionSteps = sortStepsTopologically(steps || []);
     const stepAuthConnIds = Array.from(
       new Set(
@@ -2048,6 +2060,7 @@ async function _runWorkflowBackground(
           const hasVisualConfig = Boolean(
             step.transformInputPath ||
               (Array.isArray(step.transformFilters) && step.transformFilters.length > 0) ||
+              (Array.isArray(step.transformFieldEdits) && step.transformFieldEdits.length > 0) ||
               (Array.isArray(step.transformMapFields) && step.transformMapFields.length > 0) ||
               step.transformPluckField ||
               step.transformSortBy ||
@@ -2062,6 +2075,7 @@ async function _runWorkflowBackground(
               inputPath: step.transformInputPath,
               filterLogic: step.transformFilterLogic,
               filters: step.transformFilters,
+              fieldEdits: step.transformFieldEdits,
               mapFields: step.transformMapFields,
               pluckField: step.transformPluckField,
               sortBy: step.transformSortBy,
@@ -3534,12 +3548,44 @@ async function _runWorkflowBackground(
               ? mergeTransformSources(srcEntries, "concat")
               : null;
 
+        const itemVar = (loopStep.loopItemVar || "item").trim() || "item";
+        if (hasInvalidLoopItemsPath(loopStep.loopItemsPath, itemVar)) {
+          const invalidPathErr = `Loop step "${loopStep.id}" has an iteration variable (${loopStep.loopItemsPath}) in Items Array Path. Leave Items Array Path blank when the upstream step already outputs a list, and place {{ ${itemVar}.id }} inside the downstream step's request body instead.`;
+          runContext.steps[loopStep.id] = {
+            request: { itemsPath: loopStep.loopItemsPath },
+            response: null,
+            error: invalidPathErr,
+          };
+          runRecord.logs.push({
+            stepId: loopStep.id,
+            stepType: "loop",
+            status: "error",
+            request: { itemsPath: loopStep.loopItemsPath },
+            error: invalidPathErr,
+            latencyMs: Date.now() - loopStartMs,
+            timestamp: new Date().toISOString(),
+          });
+          emitWorkflowEvent(runId, workflow.id || "", "step_failed", { stepId: loopStep.id, error: invalidPathErr });
+          runRecord.status = "failed";
+          runRecord.endTime = new Date().toISOString();
+          runRecord.pendingApproval = null;
+          runRecord.completedStepIds = Array.from(completedStepIdSet);
+          await saveRunState(true);
+          emitWorkflowEvent(runId, workflow.id || "", "workflow_failed", {
+            runId,
+            workflowId: workflow.id,
+            status: "failed",
+            error: invalidPathErr,
+            endTime: runRecord.endTime,
+          });
+          return;
+        }
+
         const explicitItemsPath = loopStep.loopItemsPath
           ? interpolateTemplate(loopStep.loopItemsPath, runContext).trim()
           : "";
         let { items, resolvedPath } = resolveInputArray(rawLoopInput, explicitItemsPath);
 
-        const itemVar = (loopStep.loopItemVar || "item").trim() || "item";
         const onError = loopStep.loopOnError === "continue" ? "continue" : "stop";
         const concurrency = Math.min(10, Math.max(1, Number(loopStep.loopConcurrency) || 1));
         const maxIterations = Math.min(1000, Math.max(1, Number(loopStep.loopMaxIterations) || 100));

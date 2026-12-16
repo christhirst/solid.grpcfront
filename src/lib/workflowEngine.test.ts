@@ -1317,4 +1317,129 @@ describe("runWorkflowBackground", () => {
     expect(r.context.steps.lp.response.truncated).toBe(true);
     expect(r.context.steps.each.response).toEqual([{ doubled: 2, num: 1 }]);
   });
+
+  it("cleans workflow: prefix and backticks in visual transform before looping downstream requests", async () => {
+    const calledUrls: string[] = [];
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      calledUrls.push(String(input));
+      return new Response(JSON.stringify({ deleted: true }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as typeof fetch;
+
+    try {
+      const wf: WorkflowDefinition = {
+        id: "workflow:clean-id-loop",
+        name: "Clean ID Loop",
+        direction: "write",
+        protoContent: "",
+        serverAddress: "127.0.0.1:50051",
+        useTls: false,
+        steps: [
+          {
+            id: "list_wf",
+            type: "transform",
+            transformMode: "jsonata",
+            transformExpression:
+              '{"workflows": [{"id": "workflow:`11111111-1111-1111-1111-111111111111`", "description": ""}, {"id": "workflow:`22222222-2222-2222-2222-222222222222`", "description": "keep"}, {"id": "workflow:`33333333-3333-3333-3333-333333333333`", "description": null}]}',
+          },
+          {
+            id: "clean_wf",
+            type: "transform",
+            sourceStepIds: ["list_wf"],
+            transformMode: "visual",
+            transformFilters: [{ id: "f1", field: "description", operator: "is_empty" }],
+            transformFieldEdits: [
+              { id: "e1", field: "id", op: "strip_prefix", find: "workflow:" },
+              { id: "e2", field: "id", op: "trim_chars", find: "`⟨⟩" },
+            ],
+          },
+          {
+            id: "lp",
+            type: "loop",
+            sourceStepIds: ["clean_wf"],
+            loopItemVar: "item",
+          },
+          {
+            id: "del_wf",
+            type: "rest",
+            category: "source", // verify even legacy category:"source" with sourceStepIds works inside loop
+            sourceStepIds: ["lp"],
+            restMethod: "DELETE",
+            restUrl: "http://mock.local/workflows/{{ item.id }}",
+          },
+        ],
+      };
+
+      const db = createMockDb({ "clean-id-loop": wf });
+      await runWorkflowBackground(wf, "workflow_run:run-clean-id-loop", {}, db);
+      const r = db.runs.get("run-clean-id-loop");
+      expect(r.status).toBe("completed");
+      expect(calledUrls).toEqual([
+        "http://mock.local/workflows/11111111-1111-1111-1111-111111111111",
+        "http://mock.local/workflows/33333333-3333-3333-3333-333333333333",
+      ]);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("fails fast with clear errors on circular step dependencies or iteration variable in loopItemsPath", async () => {
+    const calledUrls: string[] = [];
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      calledUrls.push(String(input));
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    }) as typeof fetch;
+
+    try {
+      // 1. Cycle between loop and downstream delete step must fail fast without executing delete
+      const cyclicWf: WorkflowDefinition = {
+        id: "workflow:cyclic-loop",
+        name: "Cyclic Loop",
+        direction: "write",
+        protoContent: "",
+        serverAddress: "127.0.0.1:50051",
+        useTls: false,
+        steps: [
+          { id: "src", type: "transform", transformMode: "jsonata", transformExpression: '[{"id":"a"}]' },
+          { id: "lp", type: "loop", sourceStepIds: ["src", "del"] },
+          { id: "del", type: "rest", sourceStepIds: ["lp"], restMethod: "DELETE", restUrl: "http://mock.local/{{ item.id }}" },
+        ],
+      };
+
+      const dbCycle = createMockDb({ "cyclic-loop": cyclicWf });
+      await runWorkflowBackground(cyclicWf, "workflow_run:run-cyclic", {}, dbCycle);
+      const rCycle = dbCycle.runs.get("run-cyclic");
+      expect(rCycle.status).toBe("failed");
+      expect(calledUrls).toEqual([]);
+      expect(rCycle.logs.some((l: any) => String(l.error || "").includes("Circular step dependency"))).toBe(true);
+
+      // 2. loopItemsPath = "{{ item.id }}" must fail fast with guidance
+      const badPathWf: WorkflowDefinition = {
+        id: "workflow:bad-loop-path",
+        name: "Bad Loop Path",
+        direction: "write",
+        protoContent: "",
+        serverAddress: "127.0.0.1:50051",
+        useTls: false,
+        steps: [
+          { id: "src", type: "transform", transformMode: "jsonata", transformExpression: '[{"id":"a"}]' },
+          { id: "lp", type: "loop", sourceStepIds: ["src"], loopItemsPath: "{{ item.id }}" },
+          { id: "del", type: "rest", sourceStepIds: ["lp"], restMethod: "DELETE", restUrl: "http://mock.local/{{ item.id }}" },
+        ],
+      };
+
+      const dbBadPath = createMockDb({ "bad-loop-path": badPathWf });
+      await runWorkflowBackground(badPathWf, "workflow_run:run-bad-path", {}, dbBadPath);
+      const rBadPath = dbBadPath.runs.get("run-bad-path");
+      expect(rBadPath.status).toBe("failed");
+      expect(calledUrls).toEqual([]);
+      expect(rBadPath.logs.some((l: any) => String(l.error || "").includes("iteration variable"))).toBe(true);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
 });

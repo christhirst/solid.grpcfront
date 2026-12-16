@@ -1,5 +1,5 @@
-import { getStepCategory, type StepCategory, type StepVariable, isOAuthProvider } from "~/lib/stepCategories";
-import { collectLoopBodyStepIds, extractItemFields, resolveInputArray } from "~/lib/dataTransformer";
+import { getStepCategory, isDualRoleStepType, type StepCategory, type StepVariable, isOAuthProvider } from "~/lib/stepCategories";
+import { collectLoopBodyStepIds, extractItemFields, getDownstreamStepIds, resolveInputArray } from "~/lib/dataTransformer";
 import { setWorkflowNavActions } from "~/lib/workflowHeaderActions";
 import { clientOnly } from "@solidjs/start";
 import GrpcMethodPicker, { type ReflectionResult } from "~/components/workflow/GrpcMethodPicker";
@@ -604,19 +604,19 @@ export default function WorkflowBuilder() {
         setAuthTokenPath(ac.tokenPath || "accessToken");
       }
       
-      // Normalize loaded steps: Ensure every step has category and legacy sequential steps have sourceStepIds
+      // Normalize loaded steps: Ensure every step has consistent category and legacy sequential steps have sourceStepIds
       const rawSteps = data.steps || [];
       const normalizedSteps = rawSteps.map((s: any, idx: number) => {
-        const cat = s.category || getStepCategory(s.type, s.category, s.sourceStepIds);
-        let sources = s.sourceStepIds;
-        // If sources is not explicitly set and this is a downstream step (idx > 0), default to the preceding step
-        if (!sources || sources.length === 0) {
-          if (idx > 0 && rawSteps[idx - 1]?.id) {
-            sources = [rawSteps[idx - 1].id];
-          } else {
-            sources = [];
-          }
+        let sources: string[];
+        if (Array.isArray(s.sourceStepIds)) {
+          sources = s.sourceStepIds;
+        } else if (idx > 0 && rawSteps[idx - 1]?.id) {
+          // Only auto-chain legacy workflows that predate sourceStepIds entirely
+          sources = [rawSteps[idx - 1].id];
+        } else {
+          sources = [];
         }
+        const cat = getStepCategory(s.type, s.category, sources);
         const isRestStep = s.type === "rest" || s.type === "rest_stream";
         return {
           ...s,
@@ -792,7 +792,7 @@ export default function WorkflowBuilder() {
 
   const addStep = (type: string = "grpc", explicitCategory?: StepCategory) => {
     const cat = explicitCategory || getStepCategory(type);
-    const previousSource = steps.filter(s => getStepCategory(s.type, s.category) !== "target").slice(-1)[0];
+    const previousSource = steps.filter(s => getStepCategory(s.type, s.category, s.sourceStepIds) !== "target").slice(-1)[0];
     const newStep: any = {
       id: `step_${Math.random().toString(36).substr(2, 9)}`,
       type: type,
@@ -811,6 +811,7 @@ export default function WorkflowBuilder() {
             transformMode: "visual" as const,
             transformFilterLogic: "all" as const,
             transformFilters: [],
+            transformFieldEdits: [],
             transformOutputMode: "array" as const,
           }
         : {}),
@@ -1887,36 +1888,73 @@ export default function WorkflowBuilder() {
                       <div class="col-span-1 lg:col-span-7 space-y-4">
                   
                   {/* Interactive Connected Input Sources Widget */}
-                  <Show when={stepCat() !== "source"}>
-                    <div class="mb-4 p-3 rounded-xl bg-[#141420] border border-[#2a2a3a] space-y-2">
-                      <div class="flex items-center justify-between">
-                        <span class="text-xs font-bold text-purple-300 flex items-center gap-1.5">
-                          <span>🔗 Connected Upstream Sources</span>
-                          <span class="text-[10px] text-purple-400 font-semibold bg-purple-500/20 px-1.5 py-0.5 rounded border border-purple-500/30">
-                            {(step.sourceStepIds || []).length} connected
-                          </span>
-                        </span>
-                        <span class="text-[10px] text-[#6b6b7e]">
-                          Toggle upstream steps to automatically connect in visual graph
-                        </span>
-                      </div>
+                  {(() => {
+                    const candidateSteps = createMemo(() =>
+                      steps.filter((s) => s.id !== step.id && getStepCategory(s.type, s.category, s.sourceStepIds) !== "target")
+                    );
+                    const downstreamIds = createMemo(() => getDownstreamStepIds(step.id, steps as any));
+                    const isConnected = (sId: string) => (step.sourceStepIds || []).includes(sId);
+                    const circularSources = createMemo(() =>
+                      (step.sourceStepIds || []).filter((id: string) => id === step.id || downstreamIds().has(id))
+                    );
 
-                      {(() => {
-                        const candidateSteps = () => steps.filter((s) => s.id !== step.id && getStepCategory(s.type, s.category, s.sourceStepIds) !== "target");
-                        const isConnected = (sId: string) => (step.sourceStepIds || []).includes(sId);
+                    const applySources = (next: string[]) => {
+                      updateStep(index(), "sourceStepIds", next);
+                      if (isDualRoleStepType(step.type)) {
+                        updateStep(index(), "category", next.length > 0 ? "transform" : "source");
+                      }
+                    };
 
-                        const toggleConnection = (sId: string) => {
-                          const current = step.sourceStepIds || [];
-                          let next: string[];
-                          if (current.includes(sId)) {
-                            next = current.filter((id: string) => id !== sId);
-                          } else {
-                            next = [...current, sId];
-                          }
-                          updateStep(index(), "sourceStepIds", next);
-                        };
+                    const toggleConnection = (sId: string) => {
+                      const current = step.sourceStepIds || [];
+                      if (current.includes(sId)) {
+                        applySources(current.filter((id: string) => id !== sId));
+                      } else {
+                        if (sId === step.id || downstreamIds().has(sId)) return;
+                        applySources([...current, sId]);
+                      }
+                    };
 
-                        return (
+                    const removeCircularLinks = () => {
+                      const bad = new Set(circularSources());
+                      const next = (step.sourceStepIds || []).filter((id: string) => !bad.has(id));
+                      applySources(next);
+                    };
+
+                    return (
+                      <Show when={candidateSteps().length > 0 || (step.sourceStepIds || []).length > 0}>
+                        <div class="mb-4 p-3 rounded-xl bg-[#141420] border border-[#2a2a3a] space-y-2">
+                          <div class="flex flex-wrap items-center justify-between gap-2">
+                            <span class="text-xs font-bold text-purple-300 flex items-center gap-1.5">
+                              <span>🔗 Connected Upstream Sources</span>
+                              <span class="text-[10px] text-purple-400 font-semibold bg-purple-500/20 px-1.5 py-0.5 rounded border border-purple-500/30">
+                                {(step.sourceStepIds || []).length} connected
+                              </span>
+                            </span>
+                            <span class="text-[10px] text-[#6b6b7e]">
+                              {isDualRoleStepType(step.type) && (step.sourceStepIds || []).length === 0
+                                ? "Optional — connect an upstream step (e.g. Loop / Transform) to run after it"
+                                : "Toggle upstream steps to automatically connect in visual graph"}
+                            </span>
+                          </div>
+
+                          <Show when={circularSources().length > 0}>
+                            <div class="rounded-lg border border-rose-500/40 bg-rose-950/30 p-2.5 flex flex-wrap items-center justify-between gap-2">
+                              <span class="text-[11px] text-rose-200">
+                                <span class="font-bold">Circular dependency detected:</span>{" "}
+                                <span class="font-mono">{circularSources().join(", ")}</span> already depends on{" "}
+                                <span class="font-mono">{step.id}</span>.
+                              </span>
+                              <button
+                                type="button"
+                                onClick={removeCircularLinks}
+                                class="px-2.5 py-1 rounded-md bg-rose-600/30 hover:bg-rose-600/50 border border-rose-500/50 text-[11px] font-semibold text-rose-100 transition-colors"
+                              >
+                                Remove Circular Link
+                              </button>
+                            </div>
+                          </Show>
+
                           <div class="space-y-2">
                             <Show when={candidateSteps().length > 0} fallback={
                               <p class="text-[11px] text-[#5b5b6e] italic">No upstream source/transform steps available. Add a source step first.</p>
@@ -1924,23 +1962,39 @@ export default function WorkflowBuilder() {
                               <div class="flex flex-wrap gap-2">
                                 <For each={candidateSteps()}>
                                   {(cStep) => {
-                                    const cCat = getStepCategory(cStep.type, cStep.category, cStep.sourceStepIds);
+                                    const cCat = () => getStepCategory(cStep.type, cStep.category, cStep.sourceStepIds);
                                     const connected = () => isConnected(cStep.id);
+                                    const isDownstream = () => downstreamIds().has(cStep.id);
+                                    const isCircular = () => connected() && isDownstream();
+                                    const isBlocked = () => !connected() && isDownstream();
                                     return (
                                       <button
                                         type="button"
+                                        disabled={isBlocked()}
                                         onClick={() => toggleConnection(cStep.id)}
                                         class={`px-2.5 py-1.5 rounded-lg text-xs font-medium border flex items-center gap-1.5 transition-all ${
-                                          connected()
-                                            ? "bg-purple-600/30 border-purple-500 text-purple-200 shadow-md shadow-purple-500/20 ring-1 ring-purple-500/50"
-                                            : "bg-[#1e1e2e] border-[#2a2a3a] text-[#8b8b9e] hover:text-white hover:border-[#4a4a5e]"
+                                          isCircular()
+                                            ? "bg-rose-600/30 border-rose-500 text-rose-200 ring-1 ring-rose-500/50"
+                                            : connected()
+                                              ? "bg-purple-600/30 border-purple-500 text-purple-200 shadow-md shadow-purple-500/20 ring-1 ring-purple-500/50"
+                                              : isBlocked()
+                                                ? "bg-[#14141e] border-[#222230] text-[#4c4c60] cursor-not-allowed opacity-60"
+                                                : "bg-[#1e1e2e] border-[#2a2a3a] text-[#8b8b9e] hover:text-white hover:border-[#4a4a5e]"
                                         }`}
-                                        title={connected() ? "Click to disconnect" : "Click to connect to this step"}
+                                        title={
+                                          isCircular()
+                                            ? "Circular link! Click to disconnect"
+                                            : isBlocked()
+                                              ? "Already downstream of this step — connecting would create a cycle"
+                                              : connected()
+                                                ? "Click to disconnect"
+                                                : "Click to connect as upstream source"
+                                        }
                                       >
-                                        <span class="font-bold">{connected() ? "✓" : "+"}</span>
-                                        <span>{cCat === "source" ? "📥" : "🔀"}</span>
+                                        <span class="font-bold">{isCircular() ? "⚠" : connected() ? "✓" : "+"}</span>
+                                        <span>{cCat() === "source" ? "📥" : "🔀"}</span>
                                         <span class="font-mono">{cStep.id}</span>
-                                        <span class="text-[10px] opacity-70">({cStep.type || "grpc"})</span>
+                                        <span class="text-[10px] opacity-70">({cStep.methodName || cStep.type || "grpc"})</span>
                                       </button>
                                     );
                                   }}
@@ -1963,10 +2017,10 @@ export default function WorkflowBuilder() {
                               </div>
                             </Show>
                           </div>
-                        );
-                      })()}
-                    </div>
-                  </Show>
+                        </div>
+                      </Show>
+                    );
+                  })()}
 
                   <div class="flex justify-between items-start mb-4">
                     <div class="flex items-center gap-4 flex-1">

@@ -4,7 +4,7 @@ import { NodeEditor, GetSchemes, ClassicPreset } from "rete";
 import { AreaPlugin, AreaExtensions } from "rete-area-plugin";
 import { ConnectionPlugin, Presets as ConnectionPresets } from "rete-connection-plugin";
 import { SolidPlugin, Presets as SolidPresets, SolidArea2D } from "solid-rete-plugin";
-import { WorkflowStep, getStepCategory, StepCategory } from "~/lib/stepCategories";
+import { WorkflowStep, getStepCategory, isDualRoleStepType, StepCategory } from "~/lib/stepCategories";
 import { buildWorkflowGraphSvg, downloadSvgString, type WorkflowSvgConnection, type WorkflowSvgNode } from "~/lib/svgExport";
 
 const dataSocket = new ClassicPreset.Socket("data");
@@ -33,8 +33,16 @@ export class StepNode extends ClassicPreset.Node {
   }
 
   setupSocketsByCategory() {
-    // 1. SOURCES: Pure data producers. Starts the flow. Outputs data.
+    // 1. SOURCES: Starts the flow. Dual-role service steps (gRPC/REST/DB/S3/AuthZ) also keep an
+    // optional Input socket so users can connect an upstream Loop/Transform directly on the canvas.
     if (this.category === "source") {
+      if (isDualRoleStepType(this.stepType)) {
+        const key = "source_1";
+        if (!this.inputs[key]) {
+          this.addInput(key, new ClassicPreset.Input(dataSocket, "Input (Optional)", true));
+          this.inputKeys.push(key);
+        }
+      }
       if (!this.outputs["data"]) {
         this.addOutput("data", new ClassicPreset.Output(dataSocket, "Data Output"));
       }
@@ -289,10 +297,13 @@ export default function ReteWorkflowEditor(props: ReteWorkflowEditorProps) {
         }
       }
 
-      // Update steps list
+      // Update steps list (auto-promoting/demoting dual-role service steps based on incoming wires)
       const updatedSteps = nodes.map(node => {
         const sources = stepSourceMap[node.stepId] || [];
-        const cat = getStepCategory(node.stepType, node.category, sources);
+        const cat = isDualRoleStepType(node.stepType)
+          ? (sources.length > 0 ? "transform" : "source")
+          : getStepCategory(node.stepType, node.category, sources);
+        node.category = cat;
         return {
           ...node.step,
           id: node.stepId,
@@ -361,6 +372,8 @@ export default function ReteWorkflowEditor(props: ReteWorkflowEditorProps) {
           await area.translate(node.id, { x: posX, y: posY });
         } else {
           node.step = step;
+          node.category = getStepCategory(step.type, step.category, step.sourceStepIds);
+          node.setupSocketsByCategory();
         }
       }
 
@@ -459,8 +472,34 @@ export default function ReteWorkflowEditor(props: ReteWorkflowEditorProps) {
     area.use(connection);
     area.use(render as any);
 
+    const wouldCreateCycle = (sourceNodeId: string, targetNodeId: string): boolean => {
+      if (!editor) return false;
+      if (sourceNodeId === targetNodeId) return true;
+      const visited = new Set<string>([targetNodeId]);
+      const queue: string[] = [targetNodeId];
+      const conns = editor.getConnections();
+      while (queue.length > 0) {
+        const cur = queue.shift()!;
+        for (const c of conns) {
+          if (c.source === cur) {
+            if (c.target === sourceNodeId) return true;
+            if (!visited.has(c.target)) {
+              visited.add(c.target);
+              queue.push(c.target);
+            }
+          }
+        }
+      }
+      return false;
+    };
+
     // Event listeners
     editor.addPipe((context) => {
+      if (context.type === "connectioncreate" && !isInternalSync) {
+        if (wouldCreateCycle(context.data.source, context.data.target)) {
+          return undefined;
+        }
+      }
       if (
         context.type === "connectioncreated" ||
         context.type === "connectionremoved" ||

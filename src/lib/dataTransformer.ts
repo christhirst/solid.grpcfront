@@ -27,6 +27,29 @@ export interface TransformFilterRule {
   caseSensitive?: boolean;
 }
 
+export type TransformStringOpType =
+  | "delete"
+  | "replace"
+  | "regex_replace"
+  | "strip_prefix"
+  | "strip_suffix"
+  | "trim_chars"
+  | "trim"
+  | "lowercase"
+  | "uppercase"
+  | "prepend"
+  | "append";
+
+export interface TransformFieldEdit {
+  id: string;
+  field: string;
+  op: TransformStringOpType;
+  find?: string;
+  replace?: string;
+  caseSensitive?: boolean;
+  targetField?: string;
+}
+
 export interface TransformFieldMapping {
   id: string;
   targetKey: string;
@@ -39,6 +62,7 @@ export interface VisualTransformConfig {
   inputPath?: string;
   filterLogic?: "all" | "any";
   filters?: TransformFilterRule[];
+  fieldEdits?: TransformFieldEdit[];
   mapFields?: TransformFieldMapping[];
   pluckField?: string;
   sortBy?: string;
@@ -413,6 +437,147 @@ function compareSortValues(a: any, b: any): number {
   return String(a).localeCompare(String(b));
 }
 
+function escapeRegex(raw: string): string {
+  return raw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * Immutably sets a dot-separated path on an object/array, shallow-cloning along the path
+ * so cached upstream run logs are never mutated in place.
+ */
+export function setValueByPathImmutable(obj: any, path: string, value: any): any {
+  const trimmed = (path || "").trim();
+  if (!trimmed || trimmed === "." || trimmed === "$") {
+    return value;
+  }
+  const normalized = trimmed.startsWith("$.") ? trimmed.slice(2) : trimmed;
+  const parts = normalized.split(".").filter(Boolean);
+  if (parts.length === 0) return value;
+
+  function assign(cur: any, idx: number): any {
+    const key = parts[idx];
+    const isLast = idx === parts.length - 1;
+    if (Array.isArray(cur)) {
+      const arrIdx = Number.parseInt(key, 10);
+      if (Number.isNaN(arrIdx) || arrIdx < 0) return cur;
+      const copy = [...cur];
+      copy[arrIdx] = isLast ? value : assign(copy[arrIdx], idx + 1);
+      return copy;
+    }
+    const base = isPlainObject(cur) ? { ...cur } : {};
+    base[key] = isLast ? value : assign(base[key], idx + 1);
+    return base;
+  }
+
+  return assign(obj, 0);
+}
+
+/**
+ * Applies a single string edit operation to a scalar value.
+ * Non-string values (null, undefined, numbers, objects, arrays) are returned unchanged.
+ */
+export function applyStringOp(input: any, edit: TransformFieldEdit): any {
+  if (typeof input !== "string") return input;
+  const find = edit.find ?? "";
+  const repl = edit.replace ?? "";
+  const caseSensitive = Boolean(edit.caseSensitive);
+
+  switch (edit.op) {
+    case "delete": {
+      if (!find) return input;
+      if (caseSensitive) {
+        return input.split(find).join("");
+      }
+      return input.replace(new RegExp(escapeRegex(find), "gi"), "");
+    }
+    case "replace": {
+      if (!find) return input;
+      if (caseSensitive) {
+        return input.split(find).join(repl);
+      }
+      return input.replace(new RegExp(escapeRegex(find), "gi"), () => repl);
+    }
+    case "regex_replace": {
+      if (!find) return input;
+      try {
+        const re = new RegExp(find, caseSensitive ? "g" : "gi");
+        return input.replace(re, repl);
+      } catch {
+        return input;
+      }
+    }
+    case "strip_prefix": {
+      if (!find) return input;
+      const matches = caseSensitive
+        ? input.startsWith(find)
+        : input.toLowerCase().startsWith(find.toLowerCase());
+      return matches ? input.slice(find.length) : input;
+    }
+    case "strip_suffix": {
+      if (!find) return input;
+      const matches = caseSensitive
+        ? input.endsWith(find)
+        : input.toLowerCase().endsWith(find.toLowerCase());
+      return matches ? input.slice(0, input.length - find.length) : input;
+    }
+    case "trim_chars": {
+      if (!find) return input.trim();
+      let start = 0;
+      let end = input.length;
+      while (start < end && find.includes(input[start])) start++;
+      while (end > start && find.includes(input[end - 1])) end--;
+      return input.slice(start, end);
+    }
+    case "trim":
+      return input.trim();
+    case "lowercase":
+      return input.toLowerCase();
+    case "uppercase":
+      return input.toUpperCase();
+    case "prepend":
+      return `${repl || find}${input}`;
+    case "append":
+      return `${input}${repl || find}`;
+    default:
+      return input;
+  }
+}
+
+/**
+ * Sequentially applies field string edits to a single array item (object or primitive string).
+ */
+export function applyFieldEdits(item: any, edits: TransformFieldEdit[]): any {
+  if (!Array.isArray(edits) || edits.length === 0) return item;
+  let current = item;
+
+  for (const edit of edits) {
+    if (!edit || !edit.op) continue;
+    const srcPath = (edit.field || "").trim();
+    const explicitTarget = (edit.targetField || "").trim();
+    const dstPath = explicitTarget || srcPath;
+
+    if (!srcPath || srcPath === "." || srcPath === "$") {
+      const nextVal = applyStringOp(current, edit);
+      if (!dstPath || dstPath === "." || dstPath === "$") {
+        current = nextVal;
+      } else if (isPlainObject(current) || Array.isArray(current)) {
+        current = setValueByPathImmutable(current, dstPath, nextVal);
+      }
+      continue;
+    }
+
+    if (isPlainObject(current) || Array.isArray(current)) {
+      const orig = getValueByPath(current, srcPath);
+      const nextVal = applyStringOp(orig, edit);
+      if (nextVal !== orig || (explicitTarget && explicitTarget !== srcPath)) {
+        current = setValueByPathImmutable(current, dstPath, nextVal);
+      }
+    }
+  }
+
+  return current;
+}
+
 /**
  * Executes a visual data transformation configuration against any upstream step output.
  */
@@ -436,6 +601,11 @@ export function executeVisualTransform(
         );
 
   const matchedCount = result.length;
+
+  const activeFieldEdits = (config.fieldEdits || []).filter((e) => Boolean(e && e.op));
+  if (activeFieldEdits.length > 0) {
+    result = result.map((item) => applyFieldEdits(item, activeFieldEdits));
+  }
 
   const dedupePath = (config.dedupeBy || "").trim();
   if (dedupePath) {
@@ -558,6 +728,50 @@ function ruleToJsonataPredicate(rule: TransformFilterRule): string {
   }
 }
 
+function wrapFieldEditJsonata(expr: string, edit: TransformFieldEdit): string {
+  const find = edit.find ?? "";
+  const repl = edit.replace ?? "";
+  const flags = edit.caseSensitive ? "" : "i";
+  switch (edit.op) {
+    case "delete":
+      if (!find) return expr;
+      return edit.caseSensitive
+        ? `$replace($string(${expr}), ${escapeJsonataString(find)}, '')`
+        : `$replace($string(${expr}), /${escapeRegex(find).replace(/\//g, "\\/")}/i, '')`;
+    case "replace":
+      if (!find) return expr;
+      return edit.caseSensitive
+        ? `$replace($string(${expr}), ${escapeJsonataString(find)}, ${escapeJsonataString(repl)})`
+        : `$replace($string(${expr}), /${escapeRegex(find).replace(/\//g, "\\/")}/i, ${escapeJsonataString(repl)})`;
+    case "regex_replace":
+      if (!find) return expr;
+      return `$replace($string(${expr}), /${find.replace(/\//g, "\\/")}/${flags}, ${escapeJsonataString(repl)})`;
+    case "strip_prefix":
+      if (!find) return expr;
+      return `$replace($string(${expr}), /^${escapeRegex(find).replace(/\//g, "\\/")}/${flags}, '')`;
+    case "strip_suffix":
+      if (!find) return expr;
+      return `$replace($string(${expr}), /${escapeRegex(find).replace(/\//g, "\\/")}$/${flags}, '')`;
+    case "trim_chars": {
+      if (!find) return `$trim($string(${expr}))`;
+      const cls = find.replace(/[\\\-\]]/g, "\\$&").replace(/\//g, "\\/");
+      return `$replace($string(${expr}), /^[${cls}]+|[${cls}]+$/, '')`;
+    }
+    case "trim":
+      return `$trim($string(${expr}))`;
+    case "lowercase":
+      return `$lowercase($string(${expr}))`;
+    case "uppercase":
+      return `$uppercase($string(${expr}))`;
+    case "prepend":
+      return `${escapeJsonataString(repl || find)} & $string(${expr})`;
+    case "append":
+      return `$string(${expr}) & ${escapeJsonataString(repl || find)}`;
+    default:
+      return expr;
+  }
+}
+
 /**
  * Generates an equivalent JSONata expression (using `[]` array wrapping) for a visual config.
  */
@@ -570,6 +784,40 @@ export function generateEquivalentJsonata(config: VisualTransformConfig): string
     const joiner = config.filterLogic === "any" ? " or " : " and ";
     const pred = activeFilters.map(ruleToJsonataPredicate).join(joiner);
     expr = `${expr}[${pred}]`;
+  }
+
+  const activeEdits = (config.fieldEdits || []).filter((e) => Boolean(e && e.op));
+  if (activeEdits.length > 0) {
+    const primitiveEdits = activeEdits.filter((e) => {
+      const f = (e.field || "").trim();
+      return !f || f === "." || f === "$";
+    });
+    const fieldEdits = activeEdits.filter((e) => {
+      const f = (e.field || "").trim();
+      return Boolean(f && f !== "." && f !== "$");
+    });
+
+    if (primitiveEdits.length > 0) {
+      let valExpr = "$";
+      for (const e of primitiveEdits) {
+        valExpr = wrapFieldEditJsonata(valExpr, e);
+      }
+      expr = `(${expr}).(${valExpr})`;
+    }
+
+    if (fieldEdits.length > 0) {
+      const perTarget = new Map<string, string>();
+      for (const e of fieldEdits) {
+        const src = e.field.trim();
+        const dst = (e.targetField || "").trim() || src;
+        const baseExpr = perTarget.get(dst) ?? perTarget.get(src) ?? src;
+        perTarget.set(dst, wrapFieldEditJsonata(baseExpr, e));
+      }
+      const pairs = Array.from(perTarget.entries())
+        .map(([k, v]) => `"${k}": ${v}`)
+        .join(", ");
+      expr = `${expr}.$merge([$, { ${pairs} }])`;
+    }
   }
 
   const pluck = (config.pluckField || "").trim();
@@ -658,4 +906,127 @@ export function collectLoopBodyStepIds(
   }
 
   return orderedSteps.filter((s) => bodySet.has(s.id)).map((s) => s.id);
+}
+
+/**
+ * Returns all step IDs that lie downstream of `stepId` via `sourceStepIds` links.
+ * Used to prevent users from accidentally wiring a downstream step back as an upstream source.
+ */
+export function getDownstreamStepIds(
+  stepId: string,
+  steps: WorkflowStep[]
+): Set<string> {
+  const result = new Set<string>();
+  if (!stepId || !Array.isArray(steps) || steps.length === 0) return result;
+
+  const childrenMap = new Map<string, Set<string>>();
+  for (const s of steps) {
+    childrenMap.set(s.id, new Set<string>());
+  }
+  for (const s of steps) {
+    for (const parentId of s.sourceStepIds || []) {
+      if (parentId !== s.id && childrenMap.has(parentId)) {
+        childrenMap.get(parentId)!.add(s.id);
+      }
+    }
+  }
+
+  const queue: string[] = [stepId];
+  while (queue.length > 0) {
+    const cur = queue.shift()!;
+    const children = childrenMap.get(cur);
+    if (!children) continue;
+    for (const childId of children) {
+      if (childId === stepId || result.has(childId)) continue;
+      result.add(childId);
+      queue.push(childId);
+    }
+  }
+  return result;
+}
+
+/**
+ * Detects circular dependencies among workflow steps based on `sourceStepIds`.
+ * Returns an array of cycle chains, e.g. `[["step_loop", "step_delete", "step_loop"]]`.
+ */
+export function detectStepCycles(steps: WorkflowStep[]): string[][] {
+  if (!Array.isArray(steps) || steps.length === 0) return [];
+
+  const stepIds = new Set(steps.map((s) => s.id));
+  const childrenMap = new Map<string, string[]>();
+  for (const s of steps) {
+    childrenMap.set(s.id, []);
+  }
+
+  const cycles: string[][] = [];
+  const seenCycleKeys = new Set<string>();
+
+  for (const s of steps) {
+    for (const parentId of s.sourceStepIds || []) {
+      if (parentId === s.id) {
+        const key = `${s.id}->${s.id}`;
+        if (!seenCycleKeys.has(key)) {
+          seenCycleKeys.add(key);
+          cycles.push([s.id, s.id]);
+        }
+        continue;
+      }
+      if (stepIds.has(parentId)) {
+        childrenMap.get(parentId)!.push(s.id);
+      }
+    }
+  }
+
+  // 0 = unvisited, 1 = on current DFS path, 2 = completely explored
+  const state = new Map<string, number>();
+  const path: string[] = [];
+
+  function dfs(nodeId: string) {
+    state.set(nodeId, 1);
+    path.push(nodeId);
+
+    for (const nextId of childrenMap.get(nodeId) || []) {
+      const nextState = state.get(nextId) || 0;
+      if (nextState === 1) {
+        const startIdx = path.indexOf(nextId);
+        if (startIdx >= 0) {
+          const cycle = [...path.slice(startIdx), nextId];
+          const canon = [...cycle.slice(0, -1)].sort().join("|");
+          if (!seenCycleKeys.has(canon)) {
+            seenCycleKeys.add(canon);
+            cycles.push(cycle);
+          }
+        }
+      } else if (nextState === 0) {
+        dfs(nextId);
+      }
+    }
+
+    path.pop();
+    state.set(nodeId, 2);
+  }
+
+  for (const s of steps) {
+    if ((state.get(s.id) || 0) === 0) {
+      dfs(s.id);
+    }
+  }
+
+  return cycles;
+}
+
+/**
+ * Checks whether a Loop step's `loopItemsPath` erroneously references an iteration-scoped
+ * variable (`{{ item... }}`, `{{ $item... }}`, `{{ loop... }}`, `{{ $loop... }}`, or the
+ * custom `loopItemVar`), which does not exist before the loop starts.
+ */
+export function hasInvalidLoopItemsPath(rawPath?: string, itemVar = "item"): boolean {
+  const trimmed = (rawPath || "").trim();
+  if (!trimmed) return false;
+  const cleanVar = (itemVar || "item").trim() || "item";
+  const varPattern = new RegExp(
+    `\\{\\{\\s*(?:\\$?(?:item|loop)|${escapeRegex(cleanVar)})(?:\\.[^{}]*)?\\s*\\}\\}`,
+    "i"
+  );
+  return varPattern.test(trimmed);
 }

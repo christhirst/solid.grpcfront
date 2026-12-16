@@ -6,14 +6,18 @@
 import type { FormValidatorType } from "./formValidator";
 import type {
   TransformFilterRule,
+  TransformFieldEdit,
   TransformFieldMapping,
   TransformOutputMode,
+  TransformStringOpType,
 } from "./dataTransformer";
 export type {
   FormValidatorType,
   TransformFilterRule,
+  TransformFieldEdit,
   TransformFieldMapping,
   TransformOutputMode,
+  TransformStringOpType,
 };
 
 export type StepCategory = "source" | "transform" | "target";
@@ -29,29 +33,43 @@ export function isOAuthProvider(conn: any): boolean {
   return (conn.authType === "oauth" || conn.type === "oauth") && Boolean(conn.tokenUrl);
 }
 
-export function getStepCategory(type?: string, explicitCategory?: StepCategory, sourceStepIds?: string[]): StepCategory {
-  // If explicitly set, respect it (except terminal visual targets which can only be targets)
-  if (type === "table" || type === "chart" || type === "infographic") {
-    return "target";
-  }
-
-  if (explicitCategory) {
-    return explicitCategory;
-  }
-
+/**
+ * Returns true for service/network step types that can act either as a flow-starting
+ * "source" (0 upstream connections) or as an intermediate "transform" (1+ upstream connections).
+ */
+export function isDualRoleStepType(type?: string): boolean {
   switch (type) {
+    case "table":
+    case "chart":
+    case "infographic":
     case "transform":
     case "text_transform":
     case "loop":
     case "approval":
-      return "transform";
+      return false;
     default:
-      // gRPC, REST, Database can act as intermediate transforms if connected to upstream source(s)
-      if (sourceStepIds && sourceStepIds.length > 0) {
-        return "transform";
-      }
-      return "source";
+      return true;
   }
+}
+
+export function getStepCategory(type?: string, explicitCategory?: StepCategory, sourceStepIds?: string[]): StepCategory {
+  // Terminal visual sinks can only be targets
+  if (type === "table" || type === "chart" || type === "infographic") {
+    return "target";
+  }
+
+  // Pure processing/control-flow steps are always transforms
+  if (type === "transform" || type === "text_transform" || type === "loop" || type === "approval") {
+    return "transform";
+  }
+
+  // Dual-role service calls (gRPC, REST, DB, S3, AuthZ, OAuth, streams) automatically
+  // act as transforms whenever connected to one or more upstream steps — even if previously saved as "source".
+  if (sourceStepIds && sourceStepIds.length > 0) {
+    return "transform";
+  }
+
+  return explicitCategory || "source";
 }
 
 export interface StepVariable {
@@ -86,6 +104,7 @@ export interface WorkflowStep {
   transformInputPath?: string;
   transformFilterLogic?: "all" | "any";
   transformFilters?: TransformFilterRule[];
+  transformFieldEdits?: TransformFieldEdit[];
   transformMapFields?: TransformFieldMapping[];
   transformPluckField?: string;
   transformSortBy?: string;

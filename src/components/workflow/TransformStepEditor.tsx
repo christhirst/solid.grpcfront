@@ -9,10 +9,12 @@ import {
   isUnaryFilterOperator,
   mergeTransformSources,
   resolveInputArray,
+  type TransformFieldEdit,
   type TransformFieldMapping,
   type TransformFilterOperator,
   type TransformFilterRule,
   type TransformOutputMode,
+  type TransformStringOpType,
   type VisualTransformConfig,
 } from "~/lib/dataTransformer";
 import type { WorkflowStep } from "~/lib/stepCategories";
@@ -47,6 +49,37 @@ const FILTER_OPERATOR_OPTIONS: Array<{
   { value: "not_in", label: "not in list (comma separated)" },
 ];
 
+const STRING_OP_OPTIONS: Array<{
+  value: TransformStringOpType;
+  label: string;
+}> = [
+  { value: "delete", label: "Delete / Remove text" },
+  { value: "replace", label: "Find & Replace" },
+  { value: "regex_replace", label: "Regex Find & Replace" },
+  { value: "strip_prefix", label: "Remove prefix" },
+  { value: "strip_suffix", label: "Remove suffix" },
+  { value: "trim_chars", label: "Strip edge characters" },
+  { value: "trim", label: "Trim whitespace" },
+  { value: "lowercase", label: "Lowercase" },
+  { value: "uppercase", label: "Uppercase" },
+  { value: "prepend", label: "Prepend text" },
+  { value: "append", label: "Append text" },
+];
+
+const UNARY_STRING_OPS = new Set<TransformStringOpType>([
+  "trim",
+  "lowercase",
+  "uppercase",
+]);
+
+const CASE_SENSITIVE_STRING_OPS = new Set<TransformStringOpType>([
+  "delete",
+  "replace",
+  "regex_replace",
+  "strip_prefix",
+  "strip_suffix",
+]);
+
 export default function TransformStepEditor(props: TransformStepEditorProps) {
   const [showShapeOptions, setShowShapeOptions] = createSignal(false);
 
@@ -55,6 +88,7 @@ export default function TransformStepEditor(props: TransformStepEditorProps) {
     return Boolean(
       s.transformInputPath ||
         (Array.isArray(s.transformFilters) && s.transformFilters.length > 0) ||
+        (Array.isArray(s.transformFieldEdits) && s.transformFieldEdits.length > 0) ||
         (Array.isArray(s.transformMapFields) && s.transformMapFields.length > 0) ||
         s.transformPluckField ||
         s.transformSortBy ||
@@ -116,6 +150,9 @@ export default function TransformStepEditor(props: TransformStepEditorProps) {
     filterLogic: props.step.transformFilterLogic || "all",
     filters: Array.isArray(props.step.transformFilters)
       ? props.step.transformFilters
+      : [],
+    fieldEdits: Array.isArray(props.step.transformFieldEdits)
+      ? props.step.transformFieldEdits
       : [],
     mapFields: Array.isArray(props.step.transformMapFields)
       ? props.step.transformMapFields
@@ -198,6 +235,108 @@ export default function TransformStepEditor(props: TransformStepEditorProps) {
     props.onUpdate(
       "transformFilters",
       current.filter((r) => r.id !== ruleId)
+    );
+  };
+
+  const addFieldEdit = (preset?: Partial<TransformFieldEdit>) => {
+    const fields = discoveredFields();
+    const defaultField =
+      preset?.field ??
+      (fields.includes("id") ? "id" : fields[0] || "");
+    const current: TransformFieldEdit[] = Array.isArray(props.step.transformFieldEdits)
+      ? props.step.transformFieldEdits
+      : [];
+    const next: TransformFieldEdit[] = [
+      ...current,
+      {
+        id: `edt_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        field: defaultField,
+        op: preset?.op || "delete",
+        find: preset?.find ?? "",
+        replace: preset?.replace ?? "",
+        caseSensitive: preset?.caseSensitive ?? false,
+        targetField: preset?.targetField ?? "",
+      },
+    ];
+    props.onUpdateMany({
+      transformMode: "visual",
+      transformFieldEdits: next,
+    });
+  };
+
+  const addCleanRecordIdPreset = () => {
+    const fields = discoveredFields();
+    const targetField = fields.includes("id") ? "id" : fields[0] || "id";
+    const sampleItem = resolvedPreviewInput().items[0];
+    const sampleVal =
+      sampleItem && typeof sampleItem === "object"
+        ? String(sampleItem[targetField] ?? "")
+        : typeof sampleItem === "string"
+          ? sampleItem
+          : "";
+    const prefixMatch = sampleVal.match(/^([a-zA-Z0-9_]+:)/);
+    const detectedPrefix = prefixMatch ? prefixMatch[1] : "";
+    const current: TransformFieldEdit[] = Array.isArray(props.step.transformFieldEdits)
+      ? props.step.transformFieldEdits
+      : [];
+    const stamp = Date.now();
+    const next: TransformFieldEdit[] = [
+      ...current,
+      detectedPrefix
+        ? {
+            id: `edt_${stamp}_p`,
+            field: targetField,
+            op: "strip_prefix",
+            find: detectedPrefix,
+            replace: "",
+            caseSensitive: false,
+            targetField: "",
+          }
+        : {
+            id: `edt_${stamp}_p`,
+            field: targetField,
+            op: "regex_replace",
+            find: "^[^:]+:",
+            replace: "",
+            caseSensitive: false,
+            targetField: "",
+          },
+      {
+        id: `edt_${stamp}_c`,
+        field: targetField,
+        op: "trim_chars",
+        find: "`⟨⟩",
+        replace: "",
+        caseSensitive: false,
+        targetField: "",
+      },
+    ];
+    props.onUpdateMany({
+      transformMode: "visual",
+      transformFieldEdits: next,
+    });
+  };
+
+  const updateFieldEdit = (
+    editId: string,
+    patch: Partial<TransformFieldEdit>
+  ) => {
+    const current: TransformFieldEdit[] = Array.isArray(props.step.transformFieldEdits)
+      ? props.step.transformFieldEdits
+      : [];
+    props.onUpdate(
+      "transformFieldEdits",
+      current.map((e) => (e.id === editId ? { ...e, ...patch } : e))
+    );
+  };
+
+  const removeFieldEdit = (editId: string) => {
+    const current: TransformFieldEdit[] = Array.isArray(props.step.transformFieldEdits)
+      ? props.step.transformFieldEdits
+      : [];
+    props.onUpdate(
+      "transformFieldEdits",
+      current.filter((e) => e.id !== editId)
     );
   };
 
@@ -585,14 +724,272 @@ export default function TransformStepEditor(props: TransformStepEditorProps) {
           </Show>
         </div>
 
-        {/* 3. Shape, Sort, Limit & Output (Collapsible) */}
+        {/* 3. Edit / Clean Text Fields (Find & Replace / Delete) */}
+        <div class="rounded-lg border border-[#2a2a3a]/80 bg-[#0d0a15] p-3 space-y-2.5">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-2">
+              <span class="text-xs font-semibold text-purple-200">
+                3. Edit / Clean Text Fields (Find &amp; Replace / Delete)
+              </span>
+              <Show when={(props.step.transformFieldEdits || []).length > 0}>
+                <Badge variant="purple" class="text-[10px]">
+                  {(props.step.transformFieldEdits || []).length} edit{(props.step.transformFieldEdits || []).length === 1 ? "" : "s"}
+                </Badge>
+              </Show>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={addCleanRecordIdPreset}
+                class="px-2 py-1 rounded bg-[#1b152a] hover:bg-purple-500/20 border border-purple-500/30 text-[10px] font-medium text-purple-200 transition-colors"
+                title="Strip table prefix (e.g. workflow:) and surrounding backticks/brackets from ID"
+              >
+                ✨ Clean Record ID
+              </button>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                class="h-7 px-2.5 text-[11px]"
+                onClick={() => addFieldEdit({ op: "delete" })}
+              >
+                + Add Text Edit
+              </Button>
+            </div>
+          </div>
+
+          <Show
+            when={(props.step.transformFieldEdits || []).length > 0}
+            fallback={
+              <p class="text-[11px] text-[#6b6b80] italic">
+                Optional — remove prefixes (e.g. <span class="font-mono text-purple-300">workflow:</span>), strip backticks, or find &amp; replace text/regex inside any field before passing items downstream.
+              </p>
+            }
+          >
+            <div class="space-y-2">
+              <For each={props.step.transformFieldEdits || []}>
+                {(edit) => {
+                  const needsFindAndReplace = () =>
+                    edit.op === "replace" || edit.op === "regex_replace";
+                  const isUnary = () => UNARY_STRING_OPS.has(edit.op);
+                  const supportsCase = () => CASE_SENSITIVE_STRING_OPS.has(edit.op);
+                  const isPrependAppend = () =>
+                    edit.op === "prepend" || edit.op === "append";
+                  const findPlaceholder = () => {
+                    switch (edit.op) {
+                      case "delete":
+                        return "Text to delete (e.g. workflow:)";
+                      case "replace":
+                        return "Find text...";
+                      case "regex_replace":
+                        return "Regex pattern (e.g. ^workflow:|`)";
+                      case "strip_prefix":
+                        return "Prefix (e.g. workflow:)";
+                      case "strip_suffix":
+                        return "Suffix...";
+                      case "trim_chars":
+                        return "Edge chars (e.g. `⟨⟩)";
+                      default:
+                        return "Text...";
+                    }
+                  };
+
+                  return (
+                    <div class="rounded-lg bg-[#141020] p-2.5 border border-[#2a2a3a]/70 space-y-2">
+                      <div class="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                        <div class="sm:col-span-3">
+                          <input
+                            type="text"
+                            list={datalistId()}
+                            class="w-full rounded border border-[#2a2a3a] bg-[#0a0a0f] px-2.5 py-1 text-xs text-white font-mono focus:border-purple-500 focus:outline-none"
+                            placeholder="Field (e.g. id)"
+                            value={edit.field}
+                            onInput={(e) =>
+                              updateFieldEdit(edit.id, {
+                                field: e.currentTarget.value,
+                              })
+                            }
+                          />
+                        </div>
+                        <div class="sm:col-span-3">
+                          <select
+                            class="w-full rounded border border-[#2a2a3a] bg-[#0a0a0f] px-2 py-1 text-xs text-purple-200 focus:border-purple-500 focus:outline-none"
+                            value={edit.op}
+                            onChange={(e) =>
+                              updateFieldEdit(edit.id, {
+                                op: e.currentTarget.value as TransformStringOpType,
+                              })
+                            }
+                          >
+                            <For each={STRING_OP_OPTIONS}>
+                              {(opt) => (
+                                <option value={opt.value}>{opt.label}</option>
+                              )}
+                            </For>
+                          </select>
+                        </div>
+
+                        <div class={needsFindAndReplace() ? "sm:col-span-5" : "sm:col-span-5"}>
+                          <Show
+                            when={!isUnary()}
+                            fallback={
+                              <span class="block text-[10px] text-[#7a7a92] italic px-1">
+                                Applied directly to <span class="font-mono text-purple-300">{edit.field || "item"}</span>
+                              </span>
+                            }
+                          >
+                            <Show
+                              when={needsFindAndReplace()}
+                              fallback={
+                                <Show
+                                  when={isPrependAppend()}
+                                  fallback={
+                                    <div class="flex items-center gap-1.5">
+                                      <input
+                                        type="text"
+                                        class="flex-1 min-w-0 rounded border border-[#2a2a3a] bg-[#0a0a0f] px-2.5 py-1 text-xs text-white font-mono focus:border-purple-500 focus:outline-none"
+                                        placeholder={findPlaceholder()}
+                                        value={edit.find || ""}
+                                        onInput={(e) =>
+                                          updateFieldEdit(edit.id, {
+                                            find: e.currentTarget.value,
+                                          })
+                                        }
+                                      />
+                                      <Show when={supportsCase()}>
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            updateFieldEdit(edit.id, {
+                                              caseSensitive: !edit.caseSensitive,
+                                            })
+                                          }
+                                          title={
+                                            edit.caseSensitive
+                                              ? "Case-sensitive (click to ignore case)"
+                                              : "Case-insensitive (click to match exact case)"
+                                          }
+                                          class={`px-1.5 py-1 rounded border text-[10px] font-mono transition-colors ${
+                                            edit.caseSensitive
+                                              ? "bg-purple-600/30 border-purple-500 text-purple-200"
+                                              : "bg-[#0a0a0f] border-[#2a2a3a] text-[#6b6b80] hover:text-white"
+                                          }`}
+                                        >
+                                          Aa
+                                        </button>
+                                      </Show>
+                                    </div>
+                                  }
+                                >
+                                  <input
+                                    type="text"
+                                    class="w-full rounded border border-[#2a2a3a] bg-[#0a0a0f] px-2.5 py-1 text-xs text-white font-mono focus:border-purple-500 focus:outline-none"
+                                    placeholder={edit.op === "prepend" ? "Text to prepend..." : "Text to append..."}
+                                    value={edit.replace ?? edit.find ?? ""}
+                                    onInput={(e) =>
+                                      updateFieldEdit(edit.id, {
+                                        replace: e.currentTarget.value,
+                                      })
+                                    }
+                                  />
+                                </Show>
+                              }
+                            >
+                              <div class="flex items-center gap-1.5">
+                                <input
+                                  type="text"
+                                  class="flex-1 min-w-0 rounded border border-[#2a2a3a] bg-[#0a0a0f] px-2 py-1 text-xs text-white font-mono focus:border-purple-500 focus:outline-none"
+                                  placeholder={findPlaceholder()}
+                                  value={edit.find || ""}
+                                  onInput={(e) =>
+                                    updateFieldEdit(edit.id, {
+                                      find: e.currentTarget.value,
+                                    })
+                                  }
+                                />
+                                <span class="text-[#6b6b80] text-xs">→</span>
+                                <input
+                                  type="text"
+                                  class="flex-1 min-w-0 rounded border border-[#2a2a3a] bg-[#0a0a0f] px-2 py-1 text-xs text-emerald-200 font-mono focus:border-purple-500 focus:outline-none"
+                                  placeholder="Replace (blank = delete)"
+                                  value={edit.replace || ""}
+                                  onInput={(e) =>
+                                    updateFieldEdit(edit.id, {
+                                      replace: e.currentTarget.value,
+                                    })
+                                  }
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateFieldEdit(edit.id, {
+                                      caseSensitive: !edit.caseSensitive,
+                                    })
+                                  }
+                                  title={
+                                    edit.caseSensitive
+                                      ? "Case-sensitive (click to ignore case)"
+                                      : "Case-insensitive (click to match exact case)"
+                                  }
+                                  class={`px-1.5 py-1 rounded border text-[10px] font-mono transition-colors ${
+                                    edit.caseSensitive
+                                      ? "bg-purple-600/30 border-purple-500 text-purple-200"
+                                      : "bg-[#0a0a0f] border-[#2a2a3a] text-[#6b6b80] hover:text-white"
+                                  }`}
+                                >
+                                  Aa
+                                </button>
+                              </div>
+                            </Show>
+                          </Show>
+                        </div>
+
+                        <div class="sm:col-span-1 flex justify-end">
+                          <button
+                            type="button"
+                            onClick={() => removeFieldEdit(edit.id)}
+                            title="Remove text edit"
+                            class="p-1 rounded text-[#6b6b80] hover:text-rose-400 hover:bg-rose-500/10 transition-colors"
+                          >
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                              <path d="M18 6 6 18" />
+                              <path d="m6 6 12 12" />
+                            </svg>
+                          </button>
+                        </div>
+                      </div>
+
+                      <div class="flex items-center gap-2 text-[10px] text-[#7a7a92]">
+                        <span>Save result as (optional):</span>
+                        <input
+                          type="text"
+                          class="w-44 rounded border border-[#2a2a3a]/70 bg-[#0a0a0f] px-2 py-0.5 text-[10px] text-purple-200 font-mono focus:border-purple-500 focus:outline-none"
+                          placeholder={`In place (${edit.field || "item"})`}
+                          value={edit.targetField || ""}
+                          onInput={(e) =>
+                            updateFieldEdit(edit.id, {
+                              targetField: e.currentTarget.value,
+                            })
+                          }
+                        />
+                      </div>
+                    </div>
+                  );
+                }}
+              </For>
+            </div>
+          </Show>
+        </div>
+
+        {/* 4. Shape, Sort, Limit & Output (Collapsible) */}
         <div class="rounded-lg border border-[#2a2a3a]/80 bg-[#0d0a15] overflow-hidden">
           <button
             type="button"
             onClick={() => setShowShapeOptions(!showShapeOptions())}
             class="w-full px-3 py-2 flex items-center justify-between text-xs font-medium text-[#b4b4c8] hover:text-white hover:bg-[#171226] transition-colors"
           >
-            <span>3. Shape, Sort, Limit &amp; Output (Optional)</span>
+            <span>4. Shape, Sort, Limit &amp; Output (Optional)</span>
             <span class="text-[10px] text-purple-300">
               {showShapeOptions() ? "Hide ▲" : "Configure ▾"}
             </span>
