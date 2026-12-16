@@ -11,6 +11,11 @@ import { publicDashboardPath } from "~/lib/dashboard/publicUrl";
 import { GroupTagPicker } from "~/components/GroupTagPicker";
 import VoteControl from "~/components/VoteControl";
 import { compareByVotes } from "~/lib/votes";
+import {
+  createConditionalJsonFetcher,
+  notifyListChanged,
+  useAutoRefresh,
+} from "~/lib/useAutoRefresh";
 
 const formatDate = (value?: string) => {
   if (!value) return "No activity yet";
@@ -30,6 +35,13 @@ export default function Dashboards() {
   const [error, setError] = createSignal("");
   let debounceTimer: ReturnType<typeof setTimeout> | undefined;
 
+  const dashboardsCondFetcher = createConditionalJsonFetcher<DashboardSummary[]>((json) => {
+    if (!json?.success) {
+      throw new Error(json?.error || "Unable to load dashboards");
+    }
+    return Array.isArray(json.data) ? json.data : [];
+  });
+
   const [dashboards, { refetch, mutate }] = createClientResource<DashboardSummary[], string | false>(
     () => (isServer ? false : query()),
     async (q) => {
@@ -37,7 +49,9 @@ export default function Dashboards() {
       setError("");
       try {
         const params = q ? `?q=${encodeURIComponent(q)}` : "";
-        const res = await fetch(`/api/dashboards${params}`);
+        const url = `/api/dashboards${params}`;
+        const res = await fetch(url, { cache: "no-cache" });
+        dashboardsCondFetcher.seedEtag(url, res.headers.get("etag"));
         const text = await res.text();
         const json = JSON.parse(text);
         if (!res.ok || !json.success) {
@@ -53,6 +67,19 @@ export default function Dashboards() {
       }
     }
   );
+
+  useAutoRefresh({
+    onTick: async () => {
+      const q = query();
+      const url = q ? `/api/dashboards?q=${encodeURIComponent(q)}` : "/api/dashboards";
+      const res = await dashboardsCondFetcher.fetchIfChanged(url);
+      if (res.changed) {
+        mutate(res.data);
+      }
+    },
+    intervalMs: 30_000,
+    broadcastChannelKey: "dashboards",
+  });
 
   onMount(() => {
     refetch();
@@ -95,6 +122,8 @@ export default function Dashboards() {
       const res = await fetch(`/api/dashboards/${dashboardId(id)}`, { method: "DELETE" });
       const json = await res.json();
       if (json.success) {
+        dashboardsCondFetcher.clearEtag();
+        notifyListChanged("dashboards");
         refetch();
       } else {
         alert(json.error || "Failed to delete dashboard");
@@ -130,8 +159,12 @@ export default function Dashboards() {
             <Button
               variant="secondary"
               size="sm"
-              onClick={() => refetch()}
+              onClick={() => {
+                dashboardsCondFetcher.clearEtag();
+                refetch();
+              }}
               disabled={dashboards.loading}
+              title="Refresh dashboards list (auto-refreshes every 30s while visible)"
               class="justify-center"
             >
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 0 1-15.5 6.3L3 16"></path><path d="M3 21v-5h5"></path><path d="M3 12a9 9 0 0 1 15.5-6.3L21 8"></path><path d="M21 3v5h-5"></path></svg>

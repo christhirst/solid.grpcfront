@@ -37,7 +37,7 @@ import {
   type AuthzOnDeny,
   type NormalizedAuthzInput,
 } from "~/lib/authzenProto";
-import { getStepCategory, type StepCategory, type WorkflowStep, type StepVariable } from "./stepCategories";
+import { getStepCategory, isExternalStepType, type StepCategory, type WorkflowStep, type StepVariable } from "./stepCategories";
 import {
   collectLoopBodyStepIds,
   detectStepCycles,
@@ -463,6 +463,7 @@ export interface WorkflowRunLog {
   stepId: string;
   stepType?: "grpc" | "table" | "chart" | "database" | "rest" | "grpc_stream" | "rest_stream" | "surreal_live" | "transform" | "text_transform" | "loop" | "infographic" | "s3" | "authz" | "oauth_token" | "approval";
   status: "success" | "error" | "waiting_approval";
+  dryRun?: boolean;
   request: any;
   response?: any;
   error?: string;
@@ -470,6 +471,17 @@ export interface WorkflowRunLog {
   timestamp?: string;
 
   meta?: any;
+}
+
+const SENSITIVE_HEADER_KEY_RE = /^(authorization|proxy-authorization|cookie|set-cookie|x-api-key|api-key|x-auth-token|x-vault-token)$/i;
+
+export function maskSensitiveHeaders(headers?: Record<string, string>): Record<string, string> {
+  if (!headers || typeof headers !== "object") return {};
+  const masked: Record<string, string> = {};
+  for (const [k, v] of Object.entries(headers)) {
+    masked[k] = SENSITIVE_HEADER_KEY_RE.test(k.trim()) ? "[redacted]" : String(v ?? "");
+  }
+  return masked;
 }
 
 export interface WorkflowRun {
@@ -1178,12 +1190,13 @@ async function _runWorkflowBackground(
     });
   }
 
-  // Check read-workflow response cache (bypass whenever an approval gate is present or resuming)
+  // Check read-workflow response cache (bypass whenever an approval gate or dry-run step is present or resuming)
   const hasApprovalStep = (workflow.steps || []).some((s) => s.type === "approval");
+  const hasDryRunStep = (workflow.steps || []).some((s) => Boolean(s.dryRun && isExternalStepType(s.type)));
   const cacheTtl = Number((workflow as any).cacheTtlSeconds || 0);
   const isReadWorkflow = workflow.direction === "read" || (workflow.steps && workflow.steps.every(s => (s as any).direction !== "write"));
   let cacheKey: string | null = null;
-  if (!resumeState && !hasApprovalStep && cacheTtl > 0 && isReadWorkflow && cleanWfId) {
+  if (!resumeState && !hasApprovalStep && !hasDryRunStep && cacheTtl > 0 && isReadWorkflow && cleanWfId) {
     const usesUserInSteps = /\$user\b/.test(JSON.stringify(workflow.steps || []));
     const { $user: _dropUser, form: ctxForm, dashboard_form: ctxDashForm, ...otherCtxKeys } = customContext || {};
     const keyPayload: Record<string, any> = {
@@ -1492,6 +1505,7 @@ async function _runWorkflowBackground(
     const stepAuthConnIds = Array.from(
       new Set(
         executionSteps
+          .filter((s: any) => !(s.dryRun && isExternalStepType(s.type)))
           .flatMap((s: any) => [
             s.authConnectionId,
             s.type === "oauth_token" ? s.connectionId : undefined,
@@ -1599,13 +1613,58 @@ async function _runWorkflowBackground(
           },
         },
         async (): Promise<"continue" | "abort" | "pause"> => {
-          let stepAuthHeader = await getStepAuthHeader(step, db, context, tokenCache, resolveRunConnection);
-          if (!stepAuthHeader && authToken) {
-            stepAuthHeader = `Bearer ${authToken}`;
+          const isStepDryRun = Boolean(step.dryRun && isExternalStepType(step.type));
+          let stepAuthHeader: string | undefined;
+          if (!isStepDryRun) {
+            stepAuthHeader = await getStepAuthHeader(step, db, context, tokenCache, resolveRunConnection);
+            if (!stepAuthHeader && authToken) {
+              stepAuthHeader = `Bearer ${authToken}`;
+            }
+            if (!stepAuthHeader && context.access_token && step.authType === "oauth") {
+              stepAuthHeader = `Bearer ${context.access_token}`;
+            }
+          } else if (step.authConnectionId || (step.authType && step.authType !== "none") || authToken) {
+            stepAuthHeader = "[redacted]";
           }
-          if (!stepAuthHeader && context.access_token && step.authType === "oauth") {
-            stepAuthHeader = `Bearer ${context.access_token}`;
-          }
+
+          const recordDryRunResult = (
+            stepType: WorkflowRunLog["stepType"],
+            requestPreview: any,
+            targetMeta: Record<string, any>
+          ): "continue" => {
+            const dryRunResponse = {
+              __dryRun: true,
+              target: targetMeta,
+              payload: requestPreview,
+            };
+            context.steps[step.id] = {
+              request: requestPreview,
+              response: dryRunResponse,
+              dryRun: true,
+            };
+            pushStepLog({
+              stepId: step.id,
+              stepType,
+              status: "success",
+              dryRun: true,
+              request: requestPreview,
+              response: dryRunResponse,
+              latencyMs: 0,
+              meta: {
+                dryRun: true,
+                target: targetMeta,
+              },
+            });
+            emitWorkflowEvent(runId, workflow.id || "", "step_complete", {
+              stepId: step.id,
+              dryRun: true,
+              request: requestPreview,
+              response: dryRunResponse,
+              latencyMs: 0,
+              timestamp: new Date().toISOString(),
+            });
+            return "continue";
+          };
 
           emitWorkflowEvent(runId, workflow.id || "", "step_start", {
             stepId: step.id,
@@ -1757,6 +1816,16 @@ async function _runWorkflowBackground(
         ) ? step.grpcDescriptorSet : undefined;
 
         const stepCaId = step.caId ?? defaultCaId;
+        if (isStepDryRun) {
+          return recordDryRunResult("grpc_stream", requestPayload, {
+            protocol: "grpc_stream",
+            serverAddress: step.serverAddress || serverAddress || "",
+            serviceName: step.serviceName || "",
+            methodName: step.methodName || "",
+            useTls: stepCaId !== "" || !!step.useTls,
+            headers: maskSensitiveHeaders(metadata),
+          });
+        }
         const stepCaCert = await resolveCaCert(stepCaId);
         const grpcStreamTimeoutMs = Number((step as any).timeoutMs) > 0 ? Number((step as any).timeoutMs) : connTimeoutMs;
         await new Promise<void>((resolve) => {
@@ -1869,6 +1938,29 @@ async function _runWorkflowBackground(
           } catch {}
         }
 
+        if (isStepDryRun) {
+          const dryBody = step.requestBodyTemplate
+            ? (() => {
+                try {
+                  return evaluatePayload(safeJsonParseWithEscapes(step.requestBodyTemplate), context);
+                } catch {
+                  return interpolateTemplate(step.requestBodyTemplate, context);
+                }
+              })()
+            : undefined;
+          const dryReq = {
+            url: evaluatedUrl,
+            method: step.restMethod || "GET",
+            headers: maskSensitiveHeaders(streamHeaders),
+            ...(dryBody !== undefined ? { body: dryBody } : {}),
+          };
+          return recordDryRunResult("rest_stream", dryReq, {
+            protocol: "rest_stream",
+            url: evaluatedUrl,
+            method: step.restMethod || "GET",
+          });
+        }
+
         await new Promise<void>((resolve) => {
           executeHttpStreamCall(
             {
@@ -1951,6 +2043,16 @@ async function _runWorkflowBackground(
           } catch (e) {
             console.error("[WORKFLOW] Could not resolve SurrealDB connection for live step:", e);
           }
+        }
+
+        if (isStepDryRun) {
+          return recordDryRunResult("surreal_live", `LIVE SELECT * FROM ${targetTable}`, {
+            protocol: "surreal_live",
+            url: targetDbUrl || "(default SurrealDB)",
+            namespace: targetDbNs || "(default)",
+            database: targetDbName || "(default)",
+            table: targetTable,
+          });
         }
 
         const chunks: any[] = [];
@@ -2417,6 +2519,15 @@ async function _runWorkflowBackground(
             }
           }
           
+          if (isStepDryRun) {
+            return recordDryRunResult("database", queryPayload, {
+              protocol: "surrealdb",
+              url: targetDbUrl || "(default SurrealDB)",
+              namespace: targetDbNs || "(default)",
+              database: targetDbName || "(default)",
+            });
+          }
+
           // Import here to avoid circular dependency if one existed, but it's fine at top-level
           const { getCustomDb } = await import("~/lib/db");
           let ddb;
@@ -2557,6 +2668,25 @@ async function _runWorkflowBackground(
         const outputFormat: "s3_uri" | "key" | "filename" =
           rawFmt === "key" ? "key" : rawFmt === "filename" ? "filename" : "s3_uri";
 
+        if (isStepDryRun) {
+          const s3Preview = {
+            endpoint: s3Endpoint || "https://s3.amazonaws.com",
+            region: s3Region || "us-east-1",
+            bucket: s3Bucket,
+            prefix: s3Prefix || "",
+            pattern: s3Pattern || "",
+            selectedKeys,
+            outputFormat: rawFmt,
+            maxKeys: step.s3MaxKeys || 200,
+          };
+          return recordDryRunResult("s3", s3Preview, {
+            protocol: "s3",
+            endpoint: s3Preview.endpoint,
+            bucket: s3Bucket,
+            prefix: s3Prefix || "",
+          });
+        }
+
         const caCert = await resolveCaCert(s3CaId);
         const acceptInvalidCert = s3CaId === ACCEPT_ALL_CA || Boolean(s3AcceptInvalidCert);
 
@@ -2693,6 +2823,22 @@ async function _runWorkflowBackground(
         const tokenPath = step.tokenPath || targetConn?.tokenPath || "access_token";
         const caId = step.caId ?? targetConn?.caId ?? defaultCaId;
         const acceptInvalidCert = step.acceptInvalidCert ?? targetConn?.acceptInvalidCert ?? (caId === ACCEPT_ALL_CA);
+
+        if (isStepDryRun) {
+          const oauthPreview = {
+            url: tokenUrl,
+            method: tokenMethod,
+            authScheme: tokenAuthScheme,
+            grantType: tokenGrantType || "client_credentials",
+            scope: tokenScope || "",
+            tokenPath,
+          };
+          return recordDryRunResult("oauth_token", oauthPreview, {
+            protocol: "oauth_token",
+            url: tokenUrl,
+            method: tokenMethod,
+          });
+        }
 
         let finalResult: any;
         let latencyMs = 0;
@@ -2980,6 +3126,29 @@ async function _runWorkflowBackground(
             },
             context: sInput.context,
           };
+        }
+
+        if (isStepDryRun) {
+          const effectiveTarget = isGrpcProvider
+            ? {
+                protocol: provider,
+                serverAddress: targetServerAddress || "localhost:50051",
+                serviceName:
+                  step.serviceName ||
+                  (provider === "rrm_grpc"
+                    ? "rrm.v1.AuthorizationService"
+                    : "authzen.authorization.v1.AuthorizationService"),
+                methodName:
+                  step.methodName || (provider === "rrm_grpc" ? "Authorize" : "AccessEvaluation"),
+                headers: maskSensitiveHeaders(metadata),
+              }
+            : {
+                protocol: provider,
+                url: normalizeStepHttpUrl(targetRestUrl),
+                method: "POST",
+                headers: maskSensitiveHeaders(metadata),
+              };
+          return recordDryRunResult("authz", requestPayload, effectiveTarget);
         }
 
         let execSuccess = false;
@@ -3272,6 +3441,20 @@ async function _runWorkflowBackground(
           }
         }
 
+        if (isStepDryRun) {
+          const dryRestReq = {
+            url: evaluatedUrl,
+            method,
+            headers: maskSensitiveHeaders(metadata),
+            ...(hasBody && requestPayload !== undefined ? { body: requestPayload } : {}),
+          };
+          return recordDryRunResult("rest", dryRestReq, {
+            protocol: "rest",
+            url: evaluatedUrl,
+            method,
+          });
+        }
+
         let execResult;
         let latencyMs = 0;
         const startTimeMs = Date.now();
@@ -3457,6 +3640,16 @@ async function _runWorkflowBackground(
 
       // Execute gRPC call
       const stepCaId = step.caId ?? defaultCaId;
+      if (isStepDryRun) {
+        return recordDryRunResult("grpc", requestPayload, {
+          protocol: "grpc",
+          serverAddress: step.serverAddress || serverAddress || "",
+          serviceName: step.serviceName || "",
+          methodName: step.methodName || "",
+          useTls: stepCaId !== "" || !!step.useTls,
+          headers: maskSensitiveHeaders(metadata),
+        });
+      }
       const execResult = await executeGrpcCall({
         protoContent: stepProtoContent,
         descriptorSet,
@@ -3686,7 +3879,19 @@ async function _runWorkflowBackground(
         }
 
         const iterationResults: Array<any> = new Array(items.length).fill(undefined);
-        const perBodyOutputs = new Map<string, Array<{ executed: boolean; response: any; request: any; error?: string; latencyMs: number; status: "success" | "error" }>>();
+        const perBodyOutputs = new Map<
+          string,
+          Array<{
+            executed: boolean;
+            response: any;
+            request: any;
+            error?: string;
+            latencyMs: number;
+            status: "success" | "error";
+            dryRun?: boolean;
+            target?: any;
+          }>
+        >();
         for (const bStep of bodySteps) {
           perBodyOutputs.set(
             bStep.id,
@@ -3696,6 +3901,7 @@ async function _runWorkflowBackground(
               request: undefined,
               latencyMs: 0,
               status: "success" as const,
+              dryRun: false,
             }))
           );
         }
@@ -3748,6 +3954,8 @@ async function _runWorkflowBackground(
               error: stepErr,
               latencyMs: lastLog?.latencyMs || 0,
               status: stepErr ? "error" : "success",
+              dryRun: Boolean(lastLog?.dryRun || lastLog?.meta?.dryRun),
+              target: lastLog?.meta?.target,
             };
             iterStepResponses[bStep.id] = bArr[idx].response;
 
@@ -3820,10 +4028,13 @@ async function _runWorkflowBackground(
           const aggRequests = entries.map((e) => e.request);
           const bFirstErr = entries.find((e) => e.status === "error")?.error;
           const bLatency = entries.reduce((sum, e) => sum + e.latencyMs, 0);
+          const bIsDryRun = entries.length > 0 && entries.every((e) => Boolean(e.dryRun));
+          const bTarget = entries.find((e) => e.target)?.target;
 
           runContext.steps[bStep.id] = {
             request: { iterations: entries.length, payloads: aggRequests },
             response: aggResponses,
+            ...(bIsDryRun ? { dryRun: true } : {}),
             ...(bFirstErr ? { error: bFirstErr } : {}),
           };
 
@@ -3833,6 +4044,7 @@ async function _runWorkflowBackground(
             status: bFirstErr && (onError === "stop" || entries.every((e) => e.status === "error"))
               ? "error"
               : "success",
+            ...(bIsDryRun ? { dryRun: true } : {}),
             request: { iterations: entries.length, payloads: aggRequests },
             response: aggResponses,
             ...(bFirstErr ? { error: bFirstErr } : {}),
@@ -3842,6 +4054,8 @@ async function _runWorkflowBackground(
               loopStepId: loopStep.id,
               iterationCount: entries.length,
               iterations: entries,
+              ...(bIsDryRun ? { dryRun: true } : {}),
+              ...(bTarget ? { target: bTarget } : {}),
             },
           });
 

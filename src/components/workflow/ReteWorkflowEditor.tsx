@@ -1,22 +1,52 @@
-import { createSignal, onMount, onCleanup, Show, For, createEffect } from "solid-js";
+import { createSignal, createMemo, onMount, onCleanup, Show, For, createEffect } from "solid-js";
 import { isServer } from "solid-js/web";
 import { NodeEditor, GetSchemes, ClassicPreset } from "rete";
 import { AreaPlugin, AreaExtensions } from "rete-area-plugin";
 import { ConnectionPlugin, Presets as ConnectionPresets } from "rete-connection-plugin";
 import { SolidPlugin, Presets as SolidPresets, SolidArea2D } from "solid-rete-plugin";
-import { WorkflowStep, getStepCategory, isDualRoleStepType, StepCategory } from "~/lib/stepCategories";
+import { WorkflowStep, getStepCategory, isDualRoleStepType, isExternalStepType, StepCategory } from "~/lib/stepCategories";
+import { collectLoopBodyStepIds } from "~/lib/dataTransformer";
+import {
+  describeGraphEdge,
+  getStepVisualTheme,
+  summarizeStepForNode,
+  type StepVisualTheme,
+} from "~/lib/workflowGraphVisuals";
 import { buildWorkflowGraphSvg, downloadSvgString, type WorkflowSvgConnection, type WorkflowSvgNode } from "~/lib/svgExport";
 
 const dataSocket = new ClassicPreset.Socket("data");
 
+export interface ConnectedTargetBadge {
+  id: string;
+  icon: string;
+  label: string;
+  color: string;
+  dryRun?: boolean;
+}
+
+function cleanConnId(raw?: string): string {
+  return String(raw || "")
+    .replace(/^connection:/, "")
+    .replace(/[⟨⟩`]/g, "")
+    .trim();
+}
+
 export class StepNode extends ClassicPreset.Node {
-  width = 290;
-  height = 200;
+  width = 310;
+  height = 230;
   stepId: string;
   stepType: string;
   category: StepCategory;
   step: WorkflowStep;
   inputKeys: string[] = [];
+  connectionName?: string;
+  insideLoopId?: string;
+  runAfterLoopId?: string;
+  loopBodyTargets: ConnectedTargetBadge[] = [];
+  outgoingTargets: ConnectedTargetBadge[] = [];
+  lastRunStatus?: "success" | "error" | "waiting_approval" | "dry_run";
+  lastRunLatencyMs?: number;
+  lastRunPayloadCount?: number;
 
   constructor(step: WorkflowStep) {
     const cat = getStepCategory(step.type, step.category, step.sourceStepIds);
@@ -32,6 +62,94 @@ export class StepNode extends ClassicPreset.Node {
     this.setupSocketsByCategory();
   }
 
+  refreshVisualMeta(allSteps: WorkflowStep[], connectionsList?: any[], runLogs?: any[]) {
+    const connLookupId = cleanConnId(this.step.connectionId || this.step.authConnectionId);
+    if (connLookupId && Array.isArray(connectionsList)) {
+      const matched = connectionsList.find((c: any) => cleanConnId(c?.id) === connLookupId);
+      this.connectionName = matched?.name || undefined;
+    } else {
+      this.connectionName = undefined;
+    }
+
+    // Determine whether this node runs inside or after a parent Loop step
+    this.insideLoopId = undefined;
+    this.runAfterLoopId = undefined;
+    if (this.category !== "target") {
+      for (const candidate of allSteps) {
+        if (candidate?.type !== "loop" || candidate.id === this.stepId) continue;
+        if (collectLoopBodyStepIds(candidate.id, allSteps).includes(this.stepId)) {
+          this.insideLoopId = candidate.id;
+          break;
+        }
+        if (this.step.runAfterLoop && (this.step.sourceStepIds || []).includes(candidate.id)) {
+          this.runAfterLoopId = candidate.id;
+          break;
+        }
+      }
+    }
+
+    // If this node is a Loop, summarize its connected body steps
+    this.loopBodyTargets = [];
+    if (this.stepType === "loop") {
+      const bodyIds = collectLoopBodyStepIds(this.stepId, allSteps);
+      for (const bId of bodyIds) {
+        const bStep = allSteps.find((s) => s.id === bId);
+        if (!bStep) continue;
+        const t = getStepVisualTheme(bStep.type, bStep.category);
+        const detail = bStep.methodName || (bStep.type === "rest" ? bStep.restMethod || "HTTP" : "") || t.shortTag;
+        this.loopBodyTargets.push({
+          id: bStep.id,
+          icon: t.icon,
+          label: `${t.shortTag}${detail && detail !== t.shortTag ? ` · ${detail}` : ""}`,
+          color: t.accentHex,
+          dryRun: Boolean(bStep.dryRun && isExternalStepType(bStep.type)),
+        });
+      }
+    }
+
+    // Summarize direct downstream targets connected to this node
+    this.outgoingTargets = [];
+    for (const candidate of allSteps) {
+      if (candidate.id === this.stepId) continue;
+      if ((candidate.sourceStepIds || []).includes(this.stepId)) {
+        const t = getStepVisualTheme(candidate.type, candidate.category);
+        const detail =
+          candidate.methodName ||
+          (candidate.type === "rest" ? candidate.restMethod || "" : "") ||
+          (candidate.type === "s3" ? candidate.s3Bucket || "" : "");
+        this.outgoingTargets.push({
+          id: candidate.id,
+          icon: t.icon,
+          label: detail ? `${t.shortTag} · ${detail}` : t.shortTag,
+          color: t.accentHex,
+          dryRun: Boolean(candidate.dryRun && isExternalStepType(candidate.type)),
+        });
+      }
+    }
+
+    // Attach latest execution status if available
+    this.lastRunStatus = undefined;
+    this.lastRunLatencyMs = undefined;
+    this.lastRunPayloadCount = undefined;
+    if (Array.isArray(runLogs) && runLogs.length > 0) {
+      const log = runLogs.find((l: any) => l?.stepId === this.stepId);
+      if (log) {
+        this.lastRunStatus = log.dryRun || log.meta?.dryRun ? "dry_run" : log.status;
+        this.lastRunLatencyMs = typeof log.latencyMs === "number" ? log.latencyMs : undefined;
+        if (Array.isArray(log.request?.payloads)) {
+          this.lastRunPayloadCount = log.request.payloads.length;
+        }
+      }
+    }
+  }
+
+  getOutputSocketLabel(): string {
+    if (this.stepType === "loop") return "For Each Item ➔";
+    if (this.stepType === "transform" || this.stepType === "text_transform") return "Transformed Data ➔";
+    if (isExternalStepType(this.stepType)) return this.category === "source" ? "Data Output ➔" : "Response ➔";
+    return "Output ➔";
+  }
+
   setupSocketsByCategory() {
     // 1. SOURCES: Starts the flow. Dual-role service steps (gRPC/REST/DB/S3/AuthZ) also keep an
     // optional Input socket so users can connect an upstream Loop/Transform directly on the canvas.
@@ -44,13 +162,14 @@ export class StepNode extends ClassicPreset.Node {
         }
       }
       if (!this.outputs["data"]) {
-        this.addOutput("data", new ClassicPreset.Output(dataSocket, "Data Output"));
+        this.addOutput("data", new ClassicPreset.Output(dataSocket, this.getOutputSocketLabel()));
+      } else {
+        this.outputs["data"].label = this.getOutputSocketLabel();
       }
       return;
     }
 
-    // 2. TRANSFORMS & SERVICE CALLS (gRPC, HTTP, Database, JSONata):
-    // Takes inputs from upstream, performs transformation or remote service invocation, and outputs the response.
+    // 2. TRANSFORMS & SERVICE CALLS (gRPC, HTTP, Database, Loop, Data Transformer):
     if (this.category === "transform") {
       const sources = this.step.sourceStepIds || [];
       const count = Math.max(sources.length, 1);
@@ -60,15 +179,15 @@ export class StepNode extends ClassicPreset.Node {
         if (!this.inputs[key]) {
           this.addInput(key, new ClassicPreset.Input(dataSocket, label, true));
           this.inputKeys.push(key);
+        } else {
+          this.inputs[key].label = label;
         }
       }
 
-      // Transforms MUST have an output to flow response downstream to next step
       if (!this.outputs["data"]) {
-        const outLabel = this.stepType === "grpc" || this.stepType === "rest" || this.stepType === "database"
-          ? "Service Response"
-          : "Output";
-        this.addOutput("data", new ClassicPreset.Output(dataSocket, outLabel));
+        this.addOutput("data", new ClassicPreset.Output(dataSocket, this.getOutputSocketLabel()));
+      } else {
+        this.outputs["data"].label = this.getOutputSocketLabel();
       }
       return;
     }
@@ -85,8 +204,6 @@ export class StepNode extends ClassicPreset.Node {
           this.inputKeys.push(key);
         }
       }
-
-      // NO OUTPUT SOCKETS ADDED. Target is strictly terminal!
       return;
     }
   }
@@ -103,6 +220,350 @@ export class StepNode extends ClassicPreset.Node {
   }
 }
 
+function WorkflowSocket() {
+  return <div class="wf-graph-socket" title="Drag to connect steps" />;
+}
+
+function WorkflowStepNodeCard(props: { data: StepNode; emit: any }) {
+  const theme = createMemo<StepVisualTheme>(() =>
+    getStepVisualTheme(props.data.stepType, props.data.category)
+  );
+  const summary = createMemo(() =>
+    summarizeStepForNode(props.data.step, props.data.connectionName)
+  );
+  const isDryRun = () => Boolean(props.data.step?.dryRun && isExternalStepType(props.data.stepType));
+  const isLoop = () => props.data.stepType === "loop";
+  const isTransform = () => props.data.stepType === "transform" || props.data.stepType === "text_transform";
+  const inputEntries = createMemo(() => Object.entries(props.data.inputs || {}).filter(([, v]) => Boolean(v)));
+  const outputEntries = createMemo(() => Object.entries(props.data.outputs || {}).filter(([, v]) => Boolean(v)));
+
+  const roleChip = () => {
+    if (props.data.category === "target") return "TARGET";
+    if (isLoop()) return "ITERATOR";
+    if (isTransform()) return "LOGIC";
+    return props.data.category === "source" ? "SOURCE" : "STEP";
+  };
+
+  return (
+    <div
+      data-testid="node"
+      data-archetype={theme().archetype}
+      data-dry-run={isDryRun() ? "true" : "false"}
+      class={`wf-graph-node ${props.data.selected ? "selected" : ""} ${isLoop() ? "wf-graph-node--loop" : ""} ${isDryRun() ? "wf-graph-node--dryrun" : ""}`}
+      style={{
+        width: `${props.data.width || 310}px`,
+        "border-color": isDryRun() ? "#f59e0b" : theme().borderColor,
+        "--wf-accent": theme().accentHex,
+        "--wf-socket-color": isDryRun() ? "#f59e0b" : theme().socketColor,
+      }}
+    >
+      {/* Top Color Accent Bar */}
+      <div
+        class="wf-graph-node__bar"
+        style={{ background: isDryRun() ? "repeating-linear-gradient(90deg, #f59e0b 0 8px, #06b6d4 8px 16px)" : theme().accentHex }}
+      />
+
+      {/* Header Band */}
+      <div class="wf-graph-node__header" style={{ background: theme().headerBg }}>
+        <div class="flex items-center gap-1.5 min-w-0">
+          <span class="text-sm leading-none shrink-0">{theme().icon}</span>
+          <span
+            class="px-1.5 py-0.5 rounded text-[9px] font-extrabold tracking-wider uppercase shrink-0"
+            style={{ background: theme().badgeBg, color: theme().badgeText }}
+          >
+            {theme().protocolLabel}
+          </span>
+        </div>
+        <div class="flex items-center gap-1 shrink-0">
+          <Show when={isDryRun()}>
+            <span class="px-1.5 py-0.5 rounded text-[9px] font-extrabold uppercase tracking-wider bg-amber-500/25 text-amber-200 border border-amber-400/50">
+              🧪 DRY RUN
+            </span>
+          </Show>
+          <Show when={!isDryRun() && props.data.lastRunStatus}>
+            <span
+              class={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
+                props.data.lastRunStatus === "dry_run"
+                  ? "bg-amber-500/20 text-amber-200"
+                  : props.data.lastRunStatus === "success"
+                    ? "bg-emerald-500/20 text-emerald-300"
+                    : props.data.lastRunStatus === "waiting_approval"
+                      ? "bg-amber-500/20 text-amber-300"
+                      : "bg-rose-500/20 text-rose-300"
+              }`}
+              title={
+                props.data.lastRunPayloadCount !== undefined
+                  ? `${props.data.lastRunPayloadCount} payload(s)`
+                  : props.data.lastRunLatencyMs !== undefined
+                    ? `${props.data.lastRunLatencyMs}ms`
+                    : props.data.lastRunStatus
+              }
+            >
+              {props.data.lastRunStatus === "dry_run"
+                ? "🧪"
+                : props.data.lastRunStatus === "success"
+                  ? "✓"
+                  : props.data.lastRunStatus === "waiting_approval"
+                    ? "⏳"
+                    : "✗"}
+            </span>
+          </Show>
+          <span class="px-1.5 py-0.5 rounded text-[9px] font-semibold bg-white/5 text-[#9ca3af] border border-white/10">
+            {roleChip()}
+          </span>
+        </div>
+      </div>
+
+      {/* Inside-Loop Ribbon */}
+      <Show when={props.data.insideLoopId}>
+        <div class="px-3 py-1 bg-amber-500/15 border-b border-amber-500/30 flex items-center gap-1.5 text-[10px] font-semibold text-amber-200">
+          <span>🔁</span>
+          <span class="truncate">Runs inside Loop ({props.data.insideLoopId})</span>
+        </div>
+      </Show>
+      <Show when={!props.data.insideLoopId && props.data.runAfterLoopId}>
+        <div class="px-3 py-1 bg-emerald-500/12 border-b border-emerald-500/25 flex items-center gap-1.5 text-[10px] font-semibold text-emerald-200">
+          <span>⏭</span>
+          <span class="truncate">Runs once after Loop ({props.data.runAfterLoopId})</span>
+        </div>
+      </Show>
+
+      {/* Main Content */}
+      <div class="px-3 py-2.5 space-y-2">
+        <div class="min-w-0">
+          <div class="text-[10px] font-mono text-[#8b8b9e] truncate">{props.data.stepId}</div>
+          <div class="text-xs font-bold text-white truncate mt-0.5" title={summary().headline}>
+            {summary().headline}
+          </div>
+          <Show when={summary().subtitle}>
+            <div class="text-[10px] text-[#9ca3af] truncate mt-0.5">{summary().subtitle}</div>
+          </Show>
+        </div>
+
+        <Show when={summary().pills.length > 0}>
+          <div class="flex flex-wrap gap-1">
+            <For each={summary().pills}>
+              {(pill) => (
+                <span class="px-1.5 py-0.5 rounded bg-white/5 border border-white/10 text-[9.5px] font-mono text-[#cbd5e1]">
+                  {pill}
+                </span>
+              )}
+            </For>
+          </div>
+        </Show>
+
+        {/* Loop Body Preview Box */}
+        <Show when={isLoop()}>
+          <div class="rounded-lg border border-dashed border-amber-500/45 bg-amber-950/25 px-2 py-1.5 space-y-1">
+            <div class="text-[9px] font-bold uppercase tracking-wider text-amber-300 flex items-center justify-between">
+              <span>🔁 Loop Body Steps</span>
+              <span>{props.data.loopBodyTargets.length}</span>
+            </div>
+            <Show
+              when={props.data.loopBodyTargets.length > 0}
+              fallback={
+                <div class="text-[9.5px] italic text-amber-200/70">
+                  Connect output to a gRPC / HTTP / DB step
+                </div>
+              }
+            >
+              <div class="flex flex-wrap gap-1">
+                <For each={props.data.loopBodyTargets}>
+                  {(bt) => (
+                    <span
+                      class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9.5px] font-semibold border"
+                      style={{
+                        "border-color": `${bt.color}66`,
+                        background: `${bt.color}1f`,
+                        color: "#f8fafc",
+                      }}
+                    >
+                      <span>{bt.icon}</span>
+                      <span class="truncate max-w-[140px]">{bt.label}</span>
+                      <Show when={bt.dryRun}>
+                        <span class="text-amber-300">🧪</span>
+                      </Show>
+                    </span>
+                  )}
+                </For>
+              </div>
+            </Show>
+          </div>
+        </Show>
+      </div>
+
+      {/* Sockets Area */}
+      <div class="wf-graph-node__sockets px-3 py-2 border-t border-white/10 flex items-center justify-between gap-2">
+        <div class="flex flex-col gap-1.5 min-w-0">
+          <For each={inputEntries()}>
+            {([key, input]) => (
+              <div class="wf-graph-port wf-graph-port--in" data-testid={`input-${key}`}>
+                <SolidPresets.classic.RefSocket
+                  name="input-socket"
+                  side="input"
+                  socketKey={key}
+                  nodeId={props.data.id}
+                  emit={props.emit}
+                  payload={input!.socket}
+                />
+                <span class="text-[10px] font-semibold text-[#9ca3af] truncate">{input!.label || "Input"}</span>
+              </div>
+            )}
+          </For>
+        </div>
+        <div class="flex flex-col items-end gap-1.5 min-w-0">
+          <For each={outputEntries()}>
+            {([key, output]) => (
+              <div class="wf-graph-port wf-graph-port--out" data-testid={`output-${key}`}>
+                <span class="text-[10px] font-semibold text-[#cbd5e1] truncate">{output!.label || "Output"}</span>
+                <SolidPresets.classic.RefSocket
+                  name="output-socket"
+                  side="output"
+                  socketKey={key}
+                  nodeId={props.data.id}
+                  emit={props.emit}
+                  payload={output!.socket}
+                />
+              </div>
+            )}
+          </For>
+        </div>
+      </div>
+
+      {/* Connected-To Protocol Footer */}
+      <Show when={props.data.outgoingTargets.length > 0 && !isLoop()}>
+        <div class="px-3 py-1.5 border-t border-white/10 bg-black/25 flex flex-wrap items-center gap-1 rounded-b-[14px]">
+          <span class="text-[9px] uppercase tracking-wider text-[#6b7280] font-semibold mr-0.5">To:</span>
+          <For each={props.data.outgoingTargets}>
+            {(tgt) => (
+              <span
+                class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-semibold border"
+                style={{
+                  "border-color": `${tgt.color}55`,
+                  background: `${tgt.color}1c`,
+                  color: "#e2e8f0",
+                }}
+                title={`Connected to ${tgt.id}`}
+              >
+                <span>{tgt.icon}</span>
+                <span class="truncate max-w-[130px]">{tgt.label}</span>
+                <Show when={tgt.dryRun}>
+                  <span class="text-amber-300">🧪</span>
+                </Show>
+              </span>
+            )}
+          </For>
+        </div>
+      </Show>
+    </div>
+  );
+}
+
+function createWorkflowConnectionEdge(getNodeById: (id: string) => StepNode | undefined) {
+  return function WorkflowConnectionEdge(props: { data: ClassicPreset.Connection<StepNode, StepNode> }) {
+    const connCtx = SolidPresets.classic.useConnection();
+    const edgeDesc = createMemo(() => {
+      const srcNode = getNodeById(props.data.source);
+      const tgtNode = getNodeById(props.data.target);
+      return describeGraphEdge(srcNode?.step, tgtNode?.step);
+    });
+    const midpoint = createMemo(() => {
+      const s = connCtx.start?.();
+      const e = connCtx.end?.();
+      if (!s || !e) return null;
+      return { x: (s.x + e.x) / 2, y: (s.y + e.y) / 2 };
+    });
+    const markerId = () => `wf-arrow-${String(props.data.id || "c").replace(/[^a-zA-Z0-9_-]/g, "_")}`;
+    const pillWidth = createMemo(() => {
+      const len = edgeDesc().label.length;
+      return Math.max(74, Math.min(200, len * 6.6 + 20));
+    });
+
+    return (
+      <Show when={connCtx.path?.()}>
+        <svg
+          class={`wf-graph-connection ${edgeDesc().isLoopEdge ? "wf-graph-connection--loop" : ""} ${edgeDesc().isDryRunTarget ? "wf-graph-connection--dryrun" : ""}`}
+          data-testid="connection"
+          style={{
+            overflow: "visible",
+            position: "absolute",
+            "pointer-events": "none",
+            width: "9999px",
+            height: "9999px",
+          }}
+        >
+          <defs>
+            <marker
+              id={markerId()}
+              viewBox="0 0 10 10"
+              refX="8"
+              refY="5"
+              markerWidth="6"
+              markerHeight="6"
+              orient="auto-start-reverse"
+            >
+              <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill={edgeDesc().color} />
+            </marker>
+          </defs>
+          {/* Wide invisible hover target */}
+          <path
+            d={connCtx.path()}
+            fill="none"
+            stroke="transparent"
+            stroke-width="14"
+            style={{ "pointer-events": "stroke" }}
+          />
+          {/* Visible styled edge */}
+          <path
+            class="wf-edge-path"
+            d={connCtx.path()}
+            fill="none"
+            stroke={edgeDesc().color}
+            stroke-width={edgeDesc().isLoopEdge ? "3.5" : "3"}
+            stroke-linecap="round"
+            stroke-dasharray={edgeDesc().dashed ? "9 5" : undefined}
+            marker-end={`url(#${markerId()})`}
+            style={{ "pointer-events": "stroke" }}
+          />
+          {/* Midpoint protocol / loop label pill */}
+          <Show when={edgeDesc().label ? midpoint() : null}>
+            {(mid) => (
+              <g
+                class="wf-edge-pill"
+                transform={`translate(${mid().x}, ${mid().y})`}
+                style={{ "pointer-events": "none" }}
+              >
+                <rect
+                  x={-pillWidth() / 2}
+                  y={-11}
+                  width={pillWidth()}
+                  height={22}
+                  rx={11}
+                  fill="#0e0e18"
+                  fill-opacity="0.94"
+                  stroke={edgeDesc().color}
+                  stroke-width="1.25"
+                />
+                <text
+                  x="0"
+                  y="3.5"
+                  text-anchor="middle"
+                  fill="#f8fafc"
+                  font-size="10"
+                  font-weight="700"
+                  font-family="Inter, system-ui, sans-serif"
+                >
+                  {edgeDesc().label}
+                </text>
+              </g>
+            )}
+          </Show>
+        </svg>
+      </Show>
+    );
+  };
+}
+
 type Schemes = GetSchemes<
   StepNode,
   ClassicPreset.Connection<StepNode, StepNode>
@@ -112,6 +573,8 @@ type AreaExtra = SolidArea2D<Schemes>;
 export interface ReteWorkflowEditorProps {
   steps: WorkflowStep[];
   graph?: { nodes?: any[]; connections?: any[]; position?: [number, number]; zoom?: number };
+  connections?: any[];
+  runLogs?: any[];
   onStepsChange: (steps: WorkflowStep[]) => void;
   onGraphChange?: (graph: any) => void;
   onSelectStep?: (stepId: string) => void;
@@ -364,16 +827,20 @@ export default function ReteWorkflowEditor(props: ReteWorkflowEditorProps) {
         let node = nodeByStepId.get(step.id);
         if (!node) {
           node = new StepNode(step);
+          node.refreshVisualMeta(stepsList, props.connections, props.runLogs);
           await editor.addNode(node);
           nodeByStepId.set(step.id, node);
           const cat = node.category;
-          const posX = cat === "source" ? 80 : cat === "transform" ? 440 : 800;
-          const posY = 80 + i * 220;
+          const posX = cat === "source" ? 80 : cat === "transform" ? 460 : 840;
+          const posY = 80 + i * 250;
           await area.translate(node.id, { x: posX, y: posY });
         } else {
-          node.step = step;
+          node.step = { ...step };
+          node.stepType = step.type || "grpc";
           node.category = getStepCategory(step.type, step.category, step.sourceStepIds);
           node.setupSocketsByCategory();
+          node.refreshVisualMeta(stepsList, props.connections, props.runLogs);
+          await area.update("node", node.id);
         }
       }
 
@@ -434,6 +901,8 @@ export default function ReteWorkflowEditor(props: ReteWorkflowEditorProps) {
           const key = `${srcNode.id}->${tgtNode.id}`;
           if (!desiredConnKeys.has(key)) {
             await editor.removeConnection(conn.id);
+          } else {
+            await area.update("connection", conn.id);
           }
         }
       }
@@ -464,8 +933,17 @@ export default function ReteWorkflowEditor(props: ReteWorkflowEditorProps) {
     const connection = new ConnectionPlugin<any, AreaExtra>();
     const render = new SolidPlugin<Schemes, AreaExtra>();
 
-    // Configure presets
-    render.addPreset(SolidPresets.classic.setup() as any);
+    // Configure custom visual presets for distinct Loop, Transform, External, and Target nodes/edges
+    const CustomConnectionEdge = createWorkflowConnectionEdge((id) => editor?.getNode(id));
+    render.addPreset(
+      SolidPresets.classic.setup({
+        customize: {
+          node: () => WorkflowStepNodeCard,
+          connection: () => CustomConnectionEdge,
+          socket: () => WorkflowSocket,
+        },
+      }) as any
+    );
     connection.addPreset(ConnectionPresets.classic.setup() as any);
 
     editor.use(area);
@@ -534,16 +1012,35 @@ export default function ReteWorkflowEditor(props: ReteWorkflowEditorProps) {
     }
   };
 
-  // Deep reactive effect: Synchronize Rete graph whenever step topology changes
+  // Deep reactive effect: Synchronize Rete graph whenever step topology or visual config changes
   let lastTrackKey = "";
   createEffect(() => {
     const stepsSnapshot = (props.steps || []).map(s => ({
       id: s.id,
       type: s.type,
-      category: s.category || getStepCategory(s.type, s.category, s.sourceStepIds),
+      category: getStepCategory(s.type, s.category, s.sourceStepIds),
+      direction: s.direction || "",
+      dryRun: Boolean(s.dryRun),
+      runAfterLoop: Boolean(s.runAfterLoop),
       sourceStepIds: [...(s.sourceStepIds || [])],
+      serviceName: s.serviceName || "",
+      methodName: s.methodName || "",
+      restMethod: s.restMethod || "",
+      restUrl: s.restUrl || "",
+      s3Bucket: s.s3Bucket || "",
+      connectionId: s.connectionId || "",
+      transformMode: s.transformMode || "",
+      filterCount: (s.transformFilters || []).length,
+      editCount: (s.transformFieldEdits || []).length,
+      mapCount: (s.transformMapFields || []).length,
+      limit: s.transformLimit ?? null,
+      loopItemVar: s.loopItemVar || "",
+      loopItemsPath: s.loopItemsPath || "",
+      loopMaxIterations: s.loopMaxIterations ?? null,
     }));
-    const trackKey = JSON.stringify(stepsSnapshot);
+    const connKey = (props.connections || []).map((c: any) => `${c?.id}:${c?.name}`).join(",");
+    const logKey = (props.runLogs || []).map((l: any) => `${l?.stepId}:${l?.status}:${Boolean(l?.dryRun || l?.meta?.dryRun)}`).join(",");
+    const trackKey = `${JSON.stringify(stepsSnapshot)}|${connKey}|${logKey}`;
 
     if (editor && area && trackKey && trackKey !== lastTrackKey) {
       lastTrackKey = trackKey;
@@ -747,8 +1244,8 @@ export default function ReteWorkflowEditor(props: ReteWorkflowEditorProps) {
 
       // Barycenter vertical ordering to minimize edge crossings
       const rowPos = new Map<string, number>();
-      const LAYER_X_SPACING = 290 + 160; // node width (290) + gap (160)
-      const NODE_Y_SPACING = 200 + 80;   // node height (200) + gap (80)
+      const LAYER_X_SPACING = 310 + 180; // node width (310) + gap for edge badges (180)
+      const NODE_Y_SPACING = 230 + 80;   // node height (230) + gap (80)
       const START_X = 80;
       const START_Y = 80;
 
@@ -798,18 +1295,9 @@ export default function ReteWorkflowEditor(props: ReteWorkflowEditorProps) {
       const nodes = editor.getNodes();
       svgNodes = nodes.map((node, idx) => {
         const view = area?.nodeViews.get(node.id);
-        const pos = view?.position || { x: idx * 360, y: 120 };
-        const subtitle =
-          node.step.serviceName ||
-          node.step.restUrl ||
-          node.step.s3Bucket ||
-          node.step.chartType ||
-          node.step.infographicTemplate ||
-          (node.stepType === "loop" ? node.step.loopItemsPath || "For Each Item" : "") ||
-          (node.stepType === "transform" && (node.step.transformFilters || []).length > 0
-            ? `${(node.step.transformFilters || []).length} filter(s)`
-            : "") ||
-          "";
+        const pos = view?.position || { x: idx * 380, y: 120 };
+        const theme = getStepVisualTheme(node.stepType, node.category);
+        const summary = summarizeStepForNode(node.step, node.connectionName);
         return {
           id: node.id,
           stepId: node.stepId,
@@ -818,9 +1306,14 @@ export default function ReteWorkflowEditor(props: ReteWorkflowEditorProps) {
           direction: node.step.direction,
           x: pos.x,
           y: pos.y,
-          width: node.width || 290,
-          height: node.height || 160,
-          subtitle,
+          width: node.width || 310,
+          height: node.height || 180,
+          subtitle: summary.headline || summary.subtitle,
+          accentHex: theme.accentHex,
+          protocolLabel: `${theme.icon} ${theme.protocolLabel}`,
+          dryRun: Boolean(node.step.dryRun && isExternalStepType(node.stepType)),
+          insideLoop: Boolean(node.insideLoopId),
+          pills: summary.pills,
         };
       });
       svgConnections = editor
@@ -828,24 +1321,49 @@ export default function ReteWorkflowEditor(props: ReteWorkflowEditorProps) {
         .map((c) => {
           const src = editor?.getNode(c.source);
           const dst = editor?.getNode(c.target);
-          return src && dst ? { fromNodeId: src.id, toNodeId: dst.id } : null;
+          if (!src || !dst) return null;
+          const desc = describeGraphEdge(src.step, dst.step);
+          return {
+            fromNodeId: src.id,
+            toNodeId: dst.id,
+            color: desc.color,
+            label: desc.label,
+            dashed: desc.dashed,
+          };
         })
         .filter(Boolean) as WorkflowSvgConnection[];
     } else {
       const stepsList = props.steps || [];
-      svgNodes = stepsList.map((s, idx) => ({
-        id: s.id,
-        stepId: s.id,
-        type: s.type || "grpc",
-        category: getStepCategory(s.type, s.category, s.sourceStepIds),
-        direction: s.direction,
-        x: (idx % 3) * 360 + 60,
-        y: Math.floor(idx / 3) * 220 + 80,
-        subtitle: s.serviceName || s.restUrl || s.s3Bucket || "",
-      }));
+      svgNodes = stepsList.map((s, idx) => {
+        const cat = getStepCategory(s.type, s.category, s.sourceStepIds);
+        const theme = getStepVisualTheme(s.type, cat);
+        const summary = summarizeStepForNode(s);
+        return {
+          id: s.id,
+          stepId: s.id,
+          type: s.type || "grpc",
+          category: cat,
+          direction: s.direction,
+          x: (idx % 3) * 380 + 60,
+          y: Math.floor(idx / 3) * 240 + 80,
+          subtitle: summary.headline || summary.subtitle,
+          accentHex: theme.accentHex,
+          protocolLabel: `${theme.icon} ${theme.protocolLabel}`,
+          dryRun: Boolean(s.dryRun && isExternalStepType(s.type)),
+          pills: summary.pills,
+        };
+      });
+      const stepMap = new Map(stepsList.map((s) => [s.id, s]));
       for (const s of stepsList) {
         for (const srcId of s.sourceStepIds || []) {
-          svgConnections.push({ fromNodeId: srcId, toNodeId: s.id });
+          const desc = describeGraphEdge(stepMap.get(srcId), s);
+          svgConnections.push({
+            fromNodeId: srcId,
+            toNodeId: s.id,
+            color: desc.color,
+            label: desc.label,
+            dashed: desc.dashed,
+          });
         }
       }
     }
@@ -1074,17 +1592,22 @@ export default function ReteWorkflowEditor(props: ReteWorkflowEditorProps) {
         }}
       />
 
-      {/* Bottom Category Pipeline Architecture Banner */}
-      <div class="absolute bottom-3 left-4 right-4 z-10 flex items-center justify-between pointer-events-none text-[11px] text-[#5b5b6e]">
-        <div class="flex items-center gap-3 bg-[#0a0a0f]/90 backdrop-blur px-3 py-1.5 rounded-lg border border-[#2a2a3a]/50">
-          <span class="text-blue-400 font-bold">📥 Source (Start)</span>
-          <span>➔</span>
-          <span class="text-purple-400 font-bold">🔀 Transform (Processing & Service Calls)</span>
-          <span>➔</span>
-          <span class="text-emerald-400 font-bold">🎯 Target (Terminal Sink)</span>
+      {/* Bottom Protocol & Archetype Legend Banner */}
+      <div class="absolute bottom-3 left-4 right-4 z-10 flex flex-wrap items-center justify-between gap-2 pointer-events-none text-[10.5px] text-[#8b8b9e]">
+        <div class="flex flex-wrap items-center gap-2.5 bg-[#0a0a0f]/92 backdrop-blur px-3 py-1.5 rounded-lg border border-[#2a2a3a]/60">
+          <span class="text-blue-400 font-bold">⚡ gRPC</span>
+          <span class="text-cyan-400 font-bold">🌐 HTTP</span>
+          <span class="text-teal-400 font-bold">🗄️ SurrealDB</span>
+          <span class="text-orange-400 font-bold">🪣 S3</span>
+          <span class="text-[#3a3a4e]">|</span>
+          <span class="text-purple-400 font-bold">🔀 Transform</span>
+          <span class="text-amber-400 font-bold">🔁 Loop</span>
+          <span class="text-emerald-400 font-bold">🎯 Target</span>
+          <span class="text-[#3a3a4e]">|</span>
+          <span class="text-amber-300 font-bold">🧪 Dry Run</span>
         </div>
-        <div class="hidden sm:block bg-[#0a0a0f]/90 backdrop-blur px-3 py-1.5 rounded-lg border border-[#2a2a3a]/50 text-slate-400">
-          Sources start flows • Transforms process and call remote services • Targets render outputs
+        <div class="hidden xl:block bg-[#0a0a0f]/92 backdrop-blur px-3 py-1.5 rounded-lg border border-[#2a2a3a]/60 text-slate-400">
+          Edges show destination protocol &amp; loop iteration flow
         </div>
       </div>
     </div>

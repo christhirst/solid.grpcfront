@@ -11,6 +11,7 @@ import {
 } from "~/lib/groupAuth";
 import { readJsonBody } from "~/lib/requestUtils";
 import { attachVoteSummaries } from "~/lib/votes";
+import { computeWorkflowListEtag, isEtagMatch } from "~/lib/listFingerprint";
 
 export async function GET(event: APIEvent) {
   try {
@@ -27,6 +28,17 @@ export async function GET(event: APIEvent) {
     }
     const url = new URL(event.request.url);
     const q = url.searchParams.get("q")?.trim() || "";
+
+    const etag = await computeWorkflowListEtag(db, ctx, q);
+    if (isEtagMatch(event.request, etag)) {
+      return new Response(null, {
+        status: 304,
+        headers: {
+          ETag: etag,
+          "Cache-Control": "no-cache",
+        },
+      });
+    }
 
     let workflows: any[] = [];
     try {
@@ -74,7 +86,11 @@ export async function GET(event: APIEvent) {
     }
 
     return new Response(JSON.stringify({ success: true, data: workflows }), {
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        ETag: etag,
+        "Cache-Control": "no-cache",
+      },
     });
   } catch (err: any) {
     return new Response(JSON.stringify({ success: false, error: err.message }), {

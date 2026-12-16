@@ -1,6 +1,7 @@
-import { getStepCategory, isDualRoleStepType, type StepCategory, type StepVariable, isOAuthProvider } from "~/lib/stepCategories";
+import { getStepCategory, isDualRoleStepType, isExternalStepType, type StepCategory, type StepVariable, isOAuthProvider } from "~/lib/stepCategories";
 import { collectLoopBodyStepIds, extractItemFields, getDownstreamStepIds, resolveInputArray } from "~/lib/dataTransformer";
 import { setWorkflowNavActions } from "~/lib/workflowHeaderActions";
+import { notifyListChanged } from "~/lib/useAutoRefresh";
 import { clientOnly } from "@solidjs/start";
 import GrpcMethodPicker, { type ReflectionResult } from "~/components/workflow/GrpcMethodPicker";
 import S3FilePicker from "~/components/workflow/S3FilePicker";
@@ -620,6 +621,7 @@ export default function WorkflowBuilder() {
         const isRestStep = s.type === "rest" || s.type === "rest_stream";
         return {
           ...s,
+          dryRun: false,
           category: cat,
           sourceStepIds: sources,
           ...(isRestStep ? {
@@ -658,7 +660,7 @@ export default function WorkflowBuilder() {
     }
   });
 
-  const buildWorkflowPayload = (includeId = true) => {
+  const buildWorkflowPayload = (includeId = true, preserveDryRun = false) => {
     const currentIsNew = isNew();
     return {
       id: includeId && !currentIsNew ? `workflow:${params.id}` : undefined,
@@ -671,11 +673,15 @@ export default function WorkflowBuilder() {
       schedule: schedule(),
       connectionId: connectionId() || undefined,
       graph: graphData() || workflow()?.graph || undefined,
-      steps: steps.map(s => ({
-        ...s,
-        type: s.type || "grpc",
-        columns: Array.isArray(s.columns) ? s.columns.filter((c: string) => typeof c === "string" && c.trim().length > 0) : s.columns,
-      })),
+      steps: steps.map(s => {
+        const { dryRun: rawDryRun, ...restStep } = s;
+        return {
+          ...restStep,
+          ...(preserveDryRun && rawDryRun && isExternalStepType(s.type) ? { dryRun: true } : {}),
+          type: s.type || "grpc",
+          columns: Array.isArray(s.columns) ? s.columns.filter((c: string) => typeof c === "string" && c.trim().length > 0) : s.columns,
+        };
+      }),
     };
   };
 
@@ -706,6 +712,7 @@ export default function WorkflowBuilder() {
           __fromSave: true,
         }));
         window.dispatchEvent(new CustomEvent("user-groups-changed", { detail: { source: "workflow-save" } }));
+        notifyListChanged("workflows");
         const rawSavedId = String(json.data?.id || params.id || "");
         const cleanId = rawSavedId.includes(":")
           ? rawSavedId.split(":").slice(1).join(":").replace(/[⟨⟩]/g, "")
@@ -772,6 +779,7 @@ export default function WorkflowBuilder() {
       const json = await res.json();
       if (json.success && json.data) {
         window.dispatchEvent(new CustomEvent("user-groups-changed", { detail: { source: "workflow-save" } }));
+        notifyListChanged("workflows");
         const rawSavedId = String(json.data?.id || "");
         const cleanId = rawSavedId.includes(":")
           ? rawSavedId.split(":").slice(1).join(":").replace(/[⟨⟩]/g, "")
@@ -1008,8 +1016,15 @@ export default function WorkflowBuilder() {
         return;
       }
 
-      // 2. Trigger run
-      const res = await fetch(`/api/workflows/${targetId}/run`, { method: "POST" });
+      // 2. Trigger run (honor any active session Dry Run toggles via workflowDraft without persisting dryRun)
+      const hasActiveDryRun = steps.some((s) => Boolean(s.dryRun && isExternalStepType(s.type)));
+      const res = hasActiveDryRun
+        ? await fetch(`/api/workflows/${targetId}/run`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ workflowDraft: buildWorkflowPayload(false, true) }),
+          })
+        : await fetch(`/api/workflows/${targetId}/run`, { method: "POST" });
       const json = await res.json();
 
       if (json.success) {
@@ -1036,7 +1051,7 @@ export default function WorkflowBuilder() {
       const res = await fetch(`/api/workflows/${targetId}/run`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ workflowDraft: buildWorkflowPayload(false) }),
+        body: JSON.stringify({ workflowDraft: buildWorkflowPayload(false, true) }),
       });
       const json = await res.json();
 
@@ -1456,6 +1471,7 @@ export default function WorkflowBuilder() {
             {(() => {
               const authError = (runData()?.logs || []).find((l: any) => l.stepId === "auth" && l.status === "error");
               const stepErrors = (runData()?.logs || []).filter((l: any) => l.stepId !== "auth" && l.status === "error" && l.error);
+              const dryRunSteps = (runData()?.logs || []).filter((l: any) => Boolean(l.dryRun || l.meta?.dryRun));
               return (
                 <div class={`card p-4 flex flex-col gap-3 border ${
                   runData().status === "completed" 
@@ -1516,6 +1532,11 @@ export default function WorkflowBuilder() {
                       <Show when={runData().endTime}>
                         <span class="text-[10px] text-[#5b5b6e]">
                           (Finished in {Math.max(0, new Date(runData().endTime!).getTime() - new Date(runData().startTime).getTime())}ms)
+                        </span>
+                      </Show>
+                      <Show when={dryRunSteps.length > 0}>
+                        <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-200 border border-amber-500/40">
+                          🧪 Dry Run: {dryRunSteps.length} step{dryRunSteps.length === 1 ? "" : "s"} previewed (not sent)
                         </span>
                       </Show>
                     </div>
@@ -1682,6 +1703,8 @@ export default function WorkflowBuilder() {
               <ReteWorkflowEditor
                 steps={steps}
                 graph={graphData() || workflow()?.graph}
+                connections={connections() || []}
+                runLogs={runData()?.logs || []}
                 onStepsChange={syncStepsFromGraph}
                 onGraphChange={(g) => setGraphData(g)}
                 onSelectStep={(stepId) => setSelectedStepId(stepId)}
@@ -1718,6 +1741,46 @@ export default function WorkflowBuilder() {
                   return collectFieldNames(currentLog.response);
                 });
                 const [copiedField, setCopiedField] = createSignal<string | null>(null);
+                const [copiedDryPayload, setCopiedDryPayload] = createSignal(false);
+                const isDryRunStep = createMemo(() => Boolean(step.dryRun && isExternalStepType(step.type)));
+                const isDryRunView = createMemo(
+                  () => isDryRunStep() || Boolean(log()?.dryRun || log()?.meta?.dryRun)
+                );
+                const dryRunPayloadText = createMemo(() => {
+                  const currentLog = log();
+                  if (!currentLog) return "";
+                  const req = currentLog.request;
+                  if (req && typeof req === "object" && Array.isArray(req.payloads)) {
+                    return JSON.stringify(req.payloads, null, 2);
+                  }
+                  return typeof req === "string" ? req : JSON.stringify(req, null, 2);
+                });
+                const dryRunTargetSummary = createMemo(() => {
+                  const target = log()?.meta?.target;
+                  if (!target || typeof target !== "object") return "";
+                  if (target.serviceName || target.methodName) {
+                    const svc = String(target.serviceName || "").split(".").pop();
+                    const rpc = [svc, target.methodName].filter(Boolean).join(".");
+                    return `⚡ ${rpc || "gRPC"}${target.serverAddress ? ` @ ${target.serverAddress}` : ""}`;
+                  }
+                  if (target.url && target.method) {
+                    return `🌐 ${target.method} ${target.url}`;
+                  }
+                  if (target.protocol === "surrealdb" || target.protocol === "surreal_live") {
+                    return `🗄️ ${target.namespace || "ns"}/${target.database || "db"}${target.url ? ` @ ${target.url}` : ""}`;
+                  }
+                  if (target.protocol === "s3") {
+                    return `🪣 ${target.bucket || "(bucket)"}${target.prefix ? `/${target.prefix}` : ""}`;
+                  }
+                  return String(target.protocol || "");
+                });
+                const copyDryRunPayload = () => {
+                  const text = dryRunPayloadText();
+                  if (!text || isServer || !navigator?.clipboard?.writeText) return;
+                  navigator.clipboard.writeText(text).catch(() => {});
+                  setCopiedDryPayload(true);
+                  setTimeout(() => setCopiedDryPayload(false), 1800);
+                };
                 const copyFieldVar = (fieldPath: string) => {
                   const text = `{{ steps.${step.id}.response.${fieldPath} }}`;
                   if (!isServer && navigator?.clipboard?.writeText) {
@@ -1819,7 +1882,7 @@ export default function WorkflowBuilder() {
                       "📥 SOURCE (Data Producer)";
 
                     return (
-                  <div class={`card p-5 relative border-l-4 ${borderCls()}`}>
+                  <div class={`card p-5 relative border-l-4 ${borderCls()} ${isDryRunStep() ? "ring-1 ring-amber-500/45 border-dashed" : ""}`}>
                     <div class="absolute -left-[14px] -top-[14px] flex h-6 w-6 items-center justify-center rounded-full bg-purple-600 text-xs font-bold text-white ring-4 ring-[#0a0a0f]">
                       {index() + 1}
                     </div>
@@ -1835,23 +1898,45 @@ export default function WorkflowBuilder() {
                             </span>
                           )}
                         </Show>
+                        <Show when={isDryRunStep()}>
+                          <span class="text-[10px] font-bold px-2.5 py-0.5 rounded-full border bg-amber-500/20 text-amber-200 border-amber-400/50">
+                            🧪 DRY RUN (Payload Preview Only)
+                          </span>
+                        </Show>
                       </div>
-                      <Show when={parentLoopStep() && step.type !== "loop"}>
-                        <label class="inline-flex items-center gap-1.5 text-[11px] text-[#a0a0b5] cursor-pointer select-none">
-                          <input
-                            type="checkbox"
-                            checked={Boolean(step.runAfterLoop)}
-                            onChange={(e) => updateStep(index(), "runAfterLoop", e.currentTarget.checked)}
-                            class="rounded border-[#2a2a3a] bg-[#0a0a0f] text-amber-500 focus:ring-amber-500"
-                          />
-                          <span>Run once after loop</span>
-                        </label>
-                      </Show>
-                      <Show when={stepCat() === "target"}>
-                        <span class="text-[10px] text-[#5b5b6e] italic">
-                          No outgoing data flow
-                        </span>
-                      </Show>
+                      <div class="flex flex-wrap items-center gap-3">
+                        <Show when={isExternalStepType(step.type)}>
+                          <button
+                            type="button"
+                            onClick={() => updateStep(index(), "dryRun", !Boolean(step.dryRun))}
+                            title="Dry Run (auto-disabled on load/save): evaluate templates and preview outgoing payload(s) without sending external calls"
+                            class={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-all cursor-pointer select-none ${
+                              isDryRunStep()
+                                ? "bg-amber-500/20 border-amber-400/70 text-amber-200 shadow-sm shadow-amber-500/20"
+                                : "bg-[#141420] border-[#2a2a3a] text-[#8b8b9e] hover:text-white hover:border-amber-500/40"
+                            }`}
+                          >
+                            <span>🧪</span>
+                            <span>Dry Run: {isDryRunStep() ? "ON" : "OFF"}</span>
+                          </button>
+                        </Show>
+                        <Show when={parentLoopStep() && step.type !== "loop"}>
+                          <label class="inline-flex items-center gap-1.5 text-[11px] text-[#a0a0b5] cursor-pointer select-none">
+                            <input
+                              type="checkbox"
+                              checked={Boolean(step.runAfterLoop)}
+                              onChange={(e) => updateStep(index(), "runAfterLoop", e.currentTarget.checked)}
+                              class="rounded border-[#2a2a3a] bg-[#0a0a0f] text-amber-500 focus:ring-amber-500"
+                            />
+                            <span>Run once after loop</span>
+                          </label>
+                        </Show>
+                        <Show when={stepCat() === "target"}>
+                          <span class="text-[10px] text-[#5b5b6e] italic">
+                            No outgoing data flow
+                          </span>
+                        </Show>
+                      </div>
                     </div>
                     <Show when={parentLoopStep() && !step.runAfterLoop}>
                       {(lp) => {
@@ -4917,17 +5002,29 @@ export default function WorkflowBuilder() {
                           </Show>
                         </div>
 
-                        {/* ── Bottom Box: Compact Response Window ── */}
-                        <div class="rounded-xl border border-[#2a2a3a] bg-[#101018] p-3 flex flex-col flex-1 min-h-[160px] shadow-lg">
+                        {/* ── Bottom Box: Compact Response / Dry Run Payload Window ── */}
+                        <div class={`rounded-xl border bg-[#101018] p-3 flex flex-col flex-1 min-h-[160px] shadow-lg ${
+                          isDryRunView() ? "border-amber-500/45 border-dashed" : "border-[#2a2a3a]"
+                        }`}>
                           <Show when={runData()} fallback={
                             <div class="flex-1 flex flex-col items-center justify-center py-6 text-center text-[#5b5b6e]">
-                              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" class="mb-1 text-[#3a3a4e]">
-                                <circle cx="12" cy="12" r="10"></circle>
-                                <line x1="12" y1="16" x2="12" y2="12"></line>
-                                <line x1="12" y1="8" x2="12.01" y2="8"></line>
-                              </svg>
-                              <span class="text-[11px] font-medium text-[#7a7a8e]">Response Window</span>
-                              <span class="text-[10px] text-[#4a4a5e] mt-0.5">Click "Run" or "Stream Run" above to execute</span>
+                              <Show when={isDryRunStep()} fallback={
+                                <>
+                                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" class="mb-1 text-[#3a3a4e]">
+                                    <circle cx="12" cy="12" r="10"></circle>
+                                    <line x1="12" y1="16" x2="12" y2="12"></line>
+                                    <line x1="12" y1="8" x2="12.01" y2="8"></line>
+                                  </svg>
+                                  <span class="text-[11px] font-medium text-[#7a7a8e]">Response Window</span>
+                                  <span class="text-[10px] text-[#4a4a5e] mt-0.5">Click "Run" or "Stream Run" above to execute</span>
+                                </>
+                              }>
+                                <span class="text-lg mb-1">🧪</span>
+                                <span class="text-[11px] font-bold text-amber-300">Dry Run — Outgoing Payload Preview</span>
+                                <span class="text-[10px] text-amber-200/70 mt-0.5 max-w-[260px]">
+                                  External call skipped. Click &quot;Run&quot; above to inspect the exact payload(s) that would be sent.
+                                </span>
+                              </Show>
                             </div>
                           }>
                             <Show when={log()} fallback={
@@ -4940,18 +5037,27 @@ export default function WorkflowBuilder() {
                                 </Show>
                               </div>
                             }>
-                              <div class="flex items-center justify-between mb-2 border-b border-[#2a2a3a]/30 pb-1.5">
+                              <div class="flex flex-wrap items-center justify-between gap-2 mb-2 border-b border-[#2a2a3a]/30 pb-1.5">
                                 <div class="flex items-center gap-2">
-                                  <span class={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
-                                    log()!.status === "success"
-                                      ? "bg-emerald-500/20 text-emerald-400"
-                                      : log()!.status === "waiting_approval"
-                                        ? "bg-amber-500/20 text-amber-300"
-                                        : "bg-red-500/20 text-red-400"
-                                  }`}>
-                                    {log()!.status === "waiting_approval" ? "waiting approval" : log()!.status}
-                                  </span>
-                                  <Show when={log()!.latencyMs}>
+                                  <Show
+                                    when={log()!.dryRun || log()!.meta?.dryRun}
+                                    fallback={
+                                      <span class={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
+                                        log()!.status === "success"
+                                          ? "bg-emerald-500/20 text-emerald-400"
+                                          : log()!.status === "waiting_approval"
+                                            ? "bg-amber-500/20 text-amber-300"
+                                            : "bg-red-500/20 text-red-400"
+                                      }`}>
+                                        {log()!.status === "waiting_approval" ? "waiting approval" : log()!.status}
+                                      </span>
+                                    }
+                                  >
+                                    <span class="px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-amber-500/20 text-amber-200 border border-amber-500/40">
+                                      🧪 DRY RUN · NOT SENT
+                                    </span>
+                                  </Show>
+                                  <Show when={log()!.latencyMs && !(log()!.dryRun || log()!.meta?.dryRun)}>
                                     <span class="text-[10px] text-[#5b5b6e] font-mono">{log()!.latencyMs}ms</span>
                                   </Show>
                                   <Show when={log()!.timestamp || runData()?.endTime || runData()?.startTime}>
@@ -4961,25 +5067,43 @@ export default function WorkflowBuilder() {
                                   </Show>
                                 </div>
                                 
-                                <Show when={!step.type || step.type === "grpc" || step.type === "rest" || step.type === "database" || step.type === "transform" || step.type === "text_transform" || step.type === "loop" || step.type === "s3" || step.type === "authz" || step.type === "approval"}>
-                                  <div class="flex p-0.5 bg-[#12121a] border border-[#2a2a3a] rounded-lg shadow-sm">
+                                <Show
+                                  when={isDryRunView()}
+                                  fallback={
+                                    <Show when={!step.type || step.type === "grpc" || step.type === "grpc_stream" || step.type === "rest" || step.type === "rest_stream" || step.type === "database" || step.type === "surreal_live" || step.type === "transform" || step.type === "text_transform" || step.type === "loop" || step.type === "s3" || step.type === "authz" || step.type === "oauth_token" || step.type === "approval"}>
+                                      <div class="flex p-0.5 bg-[#12121a] border border-[#2a2a3a] rounded-lg shadow-sm">
+                                        <button
+                                          type="button"
+                                          onClick={() => setResultTab("response")}
+                                          class={`px-2 py-0.5 text-[10px] font-bold rounded-md transition-all ${
+                                            resultTab() === "response" ? "bg-emerald-500/10 text-emerald-400" : "text-[#5b5b6e] hover:text-[#8b8b9e]"
+                                          }`}
+                                        >
+                                          Response
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => setResultTab("payload")}
+                                          class={`px-2 py-0.5 text-[10px] font-bold rounded-md transition-all ${
+                                            resultTab() === "payload" ? "bg-blue-500/10 text-blue-400" : "text-[#5b5b6e] hover:text-[#8b8b9e]"
+                                          }`}
+                                        >
+                                          Payload
+                                        </button>
+                                      </div>
+                                    </Show>
+                                  }
+                                >
+                                  <div class="flex items-center gap-1.5">
+                                    <span class="px-2 py-0.5 text-[10px] font-bold rounded-md bg-blue-500/15 text-blue-300 border border-blue-500/30">
+                                      Payload Only
+                                    </span>
                                     <button
                                       type="button"
-                                      onClick={() => setResultTab("response")}
-                                      class={`px-2 py-0.5 text-[10px] font-bold rounded-md transition-all ${
-                                        resultTab() === "response" ? "bg-emerald-500/10 text-emerald-400" : "text-[#5b5b6e] hover:text-[#8b8b9e]"
-                                      }`}
+                                      onClick={copyDryRunPayload}
+                                      class="px-2 py-0.5 text-[10px] font-semibold rounded-md bg-[#181826] hover:bg-blue-500/20 text-[#cbd5e1] border border-[#2a2a3a] transition-colors"
                                     >
-                                      Response
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => setResultTab("payload")}
-                                      class={`px-2 py-0.5 text-[10px] font-bold rounded-md transition-all ${
-                                        resultTab() === "payload" ? "bg-blue-500/10 text-blue-400" : "text-[#5b5b6e] hover:text-[#8b8b9e]"
-                                      }`}
-                                    >
-                                      Payload
+                                      {copiedDryPayload() ? "✓ Copied" : "Copy"}
                                     </button>
                                   </div>
                                 </Show>
@@ -4992,7 +5116,8 @@ export default function WorkflowBuilder() {
                               </div>
                               
                               <div class="flex-1 flex flex-col justify-start overflow-hidden">
-                                <Show when={!step.type || step.type === "grpc" || step.type === "rest" || step.type === "database" || step.type === "transform" || step.type === "text_transform" || step.type === "loop" || step.type === "s3" || step.type === "authz" || step.type === "approval"}>
+                                <Show when={isDryRunView()} fallback={
+                                <Show when={!step.type || step.type === "grpc" || step.type === "grpc_stream" || step.type === "rest" || step.type === "rest_stream" || step.type === "database" || step.type === "surreal_live" || step.type === "transform" || step.type === "text_transform" || step.type === "loop" || step.type === "s3" || step.type === "authz" || step.type === "oauth_token" || step.type === "approval"}>
                                   <Show when={resultTab() === "payload"}>
                                     <pre class="text-[11px] text-blue-300 font-mono overflow-auto max-h-[140px] bg-[#0a0a0f] p-2.5 rounded-lg border border-[#2a2a3a]/40 custom-scrollbar whitespace-pre-wrap break-all flex-1">
                                       {typeof log()!.request === "string" ? log()!.request : JSON.stringify(log()!.request, null, 2)}
@@ -5034,6 +5159,25 @@ export default function WorkflowBuilder() {
                                       </div>
                                     </Show>
                                   </Show>
+                                </Show>
+                                }>
+                                  <div class="flex flex-col gap-2 flex-1 overflow-hidden">
+                                    <Show when={dryRunTargetSummary() || Array.isArray(log()!.request?.payloads)}>
+                                      <div class="flex flex-wrap items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-lg bg-amber-950/25 border border-amber-500/25 text-[10px]">
+                                        <Show when={dryRunTargetSummary()}>
+                                          <span class="font-mono text-amber-200 truncate">{dryRunTargetSummary()}</span>
+                                        </Show>
+                                        <Show when={Array.isArray(log()!.request?.payloads)}>
+                                          <span class="px-1.5 py-0.5 rounded bg-blue-500/20 text-blue-200 font-bold shrink-0">
+                                            {log()!.request.payloads.length} payload{log()!.request.payloads.length === 1 ? "" : "s"} would be sent
+                                          </span>
+                                        </Show>
+                                      </div>
+                                    </Show>
+                                    <pre class="text-[11px] text-blue-300 font-mono overflow-auto max-h-[260px] bg-[#0a0a0f] p-2.5 rounded-lg border border-amber-500/25 custom-scrollbar whitespace-pre-wrap break-all flex-1">
+                                      {dryRunPayloadText()}
+                                    </pre>
+                                  </div>
                                 </Show>
                                 
                                 <Show when={step.type === "table"}>

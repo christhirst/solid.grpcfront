@@ -11,6 +11,7 @@ import {
 } from "~/lib/groupAuth";
 import { readJsonBody } from "~/lib/requestUtils";
 import { attachVoteSummaries } from "~/lib/votes";
+import { computeDashboardListEtag, isEtagMatch } from "~/lib/listFingerprint";
 
 export async function GET(event: APIEvent) {
   try {
@@ -31,6 +32,17 @@ export async function GET(event: APIEvent) {
         },
         { status: 403 }
       );
+    }
+
+    const etag = await computeDashboardListEtag(db, ctx, q, libraryOnly);
+    if (isEtagMatch(event.request, etag)) {
+      return new Response(null, {
+        status: 304,
+        headers: {
+          ETag: etag,
+          "Cache-Control": "no-cache",
+        },
+      });
     }
 
     let dashboards: any[] = [];
@@ -96,7 +108,11 @@ export async function GET(event: APIEvent) {
     }
 
     return new Response(JSON.stringify({ success: true, data: dashboards }), {
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        ETag: etag,
+        "Cache-Control": "no-cache",
+      },
     });
   } catch (err: any) {
     console.error("[API Dashboards] General error:", err);

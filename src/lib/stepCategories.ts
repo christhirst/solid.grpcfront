@@ -33,6 +33,27 @@ export function isOAuthProvider(conn: any): boolean {
   return (conn.authType === "oauth" || conn.type === "oauth") && Boolean(conn.tokenUrl);
 }
 
+const EXTERNAL_STEP_TYPES = new Set([
+  "grpc",
+  "grpc_stream",
+  "rest",
+  "rest_stream",
+  "database",
+  "surreal_live",
+  "s3",
+  "authz",
+  "oauth_token",
+]);
+
+/**
+ * Returns true for step types that make outbound calls to external services/databases
+ * and therefore support the per-step Dry Run preview toggle.
+ */
+export function isExternalStepType(type?: string): boolean {
+  if (!type) return true; // default step type is "grpc"
+  return EXTERNAL_STEP_TYPES.has(type);
+}
+
 /**
  * Returns true for service/network step types that can act either as a flow-starting
  * "source" (0 upstream connections) or as an intermediate "transform" (1+ upstream connections).
@@ -96,6 +117,8 @@ export interface WorkflowStep {
   category?: StepCategory;
   /** Data flow direction: "read" fetches data FROM the source, "write" sends data TO the source. */
   direction?: "read" | "write";
+  /** Session-only Dry Run preview flag for outbound external steps (never persisted as true). */
+  dryRun?: boolean;
   /** Upstream/Downstream variables detected or configured in this step. */
   variables?: StepVariable[];
   transformExpression?: string;

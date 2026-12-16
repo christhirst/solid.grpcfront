@@ -7,6 +7,11 @@ import { checkWorkflowConfiguredInDashboards, getWorkflowDashboardUsage } from "
 import { GroupTagPicker } from "~/components/GroupTagPicker";
 import VoteControl from "~/components/VoteControl";
 import { compareByVotes } from "~/lib/votes";
+import {
+  createConditionalJsonFetcher,
+  notifyListChanged,
+  useAutoRefresh,
+} from "~/lib/useAutoRefresh";
 
 export default function Workflows() {
   const [searchQuery, setSearchQuery] = createSignal("");
@@ -16,12 +21,23 @@ export default function Workflows() {
   const [noAccess, setNoAccess] = createSignal<string | null>(null);
   let debounceTimer: ReturnType<typeof setTimeout> | undefined;
 
-  const [dashboards, { refetch: refetchDashboards }] = createClientResource(
+  const dashboardsCondFetcher = createConditionalJsonFetcher<any[]>((json) =>
+    json?.success && Array.isArray(json.data) ? json.data : []
+  );
+  const workflowsCondFetcher = createConditionalJsonFetcher<any[]>((json) => {
+    if (!json?.success) {
+      throw new Error(json?.error || "Failed to load workflows");
+    }
+    return Array.isArray(json.data) ? json.data : [];
+  });
+
+  const [dashboards, { refetch: refetchDashboards, mutate: mutateDashboards }] = createClientResource(
     () => (isServer ? false : true),
     async (shouldFetch) => {
       if (!shouldFetch) return [];
       try {
-        const res = await fetch("/api/dashboards");
+        const res = await fetch("/api/dashboards", { cache: "no-cache" });
+        dashboardsCondFetcher.seedEtag("/api/dashboards", res.headers.get("etag"));
         const json = await res.json();
         return json.success ? json.data : [];
       } catch {
@@ -36,7 +52,9 @@ export default function Workflows() {
     setNoAccess(null);
     try {
       const params = q ? `?q=${encodeURIComponent(q)}` : "";
-      const res = await fetch(`/api/workflows${params}`);
+      const url = `/api/workflows${params}`;
+      const res = await fetch(url, { cache: "no-cache" });
+      workflowsCondFetcher.seedEtag(url, res.headers.get("etag"));
       const json = await res.json().catch(() => ({}));
       if (res.status === 403) {
         if (!isServer) {
@@ -61,6 +79,31 @@ export default function Workflows() {
     () => (isServer ? false : searchQuery()),
     fetchWorkflows
   );
+
+  const silentRefresh = async () => {
+    const q = searchQuery();
+    const wfUrl = q ? `/api/workflows?q=${encodeURIComponent(q)}` : "/api/workflows";
+    const [wfRes, dashRes] = await Promise.allSettled([
+      workflowsCondFetcher.fetchIfChanged(wfUrl),
+      dashboardsCondFetcher.fetchIfChanged("/api/dashboards"),
+    ]);
+    if (wfRes.status === "fulfilled" && wfRes.value.changed) {
+      mutate(wfRes.value.data);
+    }
+    if (dashRes.status === "fulfilled" && dashRes.value.changed) {
+      mutateDashboards(dashRes.value.data);
+    }
+    if (wfRes.status === "rejected") {
+      throw wfRes.reason;
+    }
+  };
+
+  useAutoRefresh({
+    onTick: silentRefresh,
+    intervalMs: 30_000,
+    paused: () => Boolean(isDeleting() || isCloning() || noAccess()),
+    broadcastChannelKey: "workflows",
+  });
 
   onMount(() => {
     // Only refetch if SSR did not already populate the resource
@@ -116,6 +159,8 @@ export default function Workflows() {
       if (!res.ok || json.success === false) {
         alert(json.error || "Failed to delete workflow");
       } else {
+        workflowsCondFetcher.clearEtag();
+        notifyListChanged("workflows");
         refetch();
       }
     } finally {
@@ -144,6 +189,8 @@ export default function Workflows() {
       });
       const json = await res.json().catch(() => ({}));
       if (res.ok && json.success && json.data) {
+        workflowsCondFetcher.clearEtag();
+        notifyListChanged("workflows");
         const newRawId = String(json.data.id || "");
         const newCleanId = newRawId.includes(":")
           ? newRawId.split(":")[1].replace(/[⟨⟩]/g, "")
@@ -167,13 +214,30 @@ export default function Workflows() {
           <p class="text-base text-[#8b8b9e]">Build, chain, and automate gRPC requests</p>
         </div>
         
-        <A href="/workflows/new" class="btn-primary hover-lift glow-effect group flex items-center gap-2">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" class="transition-transform group-hover:scale-110" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <line x1="12" y1="5" x2="12" y2="19"></line>
-            <line x1="5" y1="12" x2="19" y2="12"></line>
-          </svg>
-          New Workflow
-        </A>
+        <div class="flex items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => {
+              workflowsCondFetcher.clearEtag();
+              dashboardsCondFetcher.clearEtag();
+              refetch();
+              refetchDashboards();
+            }}
+            disabled={workflows.loading}
+            title="Refresh workflows list (auto-refreshes every 30s while visible)"
+            class="btn-secondary flex items-center gap-2 text-xs"
+          >
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 0 1-15.5 6.3L3 16"></path><path d="M3 21v-5h5"></path><path d="M3 12a9 9 0 0 1 15.5-6.3L21 8"></path><path d="M21 3v5h-5"></path></svg>
+            Refresh
+          </button>
+          <A href="/workflows/new" class="btn-primary hover-lift glow-effect group flex items-center gap-2">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" class="transition-transform group-hover:scale-110" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="12" y1="5" x2="12" y2="19"></line>
+              <line x1="5" y1="12" x2="19" y2="12"></line>
+            </svg>
+            New Workflow
+          </A>
+        </div>
       </div>
 
       {/* Search */}

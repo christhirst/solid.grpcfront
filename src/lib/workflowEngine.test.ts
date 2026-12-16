@@ -1442,4 +1442,122 @@ describe("runWorkflowBackground", () => {
       globalThis.fetch = originalFetch;
     }
   });
+
+  it("supports per-step Dry Run on external steps (single and inside Loop) without executing outbound calls", async () => {
+    let fetchCalls = 0;
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () => {
+      fetchCalls++;
+      return new Response(JSON.stringify({ shouldNotRun: true }), { status: 200 });
+    }) as typeof fetch;
+
+    try {
+      const wf: WorkflowDefinition = {
+        id: "workflow:dry-run-suite",
+        name: "Dry Run Suite",
+        direction: "write",
+        protoContent: "",
+        serverAddress: "127.0.0.1:50051",
+        useTls: false,
+        steps: [
+          {
+            id: "list_src",
+            type: "transform",
+            transformMode: "jsonata",
+            transformExpression:
+              '{"workflows": [{"id": "workflow:`aaa-111`", "description": ""}, {"id": "workflow:`bbb-222`", "description": "keep"}, {"id": "workflow:`ccc-333`", "description": null}]}',
+          },
+          {
+            id: "clean_tf",
+            type: "transform",
+            sourceStepIds: ["list_src"],
+            transformMode: "visual",
+            transformFilters: [{ id: "f1", field: "description", operator: "is_empty" }],
+            transformFieldEdits: [
+              { id: "e1", field: "id", op: "strip_prefix", find: "workflow:" },
+              { id: "e2", field: "id", op: "trim_chars", find: "`⟨⟩" },
+            ],
+          },
+          {
+            id: "lp",
+            type: "loop",
+            sourceStepIds: ["clean_tf"],
+            loopItemVar: "item",
+          },
+          {
+            id: "del_grpc",
+            type: "grpc",
+            dryRun: true,
+            sourceStepIds: ["lp"],
+            serviceName: "solid.v1.WorkflowService",
+            methodName: "DeleteWorkflow",
+            headersTemplate: '{"Authorization": "Bearer super-secret-token", "X-Trace": "t-{{ loop.number }}"}',
+            requestBodyTemplate: '{"id": "{{ item.id }}"}',
+          },
+          {
+            id: "http_dry",
+            type: "rest",
+            dryRun: true,
+            runAfterLoop: true,
+            sourceStepIds: ["lp"],
+            restMethod: "POST",
+            restUrl: "https://example.invalid/audit",
+            headersTemplate: '{"Authorization": "Bearer secret-http", "X-Env": "dev"}',
+            requestBodyTemplate: '{"count": "{{ steps.lp.response.total }}"}',
+          },
+          {
+            id: "db_dry",
+            type: "database",
+            dryRun: true,
+            sourceStepIds: ["http_dry"],
+            databaseNs: "solidflow",
+            databaseName: "main",
+            requestBodyTemplate: "DELETE workflow WHERE description = '';",
+          },
+          {
+            id: "s3_dry",
+            type: "s3",
+            dryRun: true,
+            sourceStepIds: ["db_dry"],
+            s3Bucket: "my-bucket",
+            s3Prefix: "exports/",
+          },
+        ],
+      };
+
+      const db = createMockDb({ "dry-run-suite": wf });
+      await runWorkflowBackground(wf, "workflow_run:run-dry-suite", {}, db);
+      const r = db.runs.get("run-dry-suite");
+
+      expect(r.status).toBe("completed");
+      expect(fetchCalls).toBe(0);
+
+      const grpcLog = r.logs.find((l: any) => l.stepId === "del_grpc");
+      expect(grpcLog.dryRun).toBe(true);
+      expect(grpcLog.meta.dryRun).toBe(true);
+      expect(grpcLog.meta.target.methodName).toBe("DeleteWorkflow");
+      expect(grpcLog.meta.target.headers.Authorization).toBe("[redacted]");
+      expect(grpcLog.request.payloads).toEqual([
+        { id: "aaa-111" },
+        { id: "ccc-333" },
+      ]);
+
+      const httpLog = r.logs.find((l: any) => l.stepId === "http_dry");
+      expect(httpLog.dryRun).toBe(true);
+      expect(httpLog.request.url).toBe("https://example.invalid/audit");
+      expect(httpLog.request.headers.Authorization).toBe("[redacted]");
+      expect(httpLog.request.headers["X-Env"]).toBe("dev");
+      expect(httpLog.request.body).toEqual({ count: 2 });
+
+      const dbLog = r.logs.find((l: any) => l.stepId === "db_dry");
+      expect(dbLog.dryRun).toBe(true);
+      expect(dbLog.request).toBe("DELETE workflow WHERE description = '';");
+
+      const s3Log = r.logs.find((l: any) => l.stepId === "s3_dry");
+      expect(s3Log.dryRun).toBe(true);
+      expect(s3Log.request.bucket).toBe("my-bucket");
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
 });

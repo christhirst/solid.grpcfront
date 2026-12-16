@@ -16,6 +16,10 @@ import { useSwipe } from "~/lib/dashboard/useSwipe";
 import { useMediaQuery } from "~/lib/useMediaQuery";
 import VoteControl from "~/components/VoteControl";
 import { compareByVotes } from "~/lib/votes";
+import {
+  createConditionalJsonFetcher,
+  useAutoRefresh,
+} from "~/lib/useAutoRefresh";
 
 export default function DashboardLibrary() {
   const [search, setSearch] = createSignal("");
@@ -25,13 +29,20 @@ export default function DashboardLibrary() {
   const [selectedGroupTags, setSelectedGroupTags] = createSignal<string[]>([]);
   const [selectedContentTags, setSelectedContentTags] = createSignal<string[]>([]);
 
-  const [dashboards, { refetch }] = createClientResource<DashboardSummary[], boolean>(
+  const libraryCondFetcher = createConditionalJsonFetcher<DashboardSummary[]>((json) => {
+    if (!json?.success) throw new Error(json?.error || "Failed to load library");
+    return Array.isArray(json.data) ? json.data : [];
+  });
+
+  const [dashboards, { refetch, mutate }] = createClientResource<DashboardSummary[], boolean>(
     () => (isServer ? false : true),
     async (shouldFetch) => {
       if (!shouldFetch) return [];
       setError("");
       try {
-        const res = await fetch("/api/dashboards?library=true");
+        const url = "/api/dashboards?library=true";
+        const res = await fetch(url, { cache: "no-cache" });
+        libraryCondFetcher.seedEtag(url, res.headers.get("etag"));
         const json = await res.json();
         if (!res.ok || !json.success) throw new Error(json.error || "Failed to load library");
         return json.data || [];
@@ -42,6 +53,17 @@ export default function DashboardLibrary() {
       }
     }
   );
+
+  useAutoRefresh({
+    onTick: async () => {
+      const res = await libraryCondFetcher.fetchIfChanged("/api/dashboards?library=true");
+      if (res.changed) {
+        mutate(res.data);
+      }
+    },
+    intervalMs: 30_000,
+    broadcastChannelKey: "dashboards",
+  });
 
   const allGroupTags = createMemo(() => {
     const tagSet = new Set<string>();

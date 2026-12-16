@@ -33,6 +33,7 @@ import { Badge } from "~/components/ui/badge";
 import { Input } from "~/components/ui/input";
 import { Button } from "~/components/ui/button";
 import { dashboardId } from "~/lib/dashboard/boardTypes";
+import { notifyListChanged } from "~/lib/useAutoRefresh";
 import { publicDashboardPath, slugFromName, SLUG_MAX_LENGTH, urlPartError } from "~/lib/dashboard/publicUrl";
 import { ResourceTagEditor } from "~/components/ResourceTagEditor";
 import { ActionMessageBanner, type ActionMessage } from "~/components/ui/ActionMessageBanner";
@@ -269,6 +270,7 @@ export default function DashboardBuilder() {
       setSavedPublished(json.data.isPublic === true);
       setCopied(false);
       window.dispatchEvent(new CustomEvent("user-groups-changed"));
+      notifyListChanged("dashboards");
       if (isNew()) {
         navigate(`/dashboards/${dashboardId(json.data.id)}`);
       } else if (quiet !== true) {

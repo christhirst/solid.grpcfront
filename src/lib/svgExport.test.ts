@@ -151,4 +151,47 @@ describe("buildWorkflowGraphSvg", () => {
     expect(svg).toContain("<path d=\"M ");
     expect(svg).toContain(" C ");
   });
+
+  it("renders loop rings, dry-run badges, inside-loop ribbons, and annotated edge labels", () => {
+    const svg = buildWorkflowGraphSvg(
+      [
+        {
+          id: "lp",
+          stepId: "lp",
+          type: "loop",
+          category: "transform",
+          x: 0,
+          y: 0,
+          accentHex: "#f59e0b",
+          protocolLabel: "🔁 LOOP · FOR EACH",
+        },
+        {
+          id: "del",
+          stepId: "del",
+          type: "grpc",
+          category: "transform",
+          x: 420,
+          y: 0,
+          accentHex: "#3b82f6",
+          protocolLabel: "⚡ gRPC",
+          dryRun: true,
+          insideLoop: true,
+        },
+      ],
+      [
+        {
+          fromNodeId: "lp",
+          toNodeId: "del",
+          color: "#f59e0b",
+          label: "🔁 For Each ➔ ⚡ gRPC 🧪",
+          dashed: true,
+        },
+      ],
+      { title: "Test Flow" }
+    );
+    expect(svg).toContain("DRY RUN");
+    expect(svg).toContain("Inside Loop");
+    expect(svg).toContain("For Each");
+    expect(svg).toContain("stroke-dasharray");
+  });
 });

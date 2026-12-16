@@ -1003,11 +1003,19 @@ export interface WorkflowSvgNode {
   width?: number;
   height?: number;
   subtitle?: string;
+  accentHex?: string;
+  protocolLabel?: string;
+  dryRun?: boolean;
+  insideLoop?: boolean;
+  pills?: string[];
 }
 
 export interface WorkflowSvgConnection {
   fromNodeId: string;
   toNodeId: string;
+  color?: string;
+  label?: string;
+  dashed?: boolean;
 }
 
 const WF_CAT_COLORS: Record<"source" | "transform" | "target", { border: string; badge: string; label: string }> = {
@@ -1059,10 +1067,21 @@ export function buildWorkflowGraphSvg(
       const x2 = dst.x + offX;
       const y2 = dst.y + offY + dst.h / 2;
       const dx = Math.max(60, Math.abs(x2 - x1) * 0.5);
+      const stroke = conn.color || "#8b5cf6";
+      const dashAttr = conn.dashed ? ' stroke-dasharray="8 5"' : "";
+      const mx = (x1 + x2) / 2;
+      const my = (y1 + y2) / 2;
+      const labelTxt = conn.label ? (conn.label.length > 26 ? `${conn.label.slice(0, 25)}…` : conn.label) : "";
+      const pillW = labelTxt ? Math.max(70, Math.min(185, labelTxt.length * 6.5 + 18)) : 0;
+      const labelXml = labelTxt
+        ? `<rect x="${n(mx - pillW / 2)}" y="${n(my - 10)}" width="${n(pillW)}" height="20" rx="10" fill="#0e0e18" stroke="${escapeXml(stroke)}" stroke-width="1.2" />` +
+          `<text x="${n(mx)}" y="${n(my + 3.5)}" text-anchor="middle" fill="#f8fafc" font-family="sans-serif" font-size="9.5" font-weight="700">${escapeXml(labelTxt)}</text>`
+        : "";
       return (
-        `<path d="M ${n(x1)} ${n(y1)} C ${n(x1 + dx)} ${n(y1)}, ${n(x2 - dx)} ${n(y2)}, ${n(x2)} ${n(y2)}" fill="none" stroke="#8b5cf6" stroke-width="2.5" stroke-opacity="0.85" />` +
-        `<circle cx="${n(x1)}" cy="${n(y1)}" r="4.5" fill="#a855f7" stroke="#09090f" stroke-width="1.5" />` +
-        `<circle cx="${n(x2)}" cy="${n(y2)}" r="4.5" fill="#10b981" stroke="#09090f" stroke-width="1.5" />`
+        `<path d="M ${n(x1)} ${n(y1)} C ${n(x1 + dx)} ${n(y1)}, ${n(x2 - dx)} ${n(y2)}, ${n(x2)} ${n(y2)}" fill="none" stroke="${escapeXml(stroke)}" stroke-width="2.5"${dashAttr} stroke-opacity="0.9" />` +
+        `<circle cx="${n(x1)}" cy="${n(y1)}" r="4.5" fill="${escapeXml(stroke)}" stroke="#09090f" stroke-width="1.5" />` +
+        `<circle cx="${n(x2)}" cy="${n(y2)}" r="4.5" fill="${escapeXml(stroke)}" stroke="#09090f" stroke-width="1.5" />` +
+        labelXml
       );
     })
     .join("");
@@ -1074,17 +1093,33 @@ export function buildWorkflowGraphSvg(
       const x = node.x + offX;
       const y = node.y + offY;
       const palette = WF_CAT_COLORS[node.category] || WF_CAT_COLORS.transform;
+      const stroke = node.dryRun ? "#f59e0b" : (node.accentHex || palette.border);
+      const dashAttr = node.dryRun ? ' stroke-dasharray="6 4"' : "";
       const sub = node.subtitle ? (node.subtitle.length > 34 ? `${node.subtitle.slice(0, 33)}…` : node.subtitle) : "";
       const dir = node.direction ? ` · ${node.direction.toUpperCase()}` : "";
+      const protoLine = node.protocolLabel || ((node.type || "step").toUpperCase() + dir);
+      const loopRingXml = node.type === "loop"
+        ? `<rect x="${n(x - 4)}" y="${n(y - 4)}" width="${n(w + 8)}" height="${n(h + 8)}" rx="15" fill="none" stroke="#f59e0b" stroke-width="1.2" stroke-dasharray="5 4" stroke-opacity="0.55" />`
+        : "";
+      const dryBadgeXml = node.dryRun
+        ? `<rect x="${n(x + w - 84)}" y="${n(y + 44)}" width="72" height="16" rx="4" fill="#78350f" stroke="#f59e0b" stroke-width="0.8" />` +
+          `<text x="${n(x + w - 48)}" y="${n(y + 55)}" text-anchor="middle" fill="#fde68a" font-family="sans-serif" font-size="8.5" font-weight="700">DRY RUN</text>`
+        : "";
+      const insideLoopXml = node.insideLoop
+        ? `<text x="${n(x + 14)}" y="${n(y + h - 16)}" fill="#fcd34d" font-family="sans-serif" font-size="9.5" font-weight="600">Inside Loop</text>`
+        : "";
       return (
         `<g>` +
-        `<rect x="${n(x)}" y="${n(y)}" width="${n(w)}" height="${n(h)}" rx="12" fill="#12121a" stroke="${palette.border}" stroke-width="1.5" />` +
+        loopRingXml +
+        `<rect x="${n(x)}" y="${n(y)}" width="${n(w)}" height="${n(h)}" rx="12" fill="#12121a" stroke="${escapeXml(stroke)}" stroke-width="1.8"${dashAttr} />` +
         `<rect x="${n(x + 1)}" y="${n(y + 1)}" width="${n(w - 2)}" height="36" rx="11" fill="#181824" />` +
         `<text x="${n(x + 14)}" y="${n(y + 24)}" fill="#ffffff" font-family="sans-serif" font-size="13" font-weight="700">${escapeXml(node.stepId)}</text>` +
         `<rect x="${n(x + w - 90)}" y="${n(y + 10)}" width="78" height="18" rx="5" fill="${palette.badge}" />` +
         `<text x="${n(x + w - 51)}" y="${n(y + 22)}" text-anchor="middle" fill="#e5e7eb" font-family="sans-serif" font-size="9" font-weight="700">${palette.label}</text>` +
-        `<text x="${n(x + 14)}" y="${n(y + 66)}" fill="${palette.border}" font-family="monospace" font-size="12" font-weight="600">${escapeXml((node.type || "step").toUpperCase() + dir)}</text>` +
-        (sub ? `<text x="${n(x + 14)}" y="${n(y + 92)}" fill="#9ca3af" font-family="monospace" font-size="11">${escapeXml(sub)}</text>` : "") +
+        `<text x="${n(x + 14)}" y="${n(y + 62)}" fill="${escapeXml(stroke)}" font-family="monospace" font-size="11.5" font-weight="700">${escapeXml(protoLine)}</text>` +
+        dryBadgeXml +
+        (sub ? `<text x="${n(x + 14)}" y="${n(y + 88)}" fill="#9ca3af" font-family="monospace" font-size="11">${escapeXml(sub)}</text>` : "") +
+        insideLoopXml +
         `</g>`
       );
     })
