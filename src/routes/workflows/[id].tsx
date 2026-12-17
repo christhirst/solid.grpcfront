@@ -11,7 +11,15 @@ import LoopStepEditor from "~/components/workflow/LoopStepEditor";
 const ReteWorkflowEditor = clientOnly(() => import("~/components/workflow/ReteWorkflowEditor"));
 import { createSignal, createEffect, on, untrack, onMount, onCleanup, For, Show, createMemo, Index, useTransition, lazy, Suspense } from "solid-js";
 import { createClientResource } from "~/lib/clientResource";
-import { extractFormVariables, checkWorkflowConfiguredInDashboards, detectStepVariables, type VariableConfigStatus } from "~/lib/workflowVariableChecker";
+import {
+  extractFormVariables,
+  checkWorkflowConfiguredInDashboards,
+  collectWorkflowDownstreamVariables,
+  detectStepVariables,
+  getWorkflowDashboardUsage,
+  hasNonEmptyDefault,
+  type VariableConfigStatus,
+} from "~/lib/workflowVariableChecker";
 import { FORM_VALIDATOR_OPTIONS, formatValidatorBadge, type FormValidatorType } from "~/lib/formValidator";
 import { collectFieldNames, type FieldInfo } from "~/lib/dashboard/chartSeries";
 import { executeTextTransform, type TextTransformOperation, type TextTransformOpType } from "~/lib/textProcessor";
@@ -253,6 +261,12 @@ export default function WorkflowBuilder() {
   const [authTestResult, setAuthTestResult] = createSignal<{ success: boolean; token?: string; error?: string } | null>(null);
   const [isTestingAuth, setIsTestingAuth] = createSignal(false);
   const [steps, setSteps] = createStore<any[]>([]);
+  const [workflowVariables, setWorkflowVariables] = createStore<StepVariable[]>([]);
+  const [showAddWorkflowVar, setShowAddWorkflowVar] = createSignal(false);
+  const [newWorkflowVarName, setNewWorkflowVarName] = createSignal("");
+  const [newWorkflowVarDefault, setNewWorkflowVarDefault] = createSignal("");
+  const [draggedStepIndex, setDraggedStepIndex] = createSignal<number | null>(null);
+  const [dragOverStepIndex, setDragOverStepIndex] = createSignal<number | null>(null);
   const [showAddStepMenu, setShowAddStepMenu] = createSignal(false);
   const [showUserVarMenu, setShowUserVarMenu] = createSignal(false);
   
@@ -549,6 +563,31 @@ export default function WorkflowBuilder() {
     fetchWorkflow
   );
 
+  const cleanVarName = (raw: string) => {
+    let clean = raw.trim().replace(/^\{\{\s*|\s*\}\}$/g, "").trim();
+    if (clean.startsWith("form.")) clean = clean.slice(5);
+    if (clean.startsWith("dashboard_form.")) clean = clean.slice(15);
+    return clean.trim();
+  };
+
+  const liveWorkflowDownstreamVars = createMemo(() =>
+    collectWorkflowDownstreamVariables({
+      variables: workflowVariables,
+      steps,
+      authConfig: {
+        requestTemplate: authRequestTemplate(),
+        body: authRestBody(),
+        url: authUrl(),
+      },
+    })
+  );
+
+  const workflowDashboardUsage = createMemo(() => {
+    const data = workflow();
+    if (!data) return { count: 0, dashboardNames: [] as string[], dashboardIds: [] as string[] };
+    return getWorkflowDashboardUsage(data, dashboards() || []);
+  });
+
   const varConfigStatus = createMemo(() => {
     const data = workflow();
     if (!data) {
@@ -562,8 +601,64 @@ export default function WorkflowBuilder() {
         varsWithStatus: [] as VariableConfigStatus[],
       };
     }
-    return checkWorkflowConfiguredInDashboards(data, dashboards() || []);
+    return checkWorkflowConfiguredInDashboards(
+      { ...data, steps, variables: workflowVariables },
+      dashboards() || []
+    );
   });
+
+  const upsertWorkflowVariable = (rawName: string, patch: Partial<StepVariable>) => {
+    const clean = cleanVarName(rawName);
+    if (!clean) return;
+    const idx = workflowVariables.findIndex((v) => cleanVarName(v.name) === clean);
+    if (idx >= 0) {
+      setWorkflowVariables(idx, (prev) => ({
+        ...prev,
+        ...patch,
+        name: clean,
+        direction: "down",
+      }));
+    } else {
+      const detected = liveWorkflowDownstreamVars().find((v) => v.name === clean);
+      const nextVar: StepVariable = {
+        id: detected?.id || `wfvar_${Date.now()}_${clean.replace(/[^a-zA-Z0-9_]/g, "_")}`,
+        name: clean,
+        direction: "down",
+        alias: detected?.alias,
+        type: detected?.type || "string",
+        options: detected?.options,
+        required: detected?.required,
+        defaultValue: detected?.defaultValue,
+        optionalOnDashboard: detected?.optionalOnDashboard,
+        validator: detected?.validator,
+        validatorPattern: detected?.validatorPattern,
+        validatorMin: detected?.validatorMin,
+        validatorMax: detected?.validatorMax,
+        validatorMessage: detected?.validatorMessage,
+        ...patch,
+      };
+      setWorkflowVariables(produce((list) => list.push(nextVar)));
+    }
+  };
+
+  const removeWorkflowVariable = (rawName: string) => {
+    const clean = cleanVarName(rawName);
+    setWorkflowVariables(
+      reconcile(workflowVariables.filter((v) => cleanVarName(v.name) !== clean))
+    );
+  };
+
+  const addWorkflowVariableFromForm = () => {
+    const clean = cleanVarName(newWorkflowVarName());
+    if (!clean) return;
+    const rawDefault = newWorkflowVarDefault();
+    upsertWorkflowVariable(clean, {
+      ...(rawDefault !== "" ? { defaultValue: rawDefault } : {}),
+    });
+    setNewWorkflowVarName("");
+    setNewWorkflowVarDefault("");
+    setShowAddWorkflowVar(false);
+  };
 
   // Sync resource data to local mutable state safely on the client
   createEffect(on(() => workflow(), (data) => {
@@ -635,6 +730,7 @@ export default function WorkflowBuilder() {
       });
       
       setSteps(reconcile(normalizedSteps));
+      setWorkflowVariables(reconcile(Array.isArray(data.variables) ? data.variables : []));
 
       if (!isServer && !isNew() && !untrack(() => runData())) {
         const cleanId = String(data.id || params.id).replace(/[⟨⟩]/g, "").replace(/^workflow:/, "");
@@ -673,6 +769,7 @@ export default function WorkflowBuilder() {
       schedule: schedule(),
       connectionId: connectionId() || undefined,
       graph: graphData() || workflow()?.graph || undefined,
+      variables: workflowVariables.map((v) => ({ ...v })),
       steps: steps.map(s => {
         const { dryRun: rawDryRun, ...restStep } = s;
         return {
@@ -937,6 +1034,24 @@ export default function WorkflowBuilder() {
         setSteps(index, "requestBodyTemplate", JSON.stringify(skeleton, null, 2));
       }
     }
+  };
+
+  const moveStep = (fromIndex: number, toIndex: number) => {
+    if (
+      fromIndex === toIndex ||
+      fromIndex < 0 ||
+      toIndex < 0 ||
+      fromIndex >= steps.length ||
+      toIndex >= steps.length
+    ) {
+      return;
+    }
+    setSteps(
+      produce((draft: any[]) => {
+        const [moved] = draft.splice(fromIndex, 1);
+        draft.splice(toIndex, 0, moved);
+      })
+    );
   };
 
   const removeStep = (index: number) => {
@@ -1370,73 +1485,285 @@ export default function WorkflowBuilder() {
 
       <ActionMessageBanner message={actionMessage()} onClose={() => setActionMessage(null)} />
 
-      {/* Translucent Dashboard Variable Status Banner */}
-      <Show when={varConfigStatus().hasVariables}>
-        <div
-          class={`mb-6 p-4 rounded-xl border flex flex-col gap-3 backdrop-blur-sm transition-colors ${
-            varConfigStatus().allConfigured
-              ? "bg-emerald-500/20 border-emerald-500/30 text-emerald-300"
-              : "bg-red-500/20 border-red-500/30 text-red-300"
-          }`}
-        >
-          <div class="flex items-center justify-between flex-wrap gap-2">
-            <div class="flex items-center gap-3">
-              <span class="text-xl">{varConfigStatus().allConfigured ? "✓" : "⚠️"}</span>
-              <div>
-                <div class="text-xs font-bold uppercase tracking-wider">
-                  {varConfigStatus().allConfigured
-                    ? "Dashboard Variables Configured"
-                    : "Dashboard Variables Pending Configuration"}
-                </div>
-                <div class="text-[11px] text-slate-300 font-mono mt-0.5">
-                  {varConfigStatus().allConfigured
-                    ? "All required downstream variables are supplied by a linked dashboard."
-                    : "This workflow expects downstream parameters from a linked dashboard button/form."}
-                </div>
+      {/* Workflow Variables Panel (Shared Defaults / Test Values — Never Red) */}
+      <div class="mb-6 p-4 rounded-xl border border-indigo-500/25 bg-[#12121d]/90 flex flex-col gap-3 backdrop-blur-sm">
+        <div class="flex items-center justify-between flex-wrap gap-2">
+          <div class="flex items-center gap-3 min-w-0">
+            <span class="text-lg">📦</span>
+            <div>
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="text-xs font-bold uppercase tracking-wider text-indigo-200">
+                  Workflow Variables
+                </span>
+                <Show when={liveWorkflowDownstreamVars().length > 0}>
+                  <span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-200 border border-indigo-500/35">
+                    {liveWorkflowDownstreamVars().length}{" "}
+                    {liveWorkflowDownstreamVars().length === 1 ? "Input" : "Inputs"}
+                  </span>
+                </Show>
+                <Show when={workflowDashboardUsage().count > 0}>
+                  <span
+                    class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-300 border border-blue-500/30"
+                    title={`Used in: ${workflowDashboardUsage().dashboardNames.join(", ")}`}
+                  >
+                    Linked in {workflowDashboardUsage().count}{" "}
+                    {workflowDashboardUsage().count === 1 ? "Dashboard" : "Dashboards"}
+                  </span>
+                </Show>
+              </div>
+              <div class="text-[11px] text-[#8b8b9e] mt-0.5">
+                Set test or default values once for all steps (like a simulated dashboard form). Any value submitted by a Dashboard always overwrites these defaults.
               </div>
             </div>
-            <span class="text-[10px] font-semibold uppercase px-2.5 py-1 rounded-full border bg-black/40 border-current opacity-80">
-              {varConfigStatus().allConfigured ? "Translucent Light Green" : "Translucent Light Red"}
-            </span>
           </div>
+          <button
+            type="button"
+            onClick={() => setShowAddWorkflowVar((prev) => !prev)}
+            class="text-[11px] font-semibold px-2.5 py-1 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/35 text-indigo-200 border border-indigo-500/40 transition-colors shrink-0"
+          >
+            {showAddWorkflowVar() ? "Cancel" : "+ Add Variable"}
+          </button>
+        </div>
 
-          {/* Itemized downstream variable list: Red if missing, Green if set */}
-          <div class="flex flex-wrap gap-2 pt-1 border-t border-current/20">
-            <For each={varConfigStatus().varsWithStatus}>
-              {(v) => (
-                <div
-                  class={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-mono border transition-all ${
-                    v.isConfigured
-                      ? "bg-emerald-950/50 border-emerald-500/50 text-emerald-200"
-                      : "bg-red-950/50 border-red-500/50 text-red-200"
-                  }`}
-                >
-                  <span>{v.isConfigured ? "🟢" : "🔴"}</span>
-                  <span class="font-bold">{`{{ ${v.name} }}`}</span>
-                  <Show when={v.alias}>
-                    <span class="text-[10px] opacity-80">({v.alias})</span>
-                  </Show>
-                  <Show when={v.type && v.type !== "string"}>
-                    <span class="text-[9px] font-sans font-semibold px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-200 border border-purple-500/30">
-                      {v.type}
-                    </span>
-                  </Show>
-                  <Show when={formatValidatorBadge(v)}>
-                    <span class="text-[9px] font-sans font-semibold px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-200 border border-amber-500/30">
-                      {formatValidatorBadge(v)}
-                    </span>
-                  </Show>
-                  <span class={`text-[9px] font-sans font-semibold px-1.5 py-0.5 rounded ${
-                    v.isConfigured ? "bg-emerald-500/30 text-emerald-300" : "bg-red-500/30 text-red-300"
-                  }`}>
-                    {v.isConfigured ? "Configured" : "Missing in Dashboards"}
-                  </span>
-                </div>
-              )}
+        {/* Inline Add Workflow Variable Form */}
+        <Show when={showAddWorkflowVar()}>
+          <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 p-2.5 rounded-lg border border-indigo-500/30 bg-[#0b0b12]">
+            <input
+              type="text"
+              class="flex-1 bg-[#141420] border border-[#2a2a3a] rounded-lg px-2.5 py-1.5 text-xs font-mono text-white placeholder-[#5b5b6e] focus:border-indigo-400 outline-none"
+              placeholder="Variable name (e.g. space)"
+              value={newWorkflowVarName()}
+              onInput={(e) => setNewWorkflowVarName(e.currentTarget.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  addWorkflowVariableFromForm();
+                }
+              }}
+            />
+            <input
+              type="text"
+              class="flex-1 bg-[#141420] border border-[#2a2a3a] rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-[#5b5b6e] focus:border-indigo-400 outline-none"
+              placeholder="Default / test value (optional)"
+              value={newWorkflowVarDefault()}
+              onInput={(e) => setNewWorkflowVarDefault(e.currentTarget.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  addWorkflowVariableFromForm();
+                }
+              }}
+            />
+            <button
+              type="button"
+              onClick={addWorkflowVariableFromForm}
+              class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white transition-colors shrink-0"
+            >
+              Add
+            </button>
+          </div>
+        </Show>
+
+        {/* Deduplicated Workflow Downstream Variables Grid */}
+        <Show when={liveWorkflowDownstreamVars().length > 0}>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5 pt-1 border-t border-indigo-500/15">
+            <For each={liveWorkflowDownstreamVars()}>
+              {(wfVar) => {
+                const isSetInAnyDash = () => varConfigStatus().configuredVars.includes(wfVar.name);
+                const selectOpts = () =>
+                  (wfVar.options || "")
+                    .split(",")
+                    .map((o) => o.trim())
+                    .filter(Boolean);
+                const tokenText = () => `{{ ${wfVar.name} }}`;
+
+                return (
+                  <div
+                    class={`p-2.5 rounded-lg border space-y-2 transition-colors ${
+                      wfVar.hasDefaultValue
+                        ? "border-emerald-500/35 bg-emerald-950/15"
+                        : "border-indigo-500/25 bg-[#0d0d16]"
+                    }`}
+                  >
+                    <div class="flex items-center justify-between gap-2">
+                      <div class="flex items-center gap-1.5 min-w-0 flex-wrap">
+                        <button
+                          type="button"
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            const inserted = insertTextAtCursor(tokenText());
+                            if (!inserted && !isServer && navigator?.clipboard?.writeText) {
+                              navigator.clipboard.writeText(tokenText());
+                              setActionMessage({ type: "success", text: `Copied ${tokenText()} to clipboard` });
+                            }
+                          }}
+                          class="font-mono text-xs font-bold text-indigo-200 hover:text-white bg-indigo-500/15 hover:bg-indigo-500/30 border border-indigo-500/30 px-1.5 py-0.5 rounded truncate"
+                          title={hasActiveInput() ? "Click to insert into active field" : "Click to copy variable token"}
+                        >
+                          {tokenText()}
+                        </button>
+                        <Show
+                          when={wfVar.usedInSteps.length > 0}
+                          fallback={
+                            <span class="text-[9px] font-medium px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-400 border border-zinc-700">
+                              Manual
+                            </span>
+                          }
+                        >
+                          <span
+                            class="text-[9px] font-medium px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-500/30"
+                            title={`Used in: ${wfVar.usedInSteps.map((s) => s.stepName).join(", ")}`}
+                          >
+                            {wfVar.usedInSteps.length} {wfVar.usedInSteps.length === 1 ? "step" : "steps"}
+                          </span>
+                        </Show>
+                        <Show when={wfVar.hasDefaultValue}>
+                          <span class="text-[9px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/35">
+                            ✓ Test Value Set
+                          </span>
+                        </Show>
+                        <Show when={isSetInAnyDash()}>
+                          <span class="text-[9px] font-semibold px-1.5 py-0.5 rounded bg-blue-500/15 text-blue-300 border border-blue-500/30">
+                            In Dashboard
+                          </span>
+                        </Show>
+                      </div>
+                      <Show when={wfVar.definedOnWorkflow}>
+                        <button
+                          type="button"
+                          onClick={() => removeWorkflowVariable(wfVar.name)}
+                          class="text-[#5b5b6e] hover:text-red-400 text-xs px-1 shrink-0"
+                          title={
+                            wfVar.usedInSteps.length > 0
+                              ? "Clear workflow-level default & settings"
+                              : "Remove manual workflow variable"
+                          }
+                        >
+                          ✕
+                        </button>
+                      </Show>
+                    </div>
+
+                    {/* Default / Test Value Input */}
+                    <div class="flex items-center gap-2">
+                      <label class="text-[10px] font-semibold text-indigo-300 shrink-0 w-20">
+                        Test / Default:
+                      </label>
+                      <Show
+                        when={wfVar.type === "boolean"}
+                        fallback={
+                          <Show
+                            when={wfVar.type === "select" && selectOpts().length > 0}
+                            fallback={
+                              <input
+                                type={wfVar.type === "number" ? "number" : "text"}
+                                class="flex-1 bg-[#0a0a0f] border border-indigo-500/30 rounded px-2 py-1 text-xs font-mono text-white placeholder-[#5b5b6e] focus:border-indigo-400 outline-none"
+                                placeholder="Simulate dashboard value (overridden by Dashboard)"
+                                value={
+                                  wfVar.defaultValue === undefined || wfVar.defaultValue === null
+                                    ? ""
+                                    : Array.isArray(wfVar.defaultValue)
+                                      ? wfVar.defaultValue.join(", ")
+                                      : String(wfVar.defaultValue)
+                                }
+                                onInput={(e) => {
+                                  const raw = e.currentTarget.value;
+                                  upsertWorkflowVariable(wfVar.name, {
+                                    defaultValue: raw === "" ? undefined : raw,
+                                  });
+                                }}
+                              />
+                            }
+                          >
+                            <select
+                              class="flex-1 bg-[#0a0a0f] border border-indigo-500/30 rounded px-2 py-1 text-xs text-white focus:border-indigo-400 outline-none"
+                              value={wfVar.defaultValue !== undefined ? String(wfVar.defaultValue) : ""}
+                              onChange={(e) =>
+                                upsertWorkflowVariable(wfVar.name, {
+                                  defaultValue: e.currentTarget.value === "" ? undefined : e.currentTarget.value,
+                                })
+                              }
+                            >
+                              <option value="">(No default)</option>
+                              <For each={selectOpts()}>{(opt) => <option value={opt}>{opt}</option>}</For>
+                            </select>
+                          </Show>
+                        }
+                      >
+                        <select
+                          class="flex-1 bg-[#0a0a0f] border border-indigo-500/30 rounded px-2 py-1 text-xs text-white focus:border-indigo-400 outline-none"
+                          value={
+                            wfVar.defaultValue === true || wfVar.defaultValue === "true"
+                              ? "true"
+                              : wfVar.defaultValue === false || wfVar.defaultValue === "false"
+                                ? "false"
+                                : ""
+                          }
+                          onChange={(e) => {
+                            const val = e.currentTarget.value;
+                            upsertWorkflowVariable(wfVar.name, {
+                              defaultValue: val === "" ? undefined : val === "true",
+                            });
+                          }}
+                        >
+                          <option value="">(No default)</option>
+                          <option value="true">true</option>
+                          <option value="false">false</option>
+                        </select>
+                      </Show>
+                    </div>
+
+                    {/* Shared Alias, Type & Optional-on-Dashboard Controls */}
+                    <div class="flex flex-wrap items-center gap-2 text-[10px]">
+                      <div class="flex items-center gap-1 flex-1 min-w-[120px]">
+                        <span class="text-[#8b8b9e] font-semibold shrink-0">Alias:</span>
+                        <input
+                          type="text"
+                          class="w-full bg-[#0a0a0f] border border-[#2a2a3a] rounded px-1.5 py-0.5 text-[11px] text-white placeholder-[#5b5b6e] focus:border-indigo-400 outline-none"
+                          placeholder="e.g. Target Space"
+                          value={wfVar.alias || ""}
+                          onInput={(e) => upsertWorkflowVariable(wfVar.name, { alias: e.currentTarget.value })}
+                        />
+                      </div>
+                      <div class="flex items-center gap-1">
+                        <span class="text-[#8b8b9e] font-semibold shrink-0">Type:</span>
+                        <select
+                          class="bg-[#0a0a0f] border border-[#2a2a3a] rounded px-1.5 py-0.5 text-[11px] text-white focus:border-indigo-400 outline-none"
+                          value={wfVar.type || "string"}
+                          onChange={(e) => upsertWorkflowVariable(wfVar.name, { type: e.currentTarget.value as any })}
+                        >
+                          <option value="string">String</option>
+                          <option value="number">Number</option>
+                          <option value="boolean">Boolean</option>
+                          <option value="select">Select</option>
+                          <option value="list">List</option>
+                          <option value="textarea">Textarea</option>
+                        </select>
+                      </div>
+                      <label
+                        class="inline-flex items-center gap-1 text-[10px] text-[#a0a0b5] cursor-pointer select-none ml-auto"
+                        title="When unchecked (default), Dashboards still turn red until a form field or data input supplies this variable. Check to allow Dashboards to rely on the workflow default without warning."
+                      >
+                        <input
+                          type="checkbox"
+                          checked={Boolean(wfVar.optionalOnDashboard)}
+                          onChange={(e) =>
+                            upsertWorkflowVariable(wfVar.name, {
+                              optionalOnDashboard: e.currentTarget.checked,
+                            })
+                          }
+                          class="rounded border-[#2a2a3a] bg-[#0a0a0f] text-indigo-500 focus:ring-indigo-500"
+                        />
+                        <span>Optional on Dashboard</span>
+                      </label>
+                    </div>
+                  </div>
+                );
+              }}
             </For>
           </div>
-        </div>
-      </Show>
+        </Show>
+      </div>
 
 
       <Show when={liveStreamEvents.length > 0}>
@@ -1882,12 +2209,81 @@ export default function WorkflowBuilder() {
                       "📥 SOURCE (Data Producer)";
 
                     return (
-                  <div class={`card p-5 relative border-l-4 ${borderCls()} ${isDryRunStep() ? "ring-1 ring-amber-500/45 border-dashed" : ""}`}>
+                  <div
+                    onDragOver={(e) => {
+                      if (draggedStepIndex() === null) return;
+                      e.preventDefault();
+                      if (dragOverStepIndex() !== index()) {
+                        setDragOverStepIndex(index());
+                      }
+                    }}
+                    onDragLeave={() => {
+                      if (dragOverStepIndex() === index()) {
+                        setDragOverStepIndex(null);
+                      }
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      const from = draggedStepIndex();
+                      setDraggedStepIndex(null);
+                      setDragOverStepIndex(null);
+                      if (from !== null && from !== index()) {
+                        moveStep(from, index());
+                      }
+                    }}
+                    class={`card p-5 relative border-l-4 transition-all ${borderCls()} ${
+                      isDryRunStep() ? "ring-1 ring-amber-500/45 border-dashed" : ""
+                    } ${
+                      dragOverStepIndex() === index() && draggedStepIndex() !== index()
+                        ? "ring-2 ring-purple-400/80 -translate-y-0.5"
+                        : ""
+                    } ${
+                      draggedStepIndex() === index() ? "opacity-60" : ""
+                    }`}
+                  >
                     <div class="absolute -left-[14px] -top-[14px] flex h-6 w-6 items-center justify-center rounded-full bg-purple-600 text-xs font-bold text-white ring-4 ring-[#0a0a0f]">
                       {index() + 1}
                     </div>
                     <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
                       <div class="flex flex-wrap items-center gap-2">
+                        <Show when={steps.length > 1}>
+                          <div class="inline-flex items-center rounded-lg border border-[#2a2a3a] bg-[#141420] overflow-hidden">
+                            <span
+                              draggable={true}
+                              onDragStart={(e) => {
+                                setDraggedStepIndex(index());
+                                e.dataTransfer?.setData("text/plain", String(index()));
+                                if (e.dataTransfer) e.dataTransfer.effectAllowed = "move";
+                              }}
+                              onDragEnd={() => {
+                                setDraggedStepIndex(null);
+                                setDragOverStepIndex(null);
+                              }}
+                              title="Drag to reorder step"
+                              class="px-1.5 py-0.5 text-[11px] text-[#8b8b9e] hover:text-white cursor-grab active:cursor-grabbing select-none border-r border-[#2a2a3a]"
+                            >
+                              ⋮⋮
+                            </span>
+                            <button
+                              type="button"
+                              disabled={index() === 0}
+                              onClick={() => moveStep(index(), index() - 1)}
+                              title="Move step up"
+                              class="px-1.5 py-0.5 text-[11px] text-[#8b8b9e] hover:text-white hover:bg-[#1f1f30] disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+                            >
+                              ↑
+                            </button>
+                            <button
+                              type="button"
+                              disabled={index() === steps.length - 1}
+                              onClick={() => moveStep(index(), index() + 1)}
+                              title="Move step down"
+                              class="px-1.5 py-0.5 text-[11px] text-[#8b8b9e] hover:text-white hover:bg-[#1f1f30] disabled:opacity-30 disabled:cursor-not-allowed transition-colors border-l border-[#2a2a3a]"
+                            >
+                              ↓
+                            </button>
+                          </div>
+                        </Show>
                         <span class={`text-[10px] font-bold px-2.5 py-0.5 rounded-full border ${badgeCls()}`}>
                           {badgeText()}
                         </span>
@@ -4747,28 +5143,57 @@ export default function WorkflowBuilder() {
                                 </div>
                               </Show>
 
-                              {/* 🔴 DOWNSTREAM (Download / Incoming from Dashboard) */}
+                              {/* 📥 DOWNSTREAM INPUTS (Workflow Default / Dashboard Input — Never Red) */}
                               <Show when={downVars().length > 0}>
                                 <div class="space-y-1.5 pt-1">
-                                  <div class="flex items-center gap-1.5 text-[10px] font-bold text-red-400 uppercase tracking-wider">
-                                    <span class="h-1.5 w-1.5 rounded-full bg-red-400"></span>
-                                    <span>🔴 Downstream (Download from Dashboard)</span>
+                                  <div class="flex items-center gap-1.5 text-[10px] font-bold text-sky-300 uppercase tracking-wider">
+                                    <span class="h-1.5 w-1.5 rounded-full bg-sky-400"></span>
+                                    <span>📥 Input Variables (Workflow Default / Dashboard)</span>
                                   </div>
                                   <Index each={downVars()}>
                                     {(v) => {
-                                      const isSetInDash = () => {
-                                        let clean = v().name;
-                                        if (clean.startsWith("form.")) clean = clean.slice(5);
-                                        if (clean.startsWith("dashboard_form.")) clean = clean.slice(15);
-                                        return varConfigStatus().configuredVars.includes(clean);
+                                      const canonicalName = () => cleanVarName(v().name);
+                                      const sharedWfVar = () =>
+                                        workflowVariables.find((wv) => cleanVarName(wv.name) === canonicalName());
+                                      const hasStepOverride = () => hasNonEmptyDefault(v().defaultValue);
+                                      const hasEffectiveDefault = () =>
+                                        hasStepOverride() || hasNonEmptyDefault(sharedWfVar()?.defaultValue);
+                                      const effectiveDefaultVal = () => {
+                                        const raw = hasStepOverride()
+                                          ? v().defaultValue
+                                          : sharedWfVar()?.defaultValue;
+                                        if (raw === undefined || raw === null) return "";
+                                        return Array.isArray(raw) ? raw.join(", ") : String(raw);
+                                      };
+                                      const effectiveType = () =>
+                                        (v().type && v().type !== "string" ? v().type : sharedWfVar()?.type) || "string";
+                                      const effectiveAlias = () => v().alias || sharedWfVar()?.alias || "";
+                                      const isSetInDash = () =>
+                                        varConfigStatus().configuredVars.includes(canonicalName());
+                                      const [overrideMode, setOverrideMode] = createSignal(hasStepOverride());
+
+                                      const handleDefaultInput = (raw: string) => {
+                                        const nextVal = raw === "" ? undefined : raw;
+                                        if (overrideMode()) {
+                                          updateVar(v().name, { defaultValue: nextVal });
+                                        } else {
+                                          upsertWorkflowVariable(canonicalName(), {
+                                            defaultValue: nextVal,
+                                            ...(v().alias ? { alias: v().alias } : {}),
+                                            ...(v().type ? { type: v().type } : {}),
+                                          });
+                                          if (hasStepOverride()) {
+                                            updateVar(v().name, { defaultValue: undefined });
+                                          }
+                                        }
                                       };
 
                                       return (
                                         <div
                                           class={`p-2 rounded-lg border space-y-1.5 transition-all ${
-                                            isSetInDash()
-                                              ? "border-emerald-500/40 bg-emerald-950/20"
-                                              : "border-red-500/30 bg-red-950/20"
+                                            hasEffectiveDefault()
+                                              ? "border-emerald-500/35 bg-emerald-950/15"
+                                              : "border-sky-500/30 bg-sky-950/15"
                                           }`}
                                         >
                                           <div class="flex items-center justify-between gap-2">
@@ -4776,10 +5201,10 @@ export default function WorkflowBuilder() {
                                               <button
                                                 type="button"
                                                 onClick={() => toggleVarDirection(v().name)}
-                                                class="text-[9px] font-bold px-1.5 py-0.5 rounded bg-red-500/20 text-red-300 hover:bg-emerald-500/20 hover:text-emerald-300 transition-colors shrink-0"
-                                                title="Click to toggle to Upstream (Green)"
+                                                class="text-[9px] font-bold px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 hover:bg-emerald-500/20 hover:text-emerald-300 transition-colors shrink-0"
+                                                title="Click to toggle to Upstream (Output)"
                                               >
-                                                ↓ DOWN
+                                                ↓ IN
                                               </button>
                                               <button
                                                 type="button"
@@ -4791,7 +5216,7 @@ export default function WorkflowBuilder() {
                                               </button>
                                               <span
                                                 class={`text-[11px] font-mono truncate ${
-                                                  isSetInDash() ? "text-emerald-200" : "text-red-200"
+                                                  hasEffectiveDefault() ? "text-emerald-200" : "text-sky-200"
                                                 }`}
                                                 title={v().name}
                                               >
@@ -4800,15 +5225,29 @@ export default function WorkflowBuilder() {
                                             </div>
                                             <div class="flex items-center gap-1.5 shrink-0">
                                               <Show
-                                                when={isSetInDash()}
+                                                when={hasStepOverride()}
                                                 fallback={
-                                                  <span class="text-[9px] font-semibold px-1.5 py-0.5 rounded bg-red-500/20 text-red-300 border border-red-500/30">
-                                                    🔴 Needs Dash
-                                                  </span>
+                                                  <Show
+                                                    when={hasEffectiveDefault()}
+                                                    fallback={
+                                                      <span class="text-[9px] font-semibold px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">
+                                                        Runtime Input
+                                                      </span>
+                                                    }
+                                                  >
+                                                    <span class="text-[9px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                                                      ✓ Workflow Default
+                                                    </span>
+                                                  </Show>
                                                 }
                                               >
-                                                <span class="text-[9px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                                                  🟢 Set in Dash
+                                                <span class="text-[9px] font-semibold px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/35">
+                                                  Step Override
+                                                </span>
+                                              </Show>
+                                              <Show when={isSetInDash()}>
+                                                <span class="text-[9px] font-semibold px-1.5 py-0.5 rounded bg-blue-500/15 text-blue-300 border border-blue-500/30">
+                                                  In Dash
                                                 </span>
                                               </Show>
                                               <button
@@ -4821,18 +5260,64 @@ export default function WorkflowBuilder() {
                                               </button>
                                             </div>
                                           </div>
+
+                                          {/* Default / Test Value Input (Simulated Form Input — Overridden by Dashboard) */}
                                           <div class="flex items-center gap-2">
-                                            <label class={`text-[10px] font-semibold shrink-0 ${isSetInDash() ? "text-emerald-400/80" : "text-red-400/80"}`}>Alias:</label>
+                                            <label class="text-[10px] font-semibold text-indigo-300 shrink-0">
+                                              Test / Default:
+                                            </label>
+                                            <input
+                                              type={effectiveType() === "number" ? "number" : "text"}
+                                              class="flex-1 bg-[#0a0a0f] border border-indigo-500/30 rounded px-2 py-0.5 text-xs font-mono text-white placeholder-[#5b5b6e] focus:border-indigo-400 outline-none"
+                                              placeholder={
+                                                overrideMode()
+                                                  ? "Step-only value (Dashboard overwrites)"
+                                                  : "Shared workflow value (Dashboard overwrites)"
+                                              }
+                                              value={effectiveDefaultVal()}
+                                              onInput={(e) => handleDefaultInput(e.currentTarget.value)}
+                                            />
+                                            <button
+                                              type="button"
+                                              onClick={() => {
+                                                if (overrideMode()) {
+                                                  setOverrideMode(false);
+                                                  if (hasStepOverride()) {
+                                                    updateVar(v().name, { defaultValue: undefined });
+                                                  }
+                                                } else {
+                                                  setOverrideMode(true);
+                                                }
+                                              }}
+                                              title={
+                                                overrideMode()
+                                                  ? "Currently overriding only this step. Click to share across the whole workflow."
+                                                  : "Shared across all steps using this variable. Click to set a step-only override."
+                                              }
+                                              class={`text-[9px] font-semibold px-1.5 py-0.5 rounded border shrink-0 transition-colors ${
+                                                overrideMode()
+                                                  ? "bg-amber-500/20 text-amber-200 border-amber-500/40 hover:bg-amber-500/30"
+                                                  : "bg-indigo-500/15 text-indigo-300 border-indigo-500/30 hover:bg-indigo-500/30"
+                                              }`}
+                                            >
+                                              {overrideMode() ? "Step only ✕" : "Shared"}
+                                            </button>
+                                          </div>
+
+                                          <div class="flex items-center gap-2">
+                                            <label class="text-[10px] font-semibold shrink-0 text-sky-300/80">Alias:</label>
                                             <input
                                               type="text"
-                                              class={`flex-1 bg-[#0a0a0f] border rounded px-2 py-0.5 text-xs text-white placeholder-[#5b5b6e] outline-none ${
-                                                isSetInDash()
-                                                  ? "border-emerald-500/30 focus:border-emerald-400"
-                                                  : "border-red-500/30 focus:border-red-400"
-                                              }`}
+                                              class="flex-1 bg-[#0a0a0f] border border-sky-500/30 focus:border-sky-400 rounded px-2 py-0.5 text-xs text-white placeholder-[#5b5b6e] outline-none"
                                               placeholder="e.g. Target Table"
-                                              value={v().alias || ""}
-                                              onInput={(e) => updateVar(v().name, { alias: e.currentTarget.value })}
+                                              value={effectiveAlias()}
+                                              onInput={(e) => {
+                                                const nextAlias = e.currentTarget.value;
+                                                updateVar(v().name, { alias: nextAlias });
+                                                if (sharedWfVar()) {
+                                                  upsertWorkflowVariable(canonicalName(), { alias: nextAlias });
+                                                }
+                                              }}
                                             />
                                           </div>
                                           <div class="grid grid-cols-2 gap-2 pt-0.5">

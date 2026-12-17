@@ -3,7 +3,7 @@ import { isServer } from "solid-js/web";
 import { A } from "@solidjs/router";
 import { createClientResource } from "~/lib/clientResource";
 
-import { checkWorkflowConfiguredInDashboards, getWorkflowDashboardUsage } from "~/lib/workflowVariableChecker";
+import { collectWorkflowDownstreamVariables, getWorkflowDashboardUsage } from "~/lib/workflowVariableChecker";
 import { GroupTagPicker } from "~/components/GroupTagPicker";
 import VoteControl from "~/components/VoteControl";
 import { compareByVotes } from "~/lib/votes";
@@ -329,25 +329,25 @@ export default function Workflows() {
         <div class="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
           <For each={sortedWorkflows()}>
             {(workflow: any) => {
-              const vStatus = createMemo(() => checkWorkflowConfiguredInDashboards(workflow, dashboards() || []));
+              const downstreamVars = createMemo(() => collectWorkflowDownstreamVariables(workflow));
+              const defaultsSetCount = createMemo(
+                () => downstreamVars().filter((v) => v.hasDefaultValue).length
+              );
               const usage = createMemo(() => getWorkflowDashboardUsage(workflow, dashboards() || []));
               const rawWfId = () => {
                 const idStr = typeof workflow?.id === "string" ? workflow.id : String(workflow?.id || "");
                 return idStr.includes(":") ? idStr.split(":")[1] : idStr;
               };
+              const varsTooltip = () =>
+                downstreamVars()
+                  .map((v) =>
+                    v.hasDefaultValue
+                      ? `{{ ${v.name} }} = ${Array.isArray(v.defaultValue) ? v.defaultValue.join(", ") : String(v.defaultValue)}`
+                      : `{{ ${v.name} }}`
+                  )
+                  .join("\n");
               return (
                 <A href={`/workflows/${rawWfId()}`} class="card group relative flex flex-col justify-between p-6 transition-all duration-300 hover:-translate-y-1 hover:border-blue-500/50 hover:shadow-lg hover:shadow-blue-500/10 overflow-hidden">
-                  {/* Translucent top color: light red on top when workflow has variables and unconfigured in dashboard, light green when all configured */}
-                  <Show when={vStatus().hasVariables}>
-                    <div
-                      class={`absolute top-0 left-0 right-0 h-12 rounded-t-2xl pointer-events-none transition-colors border-b ${
-                        vStatus().allConfigured
-                          ? "bg-emerald-500/20 border-emerald-500/30"
-                          : "bg-red-500/20 border-red-500/30"
-                      }`}
-                    />
-                  </Show>
-
                   <div>
                     <div class="mb-4 flex items-center justify-between relative z-10">
                       <div class="flex h-10 w-10 items-center justify-center rounded-lg bg-gradient-to-br from-indigo-500/20 to-purple-500/20 text-indigo-400 ring-1 ring-indigo-500/30">
@@ -357,13 +357,15 @@ export default function Workflows() {
                       </div>
                       
                       <div class="flex items-center gap-2">
-                        <Show when={vStatus().hasVariables}>
-                          <span class={`rounded-full border px-2 py-0.5 text-[9px] font-bold uppercase tracking-wide backdrop-blur-sm ${
-                            vStatus().allConfigured
-                              ? "border-emerald-500/40 bg-emerald-500/20 text-emerald-300"
-                              : "border-red-500/40 bg-red-500/20 text-red-300"
-                          }`}>
-                            {vStatus().allConfigured ? "✓ Vars Configured" : "⚠️ Vars Unconfigured"}
+                        <Show when={downstreamVars().length > 0}>
+                          <span
+                            class="rounded-full border border-indigo-500/35 bg-indigo-500/15 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wide text-indigo-200 backdrop-blur-sm"
+                            title={varsTooltip()}
+                          >
+                            📥 {downstreamVars().length} {downstreamVars().length === 1 ? "Var" : "Vars"}
+                            <Show when={defaultsSetCount() > 0}>
+                              {" "}· {defaultsSetCount()} Default{defaultsSetCount() === 1 ? "" : "s"}
+                            </Show>
                           </span>
                         </Show>
 

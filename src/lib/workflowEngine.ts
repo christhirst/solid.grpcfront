@@ -38,6 +38,7 @@ import {
   type NormalizedAuthzInput,
 } from "~/lib/authzenProto";
 import { getStepCategory, isExternalStepType, type StepCategory, type WorkflowStep, type StepVariable } from "./stepCategories";
+import { resolveWorkflowVariableDefaults } from "./workflowVariableChecker";
 import {
   collectLoopBodyStepIds,
   detectStepCycles,
@@ -557,10 +558,124 @@ export function safeJsonParseWithEscapes(raw: string): any {
   }
 }
 
+function isDefinedNonEmptyFormValue(val: unknown): boolean {
+  return val !== undefined && val !== "";
+}
+
+function stripFormPrefixPath(path: string): string | null {
+  if (path.startsWith("form.")) return path.slice(5);
+  if (path.startsWith("dashboard_form.")) return path.slice(15);
+  return null;
+}
+
+function resolveAliasPath(path: string, aliasMap?: Record<string, string>): string | null {
+  if (!aliasMap) return null;
+  if (path in aliasMap) return aliasMap[path];
+  const dotIdx = path.indexOf(".");
+  if (dotIdx > 0) {
+    const head = path.slice(0, dotIdx);
+    if (head in aliasMap) {
+      return `${aliasMap[head]}${path.slice(dotIdx)}`;
+    }
+  }
+  return null;
+}
+
+function lookupFormContainer(
+  container: Record<string, any> | undefined,
+  path: string,
+  aliasMap?: Record<string, string>
+): unknown {
+  if (!container || typeof container !== "object") return undefined;
+  const direct = get(container, path);
+  if (isDefinedNonEmptyFormValue(direct)) return direct;
+  const aliased = resolveAliasPath(path, aliasMap);
+  if (aliased) {
+    const viaAlias = get(container, aliased);
+    if (isDefinedNonEmptyFormValue(viaAlias)) return viaAlias;
+  }
+  return undefined;
+}
+
+/**
+ * Resolves a template variable path against the workflow execution context with strict precedence:
+ * 1. Direct non-form context paths (steps.*, auth.*, oauth.*, connections.*, $user.*, item.*, loop.*, variables.*)
+ * 2. Dashboard / trigger form inputs (context.form, context.dashboard_form) — ALWAYS override workflow/step defaults
+ * 3. Per-step downstream default overrides (context.__stepDefaultVars)
+ * 4. Workflow-level defaults & runtime upstream variables (context.variables)
+ * 5. Explicit empty form values (preserved when no default exists)
+ * 6. OpenBao / Vault secret refs (context.__vaultRefs)
+ */
+export function resolveTemplateVariable(path: string, context: Record<string, any>): unknown {
+  const aliasMap = context.__varAliasMap as Record<string, string> | undefined;
+  const strippedFormPath = stripFormPrefixPath(path);
+
+  // 1. Direct non-form context paths
+  if (strippedFormPath === null) {
+    const directVal = get(context, path);
+    if (directVal !== undefined) return directVal;
+  }
+
+  // 2. Dashboard / trigger form inputs (non-empty values ALWAYS overwrite workflow/step defaults)
+  const formLookupKey = strippedFormPath ?? path;
+  const fromForm = lookupFormContainer(context.form, formLookupKey, aliasMap);
+  if (fromForm !== undefined) return fromForm;
+
+  const fromDashForm = lookupFormContainer(context.dashboard_form, formLookupKey, aliasMap);
+  if (fromDashForm !== undefined) return fromDashForm;
+
+  // 3. Per-step explicit downstream override (overridden by Dashboard, overrides workflow default)
+  const stepDefaults = context.__stepDefaultVars as Record<string, unknown> | undefined;
+  if (stepDefaults) {
+    const fromStep = get(stepDefaults, formLookupKey);
+    if (fromStep !== undefined) return fromStep;
+    const aliased = resolveAliasPath(formLookupKey, aliasMap);
+    if (aliased) {
+      const fromStepAlias = get(stepDefaults, aliased);
+      if (fromStepAlias !== undefined) return fromStepAlias;
+    }
+  }
+
+  // 4. Workflow-level defaults & upstream runtime variables
+  if (context.variables) {
+    const fromVars = get(context.variables, formLookupKey);
+    if (fromVars !== undefined) return fromVars;
+    if (strippedFormPath !== null) {
+      const fromExactVars = get(context.variables, path);
+      if (fromExactVars !== undefined) return fromExactVars;
+    }
+    const aliased = resolveAliasPath(formLookupKey, aliasMap);
+    if (aliased) {
+      const fromVarsAlias = get(context.variables, aliased);
+      if (fromVarsAlias !== undefined) return fromVarsAlias;
+    }
+  }
+
+  // 5. Preserve explicit empty form string if no workflow/step default existed
+  if (strippedFormPath !== null) {
+    const rawDirect = get(context, path);
+    if (rawDirect !== undefined) return rawDirect;
+  }
+  const rawFormFallback = context.form ? get(context.form, formLookupKey) : undefined;
+  if (rawFormFallback !== undefined) return rawFormFallback;
+  const rawDashFormFallback = context.dashboard_form
+    ? get(context.dashboard_form, formLookupKey)
+    : undefined;
+  if (rawDashFormFallback !== undefined) return rawDashFormFallback;
+
+  // 6. Vault secret references
+  if (context.__vaultRefs && path in context.__vaultRefs) {
+    return context.__vaultRefs[path];
+  }
+
+  return undefined;
+}
+
 /**
  * Replace {{ path.to.variable }} in a string using the context object.
  * Supports direct paths (e.g. steps.step_1.response, auth.token) and falls back
- * to bare downstream form variables (e.g. {{ DB_Table }} -> context.form.DB_Table).
+ * to bare downstream form variables (e.g. {{ DB_Table }} -> context.form.DB_Table)
+ * and workflow/step default values (context.variables).
  * Preserves escaped tokens \{{ ... }} literally as {{ ... }}.
  * Preserves step-level literal variables and unconfigured variables literally.
  */
@@ -581,19 +696,7 @@ export function interpolateTemplate(template: string, context: Record<string, an
       return `{{ ${rawPath} }}`;
     }
 
-    let val = get(context, path);
-    if (val === undefined && context.form) {
-      val = get(context.form, path);
-    }
-    if (val === undefined && context.dashboard_form) {
-      val = get(context.dashboard_form, path);
-    }
-    if (val === undefined && context.variables) {
-      val = get(context.variables, path);
-    }
-    if (val === undefined && context.__vaultRefs && path in context.__vaultRefs) {
-      val = context.__vaultRefs[path];
-    }
+    const val = resolveTemplateVariable(path, context);
     if (val === undefined) {
       // If the token is an upstream query/calculation expression (not a variable lookup),
       // unwrap it instead of wiping to empty string so queries can execute
@@ -641,11 +744,7 @@ export function evaluatePayload(templateObj: any, context: Record<string, any>):
         return templateObj;
       }
 
-      let val = get(context, path);
-      if (val === undefined && context.form) val = get(context.form, path);
-      if (val === undefined && context.dashboard_form) val = get(context.dashboard_form, path);
-      if (val === undefined && context.variables) val = get(context.variables, path);
-      if (val === undefined && context.__vaultRefs && path in context.__vaultRefs) val = context.__vaultRefs[path];
+      const val = resolveTemplateVariable(path, context);
       if (val !== undefined) return val;
       const isCalculation = /\b(SELECT|FROM|WHERE|count\(|LET|RETURN|IF)\b/i.test(path) || /[><=]/.test(path);
       if (isCalculation) return path;
@@ -796,19 +895,47 @@ export function sortStepsTopologically(steps: WorkflowStep[]): WorkflowStep[] {
   return sorted.length === steps.length ? sorted : steps;
 }
 
+const MUTATING_GRPC_METHOD_RE =
+  /^(Create|Delete|Remove|Update|Upsert|Put|Patch|Set|Add|Grant|Revoke|Assign|Unassign|Drop|Insert|Reset|Clear|Enable|Disable|Publish|Unpublish|Approve|Reject|Cancel|Archive|Restore|Move|Rename|Apply|Execute|Trigger|Invoke|Run|Send|Emit|Write|Save|Register|Unregister|Bind|Unbind|Attach|Detach|Lock|Unlock|Rotate|Start|Stop|Restart|Terminate|Kill|Purge)/i;
+
+const MUTATING_HTTP_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+const MUTATING_S3_ACTIONS = new Set(["put", "upload", "delete", "remove", "copy", "move"]);
+
 export function isBarrierStep(step: WorkflowStep, workflowDirection?: "read" | "write"): boolean {
   if (step.type === "approval" || step.type === "loop") return true;
   if ((step as any).direction === "write") return true;
   if (workflowDirection === "write" && (step as any).direction !== "read") return true;
   if (step.type === "oauth_token" || step.type === "authz") return true;
-  if (
-    step.type === "database" &&
-    (step as any).direction !== "read" &&
-    /\b(CREATE|UPDATE|DELETE|INSERT|UPSERT|REMOVE|DEFINE|RELATE)\b/i.test(
-      (step as any).surrealQuery || step.requestBodyTemplate || ""
-    )
-  ) {
-    return true;
+
+  const isExplicitRead = (step as any).direction === "read";
+  if (!isExplicitRead) {
+    const stepType = step.type || "grpc";
+    if (
+      stepType === "database" &&
+      /\b(CREATE|UPDATE|DELETE|INSERT|UPSERT|REMOVE|DEFINE|RELATE)\b/i.test(
+        (step as any).surrealQuery || step.requestBodyTemplate || ""
+      )
+    ) {
+      return true;
+    }
+    if (stepType === "grpc" || stepType === "grpc_stream") {
+      const methodName = String(step.methodName || (step as any).grpcMethod || "").trim();
+      if (methodName && MUTATING_GRPC_METHOD_RE.test(methodName)) {
+        return true;
+      }
+    }
+    if (stepType === "rest" || stepType === "rest_stream") {
+      const httpMethod = String(step.restMethod || (step as any).method || "").trim().toUpperCase();
+      if (httpMethod && MUTATING_HTTP_METHODS.has(httpMethod)) {
+        return true;
+      }
+    }
+    if (stepType === "s3") {
+      const action = String((step as any).s3Action || (step as any).action || "").trim().toLowerCase();
+      if (action && MUTATING_S3_ACTIONS.has(action)) {
+        return true;
+      }
+    }
   }
   return false;
 }
@@ -1570,6 +1697,15 @@ async function _runWorkflowBackground(
     context.connections = context.connections || {};
     context.oauth = context.oauth || {};
     context.variables = context.variables || {};
+    const { workflowDefaults, aliasToCanonical } = resolveWorkflowVariableDefaults(workflow);
+    for (const [varKey, varDefaultVal] of Object.entries(workflowDefaults)) {
+      if (!(varKey in context.variables) || context.variables[varKey] === undefined) {
+        context.variables[varKey] = varDefaultVal;
+      }
+    }
+    if (Object.keys(aliasToCanonical).length > 0) {
+      context.__varAliasMap = { ...(context.__varAliasMap || {}), ...aliasToCanonical };
+    }
     const runContext = context;
 
     const executeSingleStep = async (
@@ -1592,9 +1728,14 @@ async function _runWorkflowBackground(
           }
         }
       }
+      const { stepOverrides } = resolveWorkflowVariableDefaults(workflow, step);
       // Shallow per-step view over base context so parallel steps / loop iterations stay isolated
       const baseStepCtx = contextOverride || runContext;
-      const context: typeof runContext = { ...baseStepCtx, __stepLiteralVars: stepLiteralVars };
+      const context: typeof runContext = {
+        ...baseStepCtx,
+        __stepLiteralVars: stepLiteralVars,
+        ...(Object.keys(stepOverrides).length > 0 ? { __stepDefaultVars: stepOverrides } : {}),
+      };
       const stepLogs: WorkflowRunLog[] = [];
       let pendingApproval: PendingApprovalInfo | undefined;
       const pushStepLog = (entry: WorkflowRunLog) => {

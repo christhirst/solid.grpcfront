@@ -97,11 +97,15 @@ export interface StepVariable {
   id: string;
   name: string; // The bracketed token or expression, e.g. "DB_Table" or "count((SELECT id FROM incident_source)) > 0;"
   alias?: string; // Human-friendly alias, e.g. "has_incidents" or "target_table"
-  direction: "up" | "down"; // "up" = green (upload/output), "down" = red (download/input)
+  direction: "up" | "down"; // "up" = green (upload/output), "down" = input variable
   isLiteral?: boolean; // When true: excluded from dashboard form requirements, sent literally as {{ name }}
   type?: "string" | "number" | "boolean" | "select" | "list" | "textarea" | "query" | "any";
   options?: string; // Comma-separated options when type === "select"
   required?: boolean;
+  /** Default/test value used when running the workflow directly (overridden by Dashboard form inputs). */
+  defaultValue?: string | number | boolean | string[];
+  /** When true, Dashboards will not flag this variable as missing even without a form field (uses workflow default). */
+  optionalOnDashboard?: boolean;
   validator?: FormValidatorType;
   validatorPattern?: string;
   validatorMin?: number;

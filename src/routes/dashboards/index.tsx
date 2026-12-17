@@ -16,6 +16,7 @@ import {
   notifyListChanged,
   useAutoRefresh,
 } from "~/lib/useAutoRefresh";
+import { checkDashboardVariablesConfigured } from "~/lib/workflowVariableChecker";
 
 const formatDate = (value?: string) => {
   if (!value) return "No activity yet";
@@ -33,6 +34,7 @@ export default function Dashboards() {
   const [query, setQuery] = createSignal("");
   const [sortBy, setSortBy] = createSignal<"updated" | "top">("updated");
   const [error, setError] = createSignal("");
+  const [workflowsForbidden, setWorkflowsForbidden] = createSignal(false);
   let debounceTimer: ReturnType<typeof setTimeout> | undefined;
 
   const dashboardsCondFetcher = createConditionalJsonFetcher<DashboardSummary[]>((json) => {
@@ -41,6 +43,30 @@ export default function Dashboards() {
     }
     return Array.isArray(json.data) ? json.data : [];
   });
+
+  const workflowsCondFetcher = createConditionalJsonFetcher<any[]>((json) =>
+    json?.success && Array.isArray(json.data) ? json.data : []
+  );
+
+  const [workflows, { refetch: refetchWorkflows, mutate: mutateWorkflows }] = createClientResource<any[], boolean>(
+    () => (isServer ? false : true),
+    async (shouldFetch) => {
+      if (!shouldFetch) return [];
+      try {
+        const res = await fetch("/api/workflows", { credentials: "include", cache: "no-cache" });
+        if (res.status === 403 || res.status === 401) {
+          setWorkflowsForbidden(true);
+          return [];
+        }
+        workflowsCondFetcher.seedEtag("/api/workflows", res.headers.get("etag"));
+        const json = await res.json().catch(() => ({}));
+        return json?.success && Array.isArray(json.data) ? json.data : [];
+      } catch {
+        return [];
+      }
+    },
+    { initialValue: [] }
+  );
 
   const [dashboards, { refetch, mutate }] = createClientResource<DashboardSummary[], string | false>(
     () => (isServer ? false : query()),
@@ -72,18 +98,33 @@ export default function Dashboards() {
     onTick: async () => {
       const q = query();
       const url = q ? `/api/dashboards?q=${encodeURIComponent(q)}` : "/api/dashboards";
-      const res = await dashboardsCondFetcher.fetchIfChanged(url);
-      if (res.changed) {
-        mutate(res.data);
+      const [dashRes, wfRes] = await Promise.allSettled([
+        dashboardsCondFetcher.fetchIfChanged(url),
+        workflowsForbidden()
+          ? Promise.resolve({ changed: false as const })
+          : workflowsCondFetcher.fetchIfChanged("/api/workflows"),
+      ]);
+      if (dashRes.status === "fulfilled" && dashRes.value.changed) {
+        mutate(dashRes.value.data);
+      }
+      if (wfRes.status === "fulfilled" && wfRes.value.changed) {
+        mutateWorkflows(wfRes.value.data);
+      }
+      if (dashRes.status === "rejected") {
+        throw dashRes.reason;
       }
     },
     intervalMs: 30_000,
-    broadcastChannelKey: "dashboards",
+    broadcastChannelKey: ["dashboards", "workflows"],
   });
 
   onMount(() => {
     refetch();
-    const refreshUrls = () => { refetch(); };
+    refetchWorkflows();
+    const refreshUrls = () => {
+      refetch();
+      if (!workflowsForbidden()) refetchWorkflows();
+    };
     window.addEventListener("user-namespace-changed", refreshUrls);
     window.addEventListener("user-groups-changed", refreshUrls);
     onCleanup(() => {
@@ -161,7 +202,9 @@ export default function Dashboards() {
               size="sm"
               onClick={() => {
                 dashboardsCondFetcher.clearEtag();
+                workflowsCondFetcher.clearEtag();
                 refetch();
+                if (!workflowsForbidden()) refetchWorkflows();
               }}
               disabled={dashboards.loading}
               title="Refresh dashboards list (auto-refreshes every 30s while visible)"
@@ -268,12 +311,35 @@ export default function Dashboards() {
           </Show>
 
           <For each={visibleDashboards()}>
-            {(d) => (
+            {(d) => {
+              const varStatus = createMemo(() =>
+                checkDashboardVariablesConfigured(d, workflows() || [])
+              );
+              const isMissingVars = () =>
+                varStatus().hasVariables && !varStatus().allConfigured;
+              const missingTooltip = () =>
+                varStatus()
+                  .unconfiguredWidgets.map(
+                    (w) =>
+                      `${w.widgetLabel}: missing ${w.missingVars.map((v) => `{{ ${v} }}`).join(", ")}`
+                  )
+                  .join("\n");
+
+              return (
               <Card 
                 onClick={() => navigate(`/dashboards/${dashboardId(d.id)}`)}
-                class="group flex h-full cursor-pointer flex-col overflow-hidden border-l-4 border-l-blue-500 hover:border-blue-500/50 hover:bg-zinc-900/60 transition-all duration-200"
+                class={`group relative flex h-full cursor-pointer flex-col overflow-hidden border-l-4 transition-all duration-200 hover:bg-zinc-900/60 ${
+                  isMissingVars()
+                    ? "border-l-red-500 border-red-500/35 hover:border-red-500/60"
+                    : "border-l-blue-500 hover:border-blue-500/50"
+                }`}
               >
-                <CardHeader class="p-5 pb-3">
+                {/* Translucent red top highlight when required workflow variables are not configured in this dashboard */}
+                <Show when={isMissingVars()}>
+                  <div class="absolute top-0 left-0 right-0 h-12 pointer-events-none bg-red-500/20 border-b border-red-500/30" />
+                </Show>
+
+                <CardHeader class="p-5 pb-3 relative z-10">
                   <div class="flex items-start justify-between gap-3">
                     <div class="min-w-0">
                       <CardTitle class="truncate text-lg font-bold text-white transition-colors group-hover:text-blue-300">
@@ -283,7 +349,25 @@ export default function Dashboards() {
                         Updated {formatDate(d.updated_at || d.created_at)}
                       </CardDescription>
                     </div>
-                    <div class="flex items-center gap-1.5 shrink-0">
+                    <div class="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
+                      <Show when={varStatus().hasVariables}>
+                        <span
+                          class={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide backdrop-blur-sm ${
+                            varStatus().allConfigured
+                              ? "border-emerald-500/40 bg-emerald-500/20 text-emerald-300"
+                              : "border-red-500/50 bg-red-500/25 text-red-200"
+                          }`}
+                          title={
+                            varStatus().allConfigured
+                              ? "All required workflow input variables are configured on this dashboard"
+                              : missingTooltip()
+                          }
+                        >
+                          {varStatus().allConfigured
+                            ? "✓ Vars Ready"
+                            : `⚠️ Missing ${varStatus().missingVars.length} ${varStatus().missingVars.length === 1 ? "Var" : "Vars"}`}
+                        </span>
+                      </Show>
                       <VoteControl
                         endpoint={`/api/dashboards/${dashboardId(d.id)}/vote`}
                         votes={(d as any).votes}
@@ -326,6 +410,20 @@ export default function Dashboards() {
                 </CardHeader>
                 
                 <CardContent class="px-5 pb-4">
+                  <Show when={isMissingVars()}>
+                    <div
+                      class="mb-3 rounded-lg border border-red-500/40 bg-red-950/35 px-3 py-2 text-xs text-red-200"
+                      title={missingTooltip()}
+                    >
+                      <div class="font-semibold text-red-300">
+                        Missing inputs in {varStatus().unconfiguredWidgets.length}{" "}
+                        {varStatus().unconfiguredWidgets.length === 1 ? "widget" : "widgets"}
+                      </div>
+                      <div class="mt-0.5 truncate font-mono text-[11px] text-red-200/90">
+                        {varStatus().missingVars.map((v) => `{{ ${v} }}`).join(", ")}
+                      </div>
+                    </div>
+                  </Show>
                   <Show when={d.description}>
                     <p class="text-sm text-zinc-400 line-clamp-2 mb-3">{d.description}</p>
                   </Show>
@@ -371,7 +469,8 @@ export default function Dashboards() {
                   </div>
                 </CardFooter>
               </Card>
-            )}
+              );
+            }}
           </For>
         </Suspense>
       </div>

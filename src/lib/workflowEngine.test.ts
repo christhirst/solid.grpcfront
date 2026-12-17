@@ -10,6 +10,7 @@ import {
   sweepExpiredApprovals,
   workflowStreamManager,
   type WorkflowDefinition,
+  type WorkflowStep,
 } from "./workflowEngine";
 
 function createMockDb(initialWorkflows: Record<string, any> = {}) {
@@ -1559,5 +1560,198 @@ describe("runWorkflowBackground", () => {
     } finally {
       globalThis.fetch = originalFetch;
     }
+  });
+});
+
+describe("mutating barriers & workflow/step default variables", () => {
+  it("runs unconnected mutating gRPC calls (CreateSpace -> DeleteSpace) sequentially even under direction: read", () => {
+    const mutatingSteps: WorkflowStep[] = [
+      {
+        id: "create_space",
+        type: "grpc",
+        serviceName: "rrm.v1.AdminService",
+        methodName: "CreateSpace",
+        sourceStepIds: [],
+        requestBodyTemplate: '{"space_id": "{{ space }}"}',
+      },
+      {
+        id: "delete_space",
+        type: "grpc",
+        serviceName: "rrm.v1.AdminService",
+        methodName: "DeleteSpace",
+        sourceStepIds: [],
+        requestBodyTemplate: '{"space_id": "{{ space }}"}',
+      },
+    ];
+    expect(buildExecutionWaves(mutatingSteps, "read").map((w) => w.map((s) => s.id))).toEqual([
+      ["create_space"],
+      ["delete_space"],
+    ]);
+
+    const readOnlySteps: WorkflowStep[] = [
+      {
+        id: "get_space",
+        type: "grpc",
+        serviceName: "rrm.v1.AdminService",
+        methodName: "GetSpace",
+        sourceStepIds: [],
+        requestBodyTemplate: "{}",
+      },
+      {
+        id: "list_spaces",
+        type: "grpc",
+        serviceName: "rrm.v1.AdminService",
+        methodName: "ListSpaces",
+        sourceStepIds: [],
+        requestBodyTemplate: "{}",
+      },
+    ];
+    expect(buildExecutionWaves(readOnlySteps, "read").map((w) => w.map((s) => s.id))).toEqual([
+      ["get_space", "list_spaces"],
+    ]);
+  });
+
+  it("treats mutating REST verbs as sequential barriers unless step.direction === 'read'", () => {
+    const restSteps: WorkflowStep[] = [
+      { id: "post_1", type: "rest", restMethod: "POST", restUrl: "https://example.invalid/a" },
+      { id: "del_2", type: "rest", restMethod: "DELETE", restUrl: "https://example.invalid/a" },
+    ];
+    expect(buildExecutionWaves(restSteps, "read").map((w) => w.map((s) => s.id))).toEqual([
+      ["post_1"],
+      ["del_2"],
+    ]);
+
+    const explicitReadSteps: WorkflowStep[] = [
+      { id: "post_r1", type: "rest", direction: "read", restMethod: "POST", restUrl: "https://example.invalid/search1" },
+      { id: "post_r2", type: "rest", direction: "read", restMethod: "POST", restUrl: "https://example.invalid/search2" },
+    ];
+    expect(buildExecutionWaves(explicitReadSteps, "read").map((w) => w.map((s) => s.id))).toEqual([
+      ["post_r1", "post_r2"],
+    ]);
+  });
+
+  it("aborts subsequent mutating step when the first mutating step fails", async () => {
+    const originalFetch = globalThis.fetch;
+    const calledPaths: string[] = [];
+    try {
+      globalThis.fetch = (async (input: RequestInfo | URL) => {
+        const url = String(input);
+        calledPaths.push(url);
+        if (url.endsWith("/create")) {
+          return new Response("already exists", { status: 409 });
+        }
+        return new Response(JSON.stringify({ deleted: true }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }) as typeof fetch;
+
+      const wf: WorkflowDefinition = {
+        id: "workflow:seq-abort",
+        name: "Create then Delete",
+        direction: "read",
+        protoContent: "",
+        serverAddress: "",
+        useTls: false,
+        steps: [
+          { id: "s1", type: "rest", restMethod: "POST", restUrl: "http://mock.local/create", requestBodyTemplate: "{}" },
+          { id: "s2", type: "rest", restMethod: "DELETE", restUrl: "http://mock.local/delete", requestBodyTemplate: "{}" },
+        ],
+      };
+
+      const db = createMockDb({ "seq-abort": wf });
+      await runWorkflowBackground(wf, "workflow_run:run-seq-abort", {}, db);
+      const run = db.runs.get("run-seq-abort");
+      expect(run.status).toBe("failed");
+      expect(calledPaths).toEqual(["http://mock.local/create"]);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("resolves workflow/step defaults & aliases during direct runs, and always lets Dashboard form inputs overwrite them", async () => {
+    const wf: WorkflowDefinition = {
+      id: "workflow:var-defaults",
+      name: "Variable Defaults",
+      direction: "read",
+      protoContent: "",
+      serverAddress: "rrm.local:50051",
+      useTls: false,
+      variables: [
+        { id: "v_space", name: "space", alias: "sp", direction: "down", type: "string", defaultValue: "test_space" },
+        { id: "v_limit", name: "limit", direction: "down", type: "number", defaultValue: "25" },
+        { id: "v_dry", name: "enabled", direction: "down", type: "boolean", defaultValue: true },
+      ],
+      steps: [
+        {
+          id: "step_create",
+          type: "grpc",
+          dryRun: true,
+          serviceName: "rrm.v1.AdminService",
+          methodName: "CreateSpace",
+          requestBodyTemplate: '{"space_id": "{{ space }}", "limit": {{ limit }}, "enabled": {{ enabled }}}',
+        },
+        {
+          id: "step_delete_alias",
+          type: "grpc",
+          dryRun: true,
+          serviceName: "rrm.v1.AdminService",
+          methodName: "DeleteSpace",
+          requestBodyTemplate: '{"space_id": "{{ sp }}", "from_form_prefix": "{{ form.space }}"}',
+        },
+        {
+          id: "step_override",
+          type: "grpc",
+          dryRun: true,
+          serviceName: "rrm.v1.AdminService",
+          methodName: "DeleteSpace",
+          requestBodyTemplate: '{"space_id": "{{ space }}"}',
+          variables: [
+            { id: "sv_override", name: "space", direction: "down", defaultValue: "step3_override" },
+          ],
+        },
+      ],
+    };
+
+    // 1. Direct workflow run (no Dashboard form): uses workflow defaults, alias `sp`, `form.space` fallback, and step3 override
+    const dbDirect = createMockDb({ "var-defaults": wf });
+    await runWorkflowBackground(wf, "workflow_run:run-direct", {}, dbDirect);
+    const directRun = dbDirect.runs.get("run-direct");
+    expect(directRun.status).toBe("completed");
+    expect(directRun.logs.find((l: any) => l.stepId === "step_create").request).toEqual({
+      space_id: "test_space",
+      limit: 25,
+      enabled: true,
+    });
+    expect(directRun.logs.find((l: any) => l.stepId === "step_delete_alias").request).toEqual({
+      space_id: "test_space",
+      from_form_prefix: "test_space",
+    });
+    expect(directRun.logs.find((l: any) => l.stepId === "step_override").request).toEqual({
+      space_id: "step3_override",
+    });
+
+    // 2. Dashboard form submission: ALWAYS overwrites workflow AND step overrides (including false & 0)
+    const dbDash = createMockDb({ "var-defaults": wf });
+    await runWorkflowBackground(
+      wf,
+      "workflow_run:run-dash",
+      { form: { space: "prod_space", limit: 0, enabled: false } },
+      dbDash
+    );
+    const dashRun = dbDash.runs.get("run-dash");
+    expect(dashRun.status).toBe("completed");
+    expect(dashRun.logs.find((l: any) => l.stepId === "step_create").request).toEqual({
+      space_id: "prod_space",
+      limit: 0,
+      enabled: false,
+    });
+    expect(dashRun.logs.find((l: any) => l.stepId === "step_delete_alias").request).toEqual({
+      space_id: "prod_space",
+      from_form_prefix: "prod_space",
+    });
+    expect(dashRun.logs.find((l: any) => l.stepId === "step_override").request).toEqual({
+      space_id: "prod_space",
+    });
   });
 });

@@ -7,8 +7,9 @@ import { isServer } from "solid-js/web";
 import {
   extractFormVariables,
   checkWidgetVariablesConfigured,
+  checkDashboardVariablesConfigured,
+  collectWorkflowDownstreamVariables,
   extractUpstreamVariables,
-  detectStepVariables,
   buildFormFieldFromVariable,
 } from "~/lib/workflowVariableChecker";
 import { FORM_VALIDATOR_OPTIONS, formatValidatorBadge, type FormValidatorType } from "~/lib/formValidator";
@@ -449,6 +450,10 @@ export default function DashboardBuilder() {
     { value: "slate",   label: "Slate",  class: "bg-slate-700 hover:bg-slate-600" },
   ];
 
+  const dashboardVarStatus = createMemo(() =>
+    checkDashboardVariablesConfigured({ buttons }, workflows() || [])
+  );
+
   /** Derive last-step type for a given widget from the loaded workflows list */
   const widgetKind = (btn: any): "grpc" | "table" | "chart" => {
     const wfList = workflows();
@@ -735,6 +740,42 @@ export default function DashboardBuilder() {
 
       <ActionMessageBanner message={actionMessage()} onClose={() => setActionMessage(null)} />
 
+      {/* Dashboard-Wide Missing Workflow Variables Alert Banner */}
+      <Show when={dashboardVarStatus().hasVariables && !dashboardVarStatus().allConfigured}>
+        <div class="mb-6 rounded-xl border border-red-500/40 bg-red-500/15 p-4 text-red-200 backdrop-blur-sm space-y-2.5">
+          <div class="flex items-center justify-between flex-wrap gap-2">
+            <div class="flex items-center gap-2.5">
+              <span class="text-lg">⚠️</span>
+              <div>
+                <div class="text-xs font-bold uppercase tracking-wider text-red-200">
+                  Missing Required Workflow Inputs ({dashboardVarStatus().unconfiguredWidgets.length}{" "}
+                  {dashboardVarStatus().unconfiguredWidgets.length === 1 ? "Widget" : "Widgets"})
+                </div>
+                <div class="text-[11px] text-red-200/80 mt-0.5">
+                  One or more widgets bind to workflows that expect input variables not yet provided by form fields or other dashboard data inputs.
+                </div>
+              </div>
+            </div>
+            <span class="text-[10px] font-bold uppercase px-2.5 py-1 rounded-full bg-red-500/25 border border-red-500/50 text-red-200">
+              {dashboardVarStatus().totalMissingCount} Missing{" "}
+              {dashboardVarStatus().totalMissingCount === 1 ? "Variable" : "Variables"}
+            </span>
+          </div>
+          <div class="flex flex-wrap gap-2 pt-1.5 border-t border-red-500/25">
+            <For each={dashboardVarStatus().unconfiguredWidgets}>
+              {(uw) => (
+                <div class="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-red-950/50 border border-red-500/40 text-xs">
+                  <span class="font-semibold text-white">{uw.widgetLabel}:</span>
+                  <span class="font-mono text-red-200">
+                    {uw.missingVars.map((v) => `{{ ${v} }}`).join(", ")}
+                  </span>
+                </div>
+              )}
+            </For>
+          </div>
+        </div>
+      </Show>
+
       <section aria-label="Published dashboard URL" class="mb-8 space-y-3 rounded-xl border border-zinc-800 bg-zinc-900/40 p-4">
         <div class="flex flex-col gap-4 sm:flex-row sm:items-end">
           <div class="sm:w-72">
@@ -912,9 +953,16 @@ export default function DashboardBuilder() {
                 const condWf = createMemo(() => btn.conditionWorkflowId ? workflows()?.find((w: any) => w.id === btn.conditionWorkflowId) : boundWf());
                 const upstreamVars = createMemo(() => extractUpstreamVariables(condWf()));
                 const surveyFields = () => (btn.surveyConfig?.steps || []).flatMap((s: any) => s.fields || []);
-                const varStatus = createMemo(() =>
-                  checkWidgetVariablesConfigured(boundWf(), wt() === "survey" ? surveyFields() : btn.formConfig)
-                );
+                const varStatus = createMemo(() => {
+                  const byDash = btn.id ? dashboardVarStatus().byWidgetId[btn.id] : undefined;
+                  if (byDash) return byDash;
+                  return checkWidgetVariablesConfigured(
+                    boundWf(),
+                    wt() === "survey" ? surveyFields() : btn.formConfig
+                  );
+                });
+                const isWidgetMissingVars = () =>
+                  varStatus().hasVariables && !varStatus().allConfigured;
                 const appendFormFields = (fields: any[]) => {
                   if (wt() === "survey") {
                     const stepsArr = btn.surveyConfig?.steps || [];
@@ -927,7 +975,7 @@ export default function DashboardBuilder() {
                 };
 
                 return (
-                  <div class={`card min-w-0 p-5 relative border-l-4 group overflow-hidden ${accentCls()}`}>
+                  <div class={`card min-w-0 p-5 relative border-l-4 group overflow-hidden ${isWidgetMissingVars() ? "border-l-red-500 border-red-500/35" : accentCls()}`}>
                     {/* Translucent top color: light red if variables exist & not all configured, light green if all configured */}
                     <Show when={varStatus().hasVariables}>
                       <div
@@ -1001,9 +1049,9 @@ export default function DashboardBuilder() {
                               if (wf) {
                                 const vars = extractFormVariables(wf);
                                 const existing = btn.formConfig || [];
-                                const stepVars = (wf.steps || []).flatMap((s: any) => detectStepVariables(s));
+                                const wfDownstreamVars = collectWorkflowDownstreamVariables(wf);
                                 const updated = vars.map((v: string) => {
-                                  const matchingVar = stepVars.find((sv: any) => sv.name === v || sv.name === `form.${v}` || sv.name === `dashboard_form.${v}`);
+                                  const matchingVar = wfDownstreamVars.find((sv: any) => sv.name === v);
                                   const existingField = existing.find((e: any) => e.name === v);
                                   if (existingField) {
                                     const base = matchingVar ? buildFormFieldFromVariable({ ...matchingVar, name: v }) : undefined;
@@ -1103,6 +1151,11 @@ export default function DashboardBuilder() {
                                             Alias: <span class="text-white">{item.alias}</span>
                                           </div>
                                         </Show>
+                                        <Show when={item.defaultValue !== undefined}>
+                                          <div class="text-[10px] text-indigo-300/90 truncate">
+                                            Workflow default: <span class="font-mono text-indigo-200">{Array.isArray(item.defaultValue) ? item.defaultValue.join(", ") : String(item.defaultValue)}</span>
+                                          </div>
+                                        </Show>
                                         <Show when={(item.type && item.type !== "string") || formatValidatorBadge(item)}>
                                           <div class="flex flex-wrap gap-1 mt-0.5">
                                             <Show when={item.type && item.type !== "string"}>
@@ -1145,7 +1198,11 @@ export default function DashboardBuilder() {
                                         }
                                       >
                                         <span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                                          ✓ Set in Form
+                                          {item.satisfiedByDefault
+                                            ? "✓ Workflow Default"
+                                            : wt() === "toggle"
+                                              ? "✓ Set via Input"
+                                              : "✓ Set in Form"}
                                         </span>
                                       </Show>
                                     </div>

@@ -33,8 +33,8 @@ export interface UseAutoRefreshOptions {
   maxBackoffMs?: number;
   /** Optional reactive getter returning true while polling should pause (e.g. during deletes/clones). */
   paused?: () => boolean;
-  /** Optional BroadcastChannel topic to listen for instant cross-tab sync. */
-  broadcastChannelKey?: ListSyncChannel;
+  /** Optional BroadcastChannel topic(s) to listen for instant cross-tab sync. */
+  broadcastChannelKey?: ListSyncChannel | ListSyncChannel[];
 }
 
 /**
@@ -129,10 +129,13 @@ export function useAutoRefresh(options: UseAutoRefreshOptions): void {
     window.addEventListener("online", handleOnline);
 
     if (options.broadcastChannelKey && typeof BroadcastChannel !== "undefined") {
+      const subscribedChannels = Array.isArray(options.broadcastChannelKey)
+        ? new Set(options.broadcastChannelKey)
+        : new Set([options.broadcastChannelKey]);
       try {
         bc = new BroadcastChannel(LIST_SYNC_CHANNEL_NAME);
         bc.onmessage = (ev) => {
-          if (ev?.data?.channel === options.broadcastChannelKey) {
+          if (ev?.data?.channel && subscribedChannels.has(ev.data.channel)) {
             void runTick(false);
           }
         };

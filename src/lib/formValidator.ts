@@ -1,5 +1,9 @@
 import { parseListFieldValue } from "~/lib/dashboard/widgetTypes";
-import { detectStepVariables } from "~/lib/workflowVariableChecker";
+import {
+  collectWorkflowDownstreamVariables,
+  detectStepVariables,
+  resolveWorkflowVariableDefaults,
+} from "~/lib/workflowVariableChecker";
 
 export type FormValidatorType =
   | "none"
@@ -407,6 +411,11 @@ export function mergeWorkflowAndFormValidatorConfigs(
 ): FormValidatorConfig[] {
   const workflowDownstreamByName = new Map<string, any>();
 
+  for (const sv of collectWorkflowDownstreamVariables(workflow)) {
+    if (!sv.name) continue;
+    workflowDownstreamByName.set(sv.name, sv);
+  }
+
   for (const step of workflow?.steps || []) {
     for (const sv of detectStepVariables(step)) {
       if (sv.direction !== "down" || sv.isLiteral || !sv.name) continue;
@@ -482,5 +491,15 @@ export function validateWorkflowFormPayload(
   payload: Record<string, unknown>
 ): { valid: boolean; errors: Record<string, string>; firstError?: string } {
   const configs = mergeWorkflowAndFormValidatorConfigs(workflow, formConfig);
+  if (formConfig === undefined && workflow) {
+    const { workflowDefaults } = resolveWorkflowVariableDefaults(workflow);
+    const effectivePayload: Record<string, unknown> = { ...workflowDefaults };
+    for (const [k, v] of Object.entries(payload || {})) {
+      if (v !== undefined && v !== "") {
+        effectivePayload[k] = v;
+      }
+    }
+    return validateFormPayload(configs, effectivePayload);
+  }
   return validateFormPayload(configs, payload);
 }
