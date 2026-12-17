@@ -9,7 +9,9 @@ import TransformStepEditor from "~/components/workflow/TransformStepEditor";
 import LoopStepEditor from "~/components/workflow/LoopStepEditor";
 import JoinStepEditor from "~/components/workflow/JoinStepEditor";
 import TimerStepEditor from "~/components/workflow/TimerStepEditor";
+import WebhookConfigPanel from "~/components/workflow/WebhookConfigPanel";
 import { analyzeWorkflowGraphTopology } from "~/lib/workflowGraphVisuals";
+import { createDefaultWebhookConfig, type WorkflowWebhookConfig } from "~/lib/workflowWebhooks";
 
 const ReteWorkflowEditor = clientOnly(() => import("~/components/workflow/ReteWorkflowEditor"));
 import { createSignal, createEffect, on, untrack, onMount, onCleanup, For, Show, createMemo, Index, useTransition, lazy, Suspense } from "solid-js";
@@ -275,6 +277,8 @@ export default function WorkflowBuilder() {
   
   const [connectionId, setConnectionId] = createSignal<string>("");
   const [showSettings, setShowSettings] = createSignal(false);
+  const [showWebhookPanel, setShowWebhookPanel] = createSignal(false);
+  const [webhookConfig, setWebhookConfig] = createSignal<WorkflowWebhookConfig>(createDefaultWebhookConfig());
   const [connections, { refetch: refetchConnections }] = createClientResource(
     () => (isServer ? false : true),
     async (shouldFetch) => {
@@ -588,6 +592,14 @@ export default function WorkflowBuilder() {
 
   const graphTopology = createMemo(() => analyzeWorkflowGraphTopology(steps as any));
 
+  const unconnectedRootCount = createMemo(() =>
+    steps.filter(
+      (s) =>
+        (!Array.isArray(s.sourceStepIds) || s.sourceStepIds.length === 0) &&
+        getStepCategory(s.type, s.category, s.sourceStepIds) !== "target"
+    ).length
+  );
+
   const workflowDashboardUsage = createMemo(() => {
     const data = workflow();
     if (!data) return { count: 0, dashboardNames: [] as string[], dashboardIds: [] as string[] };
@@ -681,6 +693,11 @@ export default function WorkflowBuilder() {
       setServerAddress(data.serverAddress || "localhost:50051");
       setSchedule(data.schedule || "");
       setConnectionId(data.connectionId || "");
+      setWebhookConfig(
+        data.webhook
+          ? { ...createDefaultWebhookConfig(), ...data.webhook }
+          : createDefaultWebhookConfig()
+      );
       if (data.graph) {
         setGraphData(data.graph);
       }
@@ -774,6 +791,7 @@ export default function WorkflowBuilder() {
       useTls: useTls(), // retained for backward compatibility; caId is the source of truth
       schedule: schedule(),
       connectionId: connectionId() || undefined,
+      webhook: webhookConfig(),
       graph: graphData() || workflow()?.graph || undefined,
       variables: workflowVariables.map((v) => ({ ...v })),
       steps: steps.map(s => {
@@ -814,6 +832,9 @@ export default function WorkflowBuilder() {
           graph: payload.graph,
           __fromSave: true,
         }));
+        if (json.data?.webhook) {
+          setWebhookConfig({ ...createDefaultWebhookConfig(), ...json.data.webhook });
+        }
         window.dispatchEvent(new CustomEvent("user-groups-changed", { detail: { source: "workflow-save" } }));
         notifyListChanged("workflows");
         const rawSavedId = String(json.data?.id || params.id || "");
@@ -1456,6 +1477,30 @@ export default function WorkflowBuilder() {
           
           <div class="w-px h-6 bg-[#2a2a3a] mx-1"></div>
 
+          <button
+            type="button"
+            onClick={() => setShowWebhookPanel(!showWebhookPanel())}
+            class={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-semibold border transition-all ${
+              webhookConfig().enabled
+                ? showWebhookPanel()
+                  ? "bg-emerald-500/25 border-emerald-400/70 text-emerald-100 shadow-sm shadow-emerald-500/20"
+                  : "bg-emerald-500/15 border-emerald-500/40 text-emerald-200 hover:bg-emerald-500/25"
+                : showWebhookPanel()
+                  ? "bg-[#222234] border-indigo-400/50 text-white"
+                  : "btn-secondary"
+            }`}
+            title={
+              webhookConfig().enabled
+                ? `Webhook trigger active (${(webhookConfig().mode || "async").toUpperCase()} · ${webhookConfig().authMode || "bearer_token"})`
+                : "Configure HTTP Webhook trigger (alternative to Dashboard)"
+            }
+          >
+            <Show when={webhookConfig().enabled} fallback={<span>🔗</span>}>
+              <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+            </Show>
+            <span>Webhook</span>
+          </button>
+
           <button onClick={() => setShowSettings(true)} class="btn-secondary flex items-center gap-1.5">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
             Settings
@@ -1505,6 +1550,19 @@ export default function WorkflowBuilder() {
       </div>
 
       <ActionMessageBanner message={actionMessage()} onClose={() => setActionMessage(null)} />
+
+      {/* Webhook Trigger Panel (First-Class Alternative to Dashboard Trigger) */}
+      <Show when={showWebhookPanel()}>
+        <WebhookConfigPanel
+          workflowId={params.id || ""}
+          isNew={isNew()}
+          config={webhookConfig()}
+          downstreamVars={liveWorkflowDownstreamVars()}
+          onChange={setWebhookConfig}
+          onSaveWorkflow={saveWorkflow}
+          onClose={() => setShowWebhookPanel(false)}
+        />
+      </Show>
 
       {/* Workflow Variables Panel (Shared Defaults / Test Values — Never Red) */}
       <div class="mb-6 p-4 rounded-xl border border-indigo-500/25 bg-[#12121d]/90 flex flex-col gap-3 backdrop-blur-sm">
@@ -1950,6 +2008,17 @@ export default function WorkflowBuilder() {
                   <span>🕸️ Visual Graph (Rete.js)</span>
                 </button>
               </div>
+              <Show when={unconnectedRootCount() >= 2}>
+                <span
+                  class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium bg-amber-500/10 border border-amber-500/30 text-amber-200"
+                  title="Steps with no incoming connections or {{ steps.* }} references execute in parallel. Connect steps via Upstream Sources or the Visual Graph to run them sequentially."
+                >
+                  <span>⚡</span>
+                  <span>
+                    {unconnectedRootCount()} unconnected steps run concurrently — connect steps to run sequentially
+                  </span>
+                </span>
+              </Show>
             </div>
 
             <div class="relative">

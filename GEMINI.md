@@ -1,6 +1,7 @@
 # AI Agent Guidelines: SolidFlow Platform
 
 Welcome to **SolidFlow** (`solid.grpcfront`). This document outlines the application's vision, system architecture, domain models, security boundaries, and coding standards. AI agents working on this codebase MUST consult and adhere to these guidelines.
+The app should in many ways work like: windmill.dev
 
 ---
 ## ** never start sub agents without model parameter

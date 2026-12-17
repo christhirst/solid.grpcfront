@@ -33,12 +33,13 @@ export interface ApprovalRecord {
 }
 
 export interface RunTriggerOrigin {
-  source: "dashboard" | "workflow" | "cron" | "api";
+  source: "dashboard" | "workflow" | "cron" | "api" | "webhook";
   dashboardId?: string;
   dashboardName?: string;
   dashboardDescription?: string;
   buttonId?: string;
   buttonLabel?: string;
+  webhookMethod?: string;
 }
 
 export interface ApprovalPermissionResult {

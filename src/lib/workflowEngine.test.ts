@@ -602,15 +602,21 @@ describe("runWorkflowBackground", () => {
     }
   });
 
-  it("keeps write-direction steps strictly sequential as barriers", async () => {
+  it("runs unconnected write-direction steps concurrently and keeps connected write-direction steps strictly sequential", async () => {
     const originalFetch = globalThis.fetch;
-    const timings: Record<string, { start: number; end: number }> = {};
     try {
+      let inFlight = 0;
+      let maxConcurrent = 0;
+      const timings: Record<string, { start: number; end: number }> = {};
+
       globalThis.fetch = (async (input: RequestInfo | URL) => {
         const key = String(input);
+        inFlight++;
+        if (inFlight > maxConcurrent) maxConcurrent = inFlight;
         const start = Date.now();
-        await new Promise((r) => setTimeout(r, 50));
+        await new Promise((r) => setTimeout(r, 45));
         const end = Date.now();
+        inFlight--;
         timings[key] = { start, end };
         return new Response(JSON.stringify({ ok: true }), {
           status: 200,
@@ -618,10 +624,11 @@ describe("runWorkflowBackground", () => {
         });
       }) as typeof fetch;
 
-      const mockDb = createMockDb();
-      const workflow: WorkflowDefinition = {
-        id: "workflow:test-write-barriers",
-        name: "Write Barriers",
+      // 1. Unconnected write steps run concurrently
+      const mockDbConcurrent = createMockDb();
+      const unconnectedWf: WorkflowDefinition = {
+        id: "workflow:test-write-concurrent",
+        name: "Unconnected Write Steps",
         direction: "write",
         protoContent: "",
         serverAddress: "localhost:50051",
@@ -632,12 +639,26 @@ describe("runWorkflowBackground", () => {
         ],
       };
 
-      await runWorkflowBackground(workflow, "workflow_run:run-write-seq", {}, mockDb);
-      const t1 = timings["http://mock.local/w1"];
-      const t2 = timings["http://mock.local/w2"];
-      expect(t1).toBeDefined();
-      expect(t2).toBeDefined();
-      expect(t2.start).toBeGreaterThanOrEqual(t1.end);
+      await runWorkflowBackground(unconnectedWf, "workflow_run:run-write-conc", {}, mockDbConcurrent);
+      expect(maxConcurrent).toBe(2);
+      expect(timings["http://mock.local/w2"].start).toBeLessThan(timings["http://mock.local/w1"].end);
+
+      // 2. Connected write steps (sourceStepIds) run strictly sequentially
+      inFlight = 0;
+      maxConcurrent = 0;
+      const mockDbSeq = createMockDb();
+      const connectedWf: WorkflowDefinition = {
+        ...unconnectedWf,
+        id: "workflow:test-write-seq",
+        steps: [
+          { id: "c1", type: "rest", direction: "write", restMethod: "POST", restUrl: "http://mock.local/c1", requestBodyTemplate: "{}" } as any,
+          { id: "c2", type: "rest", direction: "write", restMethod: "POST", restUrl: "http://mock.local/c2", sourceStepIds: ["c1"], requestBodyTemplate: "{}" } as any,
+        ],
+      };
+
+      await runWorkflowBackground(connectedWf, "workflow_run:run-write-seq", {}, mockDbSeq);
+      expect(maxConcurrent).toBe(1);
+      expect(timings["http://mock.local/c2"].start).toBeGreaterThanOrEqual(timings["http://mock.local/c1"].end);
     } finally {
       globalThis.fetch = originalFetch;
     }
@@ -1563,9 +1584,9 @@ describe("runWorkflowBackground", () => {
   });
 });
 
-describe("mutating barriers & workflow/step default variables", () => {
-  it("runs unconnected mutating gRPC calls (CreateSpace -> DeleteSpace) sequentially even under direction: read", () => {
-    const mutatingSteps: WorkflowStep[] = [
+describe("concurrent unconnected execution, connected sequential order & workflow/step default variables", () => {
+  it("runs unconnected gRPC steps concurrently and connected gRPC steps (CreateSpace -> DeleteSpace) sequentially", () => {
+    const unconnectedSteps: WorkflowStep[] = [
       {
         id: "create_space",
         type: "grpc",
@@ -1583,60 +1604,70 @@ describe("mutating barriers & workflow/step default variables", () => {
         requestBodyTemplate: '{"space_id": "{{ space }}"}',
       },
     ];
-    expect(buildExecutionWaves(mutatingSteps, "read").map((w) => w.map((s) => s.id))).toEqual([
+    expect(buildExecutionWaves(unconnectedSteps, "read").map((w) => w.map((s) => s.id))).toEqual([
+      ["create_space", "delete_space"],
+    ]);
+    expect(buildExecutionWaves(unconnectedSteps, "write").map((w) => w.map((s) => s.id))).toEqual([
+      ["create_space", "delete_space"],
+    ]);
+
+    const connectedSteps: WorkflowStep[] = [
+      unconnectedSteps[0],
+      {
+        ...unconnectedSteps[1],
+        sourceStepIds: ["create_space"],
+      },
+    ];
+    expect(buildExecutionWaves(connectedSteps, "read").map((w) => w.map((s) => s.id))).toEqual([
       ["create_space"],
       ["delete_space"],
     ]);
 
-    const readOnlySteps: WorkflowStep[] = [
-      {
-        id: "get_space",
-        type: "grpc",
-        serviceName: "rrm.v1.AdminService",
-        methodName: "GetSpace",
-        sourceStepIds: [],
-        requestBodyTemplate: "{}",
-      },
-      {
-        id: "list_spaces",
-        type: "grpc",
-        serviceName: "rrm.v1.AdminService",
-        methodName: "ListSpaces",
-        sourceStepIds: [],
-        requestBodyTemplate: "{}",
-      },
+    // Control-flow & security gates remain strict sequential barriers
+    const gatedSteps: WorkflowStep[] = [
+      { id: "a", type: "rest", restMethod: "GET", restUrl: "https://example.invalid/a" },
+      { id: "gate_approval", type: "approval" },
+      { id: "gate_authz", type: "authz" },
+      { id: "gate_oauth", type: "oauth_token" },
+      { id: "gate_loop", type: "loop" },
+      { id: "b", type: "rest", restMethod: "POST", restUrl: "https://example.invalid/b" },
     ];
-    expect(buildExecutionWaves(readOnlySteps, "read").map((w) => w.map((s) => s.id))).toEqual([
-      ["get_space", "list_spaces"],
+    expect(buildExecutionWaves(gatedSteps, "read").map((w) => w.map((s) => s.id))).toEqual([
+      ["a"],
+      ["gate_approval"],
+      ["gate_authz"],
+      ["gate_oauth"],
+      ["gate_loop"],
+      ["b"],
     ]);
   });
 
-  it("treats mutating REST verbs as sequential barriers unless step.direction === 'read'", () => {
-    const restSteps: WorkflowStep[] = [
+  it("runs unconnected REST calls concurrently and connected REST calls sequentially", () => {
+    const unconnectedRest: WorkflowStep[] = [
       { id: "post_1", type: "rest", restMethod: "POST", restUrl: "https://example.invalid/a" },
       { id: "del_2", type: "rest", restMethod: "DELETE", restUrl: "https://example.invalid/a" },
     ];
-    expect(buildExecutionWaves(restSteps, "read").map((w) => w.map((s) => s.id))).toEqual([
+    expect(buildExecutionWaves(unconnectedRest, "read").map((w) => w.map((s) => s.id))).toEqual([
+      ["post_1", "del_2"],
+    ]);
+
+    const connectedRest: WorkflowStep[] = [
+      { id: "post_1", type: "rest", restMethod: "POST", restUrl: "https://example.invalid/a" },
+      { id: "del_2", type: "rest", restMethod: "DELETE", restUrl: "https://example.invalid/a", sourceStepIds: ["post_1"] },
+    ];
+    expect(buildExecutionWaves(connectedRest, "read").map((w) => w.map((s) => s.id))).toEqual([
       ["post_1"],
       ["del_2"],
     ]);
-
-    const explicitReadSteps: WorkflowStep[] = [
-      { id: "post_r1", type: "rest", direction: "read", restMethod: "POST", restUrl: "https://example.invalid/search1" },
-      { id: "post_r2", type: "rest", direction: "read", restMethod: "POST", restUrl: "https://example.invalid/search2" },
-    ];
-    expect(buildExecutionWaves(explicitReadSteps, "read").map((w) => w.map((s) => s.id))).toEqual([
-      ["post_r1", "post_r2"],
-    ]);
   });
 
-  it("aborts subsequent mutating step when the first mutating step fails", async () => {
+  it("aborts downstream connected step when upstream step fails, while unconnected steps fire together", async () => {
     const originalFetch = globalThis.fetch;
-    const calledPaths: string[] = [];
     try {
+      const connectedCalled: string[] = [];
       globalThis.fetch = (async (input: RequestInfo | URL) => {
         const url = String(input);
-        calledPaths.push(url);
+        connectedCalled.push(url);
         if (url.endsWith("/create")) {
           return new Response("already exists", { status: 409 });
         }
@@ -1646,24 +1677,51 @@ describe("mutating barriers & workflow/step default variables", () => {
         });
       }) as typeof fetch;
 
-      const wf: WorkflowDefinition = {
+      // Connected: s1 -> s2 aborts s2 when s1 fails
+      const connectedWf: WorkflowDefinition = {
         id: "workflow:seq-abort",
-        name: "Create then Delete",
+        name: "Create then Delete (Connected)",
         direction: "read",
         protoContent: "",
         serverAddress: "",
         useTls: false,
         steps: [
           { id: "s1", type: "rest", restMethod: "POST", restUrl: "http://mock.local/create", requestBodyTemplate: "{}" },
-          { id: "s2", type: "rest", restMethod: "DELETE", restUrl: "http://mock.local/delete", requestBodyTemplate: "{}" },
+          { id: "s2", type: "rest", restMethod: "DELETE", restUrl: "http://mock.local/delete", sourceStepIds: ["s1"], requestBodyTemplate: "{}" },
         ],
       };
 
-      const db = createMockDb({ "seq-abort": wf });
-      await runWorkflowBackground(wf, "workflow_run:run-seq-abort", {}, db);
-      const run = db.runs.get("run-seq-abort");
-      expect(run.status).toBe("failed");
-      expect(calledPaths).toEqual(["http://mock.local/create"]);
+      const db1 = createMockDb({ "seq-abort": connectedWf });
+      await runWorkflowBackground(connectedWf, "workflow_run:run-seq-abort", {}, db1);
+      expect(db1.runs.get("run-seq-abort").status).toBe("failed");
+      expect(connectedCalled).toEqual(["http://mock.local/create"]);
+
+      // Unconnected: both s1 and s2 launch concurrently in Wave 1
+      const unconnectedCalled: string[] = [];
+      globalThis.fetch = (async (input: RequestInfo | URL) => {
+        const url = String(input);
+        unconnectedCalled.push(url);
+        if (url.endsWith("/create")) {
+          return new Response("already exists", { status: 409 });
+        }
+        return new Response(JSON.stringify({ deleted: true }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }) as typeof fetch;
+
+      const unconnectedWf: WorkflowDefinition = {
+        ...connectedWf,
+        id: "workflow:conc-wave1",
+        steps: [
+          { id: "s1", type: "rest", restMethod: "POST", restUrl: "http://mock.local/create", requestBodyTemplate: "{}" },
+          { id: "s2", type: "rest", restMethod: "DELETE", restUrl: "http://mock.local/delete", requestBodyTemplate: "{}" },
+        ],
+      };
+      const db2 = createMockDb({ "conc-wave1": unconnectedWf });
+      await runWorkflowBackground(unconnectedWf, "workflow_run:run-conc-wave1", {}, db2);
+      expect(db2.runs.get("run-conc-wave1").status).toBe("failed");
+      expect(unconnectedCalled.sort()).toEqual(["http://mock.local/create", "http://mock.local/delete"]);
     } finally {
       globalThis.fetch = originalFetch;
     }

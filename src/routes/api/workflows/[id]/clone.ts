@@ -55,10 +55,23 @@ export async function POST(event: APIEvent) {
       ? normalizeTagList(body.tags)
       : normalizeTagList(existing.tags);
 
-    const { id: _oldId, permissions: _p, created_at: _ca, updated_at: _ua, ...sourceData } = existing;
+    const { id: _oldId, permissions: _p, created_at: _ca, updated_at: _ua, webhook: oldWebhook, ...sourceData } = existing;
+
+    // Cloned workflows must never inherit the source workflow's secret webhook token or enabled state
+    const clonedWebhook = oldWebhook
+      ? {
+          enabled: false,
+          mode: oldWebhook.mode === "sync" ? "sync" : "async",
+          authMode: oldWebhook.authMode || "bearer_token",
+          allowedMethods: oldWebhook.allowedMethods || ["POST"],
+          inputMapping: oldWebhook.inputMapping || {},
+          syncTimeoutMs: oldWebhook.syncTimeoutMs,
+        }
+      : undefined;
 
     const clonedWorkflow = {
       ...sourceData,
+      ...(clonedWebhook ? { webhook: clonedWebhook } : {}),
       name: cloneName,
       owner,
       tags,

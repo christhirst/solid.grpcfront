@@ -356,7 +356,7 @@ export default function Workflows() {
                         </svg>
                       </div>
                       
-                      <div class="flex items-center gap-2">
+                      <div class="flex flex-wrap items-center justify-end gap-1.5">
                         <Show when={downstreamVars().length > 0}>
                           <span
                             class="rounded-full border border-indigo-500/35 bg-indigo-500/15 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wide text-indigo-200 backdrop-blur-sm"
@@ -369,19 +369,41 @@ export default function Workflows() {
                           </span>
                         </Show>
 
+                        <Show when={workflow.webhook?.enabled}>
+                          <span
+                            class="inline-flex items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300 backdrop-blur-sm"
+                            title={`Webhook trigger active · Default mode: ${(workflow.webhook?.mode || "async").toUpperCase()} · Auth: ${workflow.webhook?.authMode || "bearer_token"}${workflow.webhook?.triggerCount ? ` · Runs: ${workflow.webhook.triggerCount}` : ""}`}
+                          >
+                            <span>🔗</span>
+                            <span>Webhook</span>
+                          </span>
+                        </Show>
+
                         {/* Dashboard configuration counter */}
                         <Show
                           when={usage().count > 0}
                           fallback={
-                            <span
-                              class="inline-flex items-center gap-1 rounded-full border border-slate-700/60 bg-slate-800/60 px-2 py-0.5 text-[10px] font-medium text-slate-300 backdrop-blur-sm"
-                              title="Not configured in any dashboard. Can be safely deleted."
+                            <Show
+                              when={!workflow.webhook?.enabled}
+                              fallback={
+                                <span
+                                  class="inline-flex items-center gap-1 rounded-full border border-emerald-500/25 bg-emerald-950/30 px-2 py-0.5 text-[10px] font-medium text-emerald-200/90 backdrop-blur-sm"
+                                  title="Not configured in a dashboard, but actively triggered via Webhook."
+                                >
+                                  <span>0 Dashboards • Webhook Trigger</span>
+                                </span>
+                              }
                             >
-                              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" class="text-emerald-400">
-                                <polyline points="20 6 9 17 4 12"></polyline>
-                              </svg>
-                              <span>0 Dashboards • Safe to delete</span>
-                            </span>
+                              <span
+                                class="inline-flex items-center gap-1 rounded-full border border-slate-700/60 bg-slate-800/60 px-2 py-0.5 text-[10px] font-medium text-slate-300 backdrop-blur-sm"
+                                title="Not configured in any dashboard or webhook. Can be safely deleted."
+                              >
+                                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" class="text-emerald-400">
+                                  <polyline points="20 6 9 17 4 12"></polyline>
+                                </svg>
+                                <span>0 Dashboards • Safe to delete</span>
+                              </span>
+                            </Show>
                           }
                         >
                           <span

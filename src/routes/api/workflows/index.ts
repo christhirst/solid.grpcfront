@@ -12,6 +12,8 @@ import {
 import { readJsonBody } from "~/lib/requestUtils";
 import { attachVoteSummaries } from "~/lib/votes";
 import { computeWorkflowListEtag, isEtagMatch } from "~/lib/listFingerprint";
+import { sanitizeWebhookConfigForClient } from "~/lib/workflowWebhooks";
+import { mergePreservedWebhookSecrets } from "~/lib/workflowWebhooks.server";
 
 export async function GET(event: APIEvent) {
   try {
@@ -74,6 +76,7 @@ export async function GET(event: APIEvent) {
             : w.steps;
           return {
             ...restWf,
+            ...(w.webhook ? { webhook: sanitizeWebhookConfigForClient(w.webhook) } : {}),
             steps: lightSteps,
             tags: normalizeTagList(w.tags),
             permissions: getObjectPermissions(ctx, w, "workflow"),
@@ -119,8 +122,12 @@ export async function POST(event: APIEvent) {
     const now = new Date().toISOString();
     const tags = normalizeTagList(body.tags);
 
+    const sanitizedIncomingWebhook = body?.webhook
+      ? mergePreservedWebhookSecrets(undefined, body.webhook)
+      : undefined;
     const workflow = {
       ...body,
+      ...(sanitizedIncomingWebhook ? { webhook: sanitizedIncomingWebhook } : {}),
       description: typeof body.description === "string" ? body.description : "",
       id: rawId,
       owner,
@@ -137,6 +144,9 @@ export async function POST(event: APIEvent) {
     const record = Array.isArray(records) ? records[0] : records;
     if (record) {
       record.id = `workflow:${dbId}`;
+      if (record.webhook) {
+        record.webhook = sanitizeWebhookConfigForClient(record.webhook);
+      }
       record.permissions = getObjectPermissions(ctx, record, "workflow");
       // Schedule the workflow if it has a cron expression
       scheduleWorkflow(record);

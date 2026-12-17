@@ -78,7 +78,9 @@ export function parseBracketTokens(text?: string): StepVariable[] {
       raw === "loop" ||
       raw.startsWith("loop.") ||
       raw === "$loop" ||
-      raw.startsWith("$loop.");
+      raw.startsWith("$loop.") ||
+      raw === "webhook" ||
+      raw.startsWith("webhook.");
     const isCalculation = CALC_KEYWORD_RE.test(raw) || CALC_OPERATOR_RE.test(raw);
 
     // Upstream (Green): Calculated expressions, queries, or step references

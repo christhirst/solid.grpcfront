@@ -14,6 +14,8 @@ import { canUseWorkflowViaDashboard } from "~/lib/dashboard/dashboardScope";
 import { collectAllExistingGroups } from "~/lib/groups";
 import { readJsonBody } from "~/lib/requestUtils";
 import { getVoteSummaries, deleteVotesForTarget } from "~/lib/votes";
+import { sanitizeWebhookConfigForClient } from "~/lib/workflowWebhooks";
+import { mergePreservedWebhookSecrets } from "~/lib/workflowWebhooks.server";
 
 export async function GET(event: APIEvent) {
   try {
@@ -60,6 +62,9 @@ export async function GET(event: APIEvent) {
     if (record) {
       record.id = `workflow:${dbId}`;
       record.tags = normalizeTagList(record.tags);
+      if (record.webhook) {
+        record.webhook = sanitizeWebhookConfigForClient(record.webhook);
+      }
       record.permissions = getObjectPermissions(ctx, record, "workflow");
       try {
         const voteMap = await getVoteSummaries(db, "workflow", [dbId], ctx.sub !== "anonymous" ? ctx.sub : null);
@@ -117,10 +122,12 @@ export async function PUT(event: APIEvent) {
           ? ctx.sub
           : existing?.owner || "anonymous";
 
-    const { tags: _ignoredTags, ...bodyWithoutTags } = body || {};
+    const { tags: _ignoredTags, webhook: incomingWebhook, ...bodyWithoutTags } = body || {};
+    const mergedWebhook = mergePreservedWebhookSecrets(existing?.webhook, incomingWebhook);
     const workflow = {
       ...existing,
       ...bodyWithoutTags,
+      ...(mergedWebhook ? { webhook: mergedWebhook } : {}),
       description:
         typeof bodyWithoutTags?.description === "string"
           ? bodyWithoutTags.description
@@ -139,6 +146,9 @@ export async function PUT(event: APIEvent) {
     const record = Array.isArray(records) ? records[0] : records;
     if (record) {
       record.id = `workflow:${dbId}`;
+      if (record.webhook) {
+        record.webhook = sanitizeWebhookConfigForClient(record.webhook);
+      }
       record.permissions = getObjectPermissions(ctx, record, "workflow");
       scheduleWorkflow(record);
     }

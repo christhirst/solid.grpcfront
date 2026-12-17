@@ -39,6 +39,7 @@ import {
 } from "~/lib/authzenProto";
 import { getStepCategory, isExternalStepType, type StepCategory, type WorkflowStep, type StepVariable } from "./stepCategories";
 import { resolveWorkflowVariableDefaults } from "./workflowVariableChecker";
+import type { WorkflowWebhookConfig } from "./workflowWebhooks";
 import {
   collectLoopBodyStepIds,
   detectStepCycles,
@@ -454,6 +455,7 @@ export interface WorkflowDefinition {
   variables?: StepVariable[];
 
   schedule?: string; // cron expression
+  webhook?: WorkflowWebhookConfig;
   authConfig?: AuthConfig;
   connectionId?: string;
   graph?: { nodes: any[]; connections: any[]; position?: [number, number]; zoom?: number };
@@ -895,55 +897,25 @@ export function sortStepsTopologically(steps: WorkflowStep[]): WorkflowStep[] {
   return sorted.length === steps.length ? sorted : steps;
 }
 
-const MUTATING_GRPC_METHOD_RE =
-  /^(Create|Delete|Remove|Update|Upsert|Put|Patch|Set|Add|Grant|Revoke|Assign|Unassign|Drop|Insert|Reset|Clear|Enable|Disable|Publish|Unpublish|Approve|Reject|Cancel|Archive|Restore|Move|Rename|Apply|Execute|Trigger|Invoke|Run|Send|Emit|Write|Save|Register|Unregister|Bind|Unbind|Attach|Detach|Lock|Unlock|Rotate|Start|Stop|Restart|Terminate|Kill|Purge)/i;
-
-const MUTATING_HTTP_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
-const MUTATING_S3_ACTIONS = new Set(["put", "upload", "delete", "remove", "copy", "move"]);
-
-export function isBarrierStep(step: WorkflowStep, workflowDirection?: "read" | "write"): boolean {
-  if (step.type === "approval" || step.type === "loop") return true;
-  if ((step as any).direction === "write") return true;
-  if (workflowDirection === "write" && (step as any).direction !== "read") return true;
-  if (step.type === "oauth_token" || step.type === "authz") return true;
-
-  const isExplicitRead = (step as any).direction === "read";
-  if (!isExplicitRead) {
-    const stepType = step.type || "grpc";
-    if (
-      stepType === "database" &&
-      /\b(CREATE|UPDATE|DELETE|INSERT|UPSERT|REMOVE|DEFINE|RELATE)\b/i.test(
-        (step as any).surrealQuery || step.requestBodyTemplate || ""
-      )
-    ) {
-      return true;
-    }
-    if (stepType === "grpc" || stepType === "grpc_stream") {
-      const methodName = String(step.methodName || (step as any).grpcMethod || "").trim();
-      if (methodName && MUTATING_GRPC_METHOD_RE.test(methodName)) {
-        return true;
-      }
-    }
-    if (stepType === "rest" || stepType === "rest_stream") {
-      const httpMethod = String(step.restMethod || (step as any).method || "").trim().toUpperCase();
-      if (httpMethod && MUTATING_HTTP_METHODS.has(httpMethod)) {
-        return true;
-      }
-    }
-    if (stepType === "s3") {
-      const action = String((step as any).s3Action || (step as any).action || "").trim().toLowerCase();
-      if (action && MUTATING_S3_ACTIONS.has(action)) {
-        return true;
-      }
-    }
-  }
-  return false;
+/**
+ * Control-flow and security gate steps that act as sequential barriers in wave scheduling.
+ * Regular data/service steps (gRPC, REST, DB, S3, Transform, Join, Timer, etc.) schedule
+ * purely by explicit graph/template dependencies so unconnected steps run concurrently.
+ */
+export function isBarrierStep(step: WorkflowStep, _workflowDirection?: "read" | "write"): boolean {
+  return (
+    step.type === "approval" ||
+    step.type === "loop" ||
+    step.type === "oauth_token" ||
+    step.type === "authz"
+  );
 }
 
 /**
  * Partition topologically ordered steps into parallel execution waves.
- * Independent read/transform/target steps with all upstream dependencies satisfied run together;
- * write, oauth_token, and authz steps act as sequential barriers preserving relative order.
+ * Unconnected steps without dependencies between them execute concurrently in the same wave;
+ * steps connected via `sourceStepIds`, `{{ steps.<id>.* }}`, or upstream variable references
+ * execute sequentially in topological order.
  */
 export function buildExecutionWaves(
   orderedSteps: WorkflowStep[],
@@ -1060,90 +1032,8 @@ export function buildExecutionWaves(
     }
   };
 
-  // Compute fork out-degrees so explicitly forked sibling branches (e.g. Start -> [DB, gRPC])
-  // can execute in parallel even when they perform mutating calls, while unconnected sequential
-  // mutations (e.g. CreateSpace then DeleteSpace with sourceStepIds: []) remain sequential barriers.
-  const outDegree = new Map<string, number>();
-  const childrenByParent = new Map<string, string[]>();
   for (const s of orderedSteps) {
-    outDegree.set(s.id, 0);
-    childrenByParent.set(s.id, []);
-  }
-  for (const s of orderedSteps) {
-    if (!Array.isArray(s.sourceStepIds)) continue;
-    for (const srcId of s.sourceStepIds) {
-      if (stepIdSet.has(srcId) && srcId !== s.id) {
-        outDegree.set(srcId, (outDegree.get(srcId) || 0) + 1);
-        childrenByParent.get(srcId)!.push(s.id);
-      }
-    }
-  }
-
-  // Mark steps that lie inside an explicit Fork split (children of a node with outDegree >= 2,
-  // propagating down single-parent branch chains until a Join convergence node)
-  const forkBranchStepIds = new Set<string>();
-  const forkQueue: string[] = [];
-  for (const [parentId, deg] of outDegree.entries()) {
-    if (deg >= 2) {
-      for (const childId of childrenByParent.get(parentId) || []) {
-        if (!forkBranchStepIds.has(childId)) {
-          forkBranchStepIds.add(childId);
-          forkQueue.push(childId);
-        }
-      }
-    }
-  }
-  const stepById = new Map(orderedSteps.map((s) => [s.id, s]));
-  while (forkQueue.length > 0) {
-    const curId = forkQueue.shift()!;
-    for (const nextId of childrenByParent.get(curId) || []) {
-      const nextStep = stepById.get(nextId);
-      const nextParents = (nextStep?.sourceStepIds || []).filter((id) => stepIdSet.has(id) && id !== nextId);
-      // Stop propagating at Join convergence nodes (2+ parents or explicit join step)
-      if (!nextStep || nextStep.type === "join" || nextParents.length >= 2) continue;
-      if (!forkBranchStepIds.has(nextId)) {
-        forkBranchStepIds.add(nextId);
-        forkQueue.push(nextId);
-      }
-    }
-  }
-
-  // Also mark steps feeding into a Join convergence node (2+ incoming sourceStepIds) so parallel
-  // start branches (e.g. [gRPC -> Transform] alongside [HTTP] -> Join) execute concurrently.
-  const joinBranchStepIds = new Set<string>();
-  const joinBackQueue: string[] = [];
-  for (const s of orderedSteps) {
-    const validParents = (s.sourceStepIds || []).filter((id) => stepIdSet.has(id) && id !== s.id);
-    if (validParents.length >= 2) {
-      for (const pId of validParents) {
-        if (!joinBranchStepIds.has(pId)) {
-          joinBranchStepIds.add(pId);
-          joinBackQueue.push(pId);
-        }
-      }
-    }
-  }
-  while (joinBackQueue.length > 0) {
-    const curId = joinBackQueue.shift()!;
-    const curStep = stepById.get(curId);
-    const curParents = (curStep?.sourceStepIds || []).filter((id) => stepIdSet.has(id) && id !== curId);
-    for (const pId of curParents) {
-      if ((outDegree.get(pId) || 0) >= 2) continue; // stop at upstream Fork root
-      if (!joinBranchStepIds.has(pId)) {
-        joinBranchStepIds.add(pId);
-        joinBackQueue.push(pId);
-      }
-    }
-  }
-
-  const isHardBarrier = (s: WorkflowStep): boolean =>
-    s.type === "approval" || s.type === "loop" || s.type === "oauth_token" || s.type === "authz";
-
-  for (const s of orderedSteps) {
-    const isParallelBranch = forkBranchStepIds.has(s.id) || joinBranchStepIds.has(s.id);
-    const treatAsBarrier =
-      isHardBarrier(s) || (isBarrierStep(s, workflowDirection) && !isParallelBranch);
-    if (treatAsBarrier) {
+    if (isBarrierStep(s, workflowDirection)) {
       flushSegment();
       waves.push([s]);
       completed.add(s.id);
