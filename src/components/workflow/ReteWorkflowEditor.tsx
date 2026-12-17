@@ -7,10 +7,12 @@ import { SolidPlugin, Presets as SolidPresets, SolidArea2D } from "solid-rete-pl
 import { WorkflowStep, getStepCategory, isDualRoleStepType, isExternalStepType, StepCategory } from "~/lib/stepCategories";
 import { collectLoopBodyStepIds } from "~/lib/dataTransformer";
 import {
+  analyzeWorkflowGraphTopology,
   describeGraphEdge,
   getStepVisualTheme,
   summarizeStepForNode,
   type StepVisualTheme,
+  type WorkflowGraphTopology,
 } from "~/lib/workflowGraphVisuals";
 import { buildWorkflowGraphSvg, downloadSvgString, type WorkflowSvgConnection, type WorkflowSvgNode } from "~/lib/svgExport";
 
@@ -44,6 +46,11 @@ export class StepNode extends ClassicPreset.Node {
   runAfterLoopId?: string;
   loopBodyTargets: ConnectedTargetBadge[] = [];
   outgoingTargets: ConnectedTargetBadge[] = [];
+  incomingBranches: Array<{ sourceId: string; label: string; color: string }> = [];
+  isFork = false;
+  isJoin = false;
+  forkCount = 0;
+  joinCount = 0;
   lastRunStatus?: "success" | "error" | "waiting_approval" | "dry_run";
   lastRunLatencyMs?: number;
   lastRunPayloadCount?: number;
@@ -62,7 +69,13 @@ export class StepNode extends ClassicPreset.Node {
     this.setupSocketsByCategory();
   }
 
-  refreshVisualMeta(allSteps: WorkflowStep[], connectionsList?: any[], runLogs?: any[]) {
+  refreshVisualMeta(
+    allSteps: WorkflowStep[],
+    connectionsList?: any[],
+    runLogs?: any[],
+    topology?: WorkflowGraphTopology
+  ) {
+    const topo = topology || analyzeWorkflowGraphTopology(allSteps);
     const connLookupId = cleanConnId(this.step.connectionId || this.step.authConnectionId);
     if (connLookupId && Array.isArray(connectionsList)) {
       const matched = connectionsList.find((c: any) => cleanConnId(c?.id) === connLookupId);
@@ -70,6 +83,44 @@ export class StepNode extends ClassicPreset.Node {
     } else {
       this.connectionName = undefined;
     }
+
+    // Determine Fork (fan-out) and Join (fan-in) status + color-coded incoming branch metadata
+    const incomingEdges = topo.incomingByStep[this.stepId] || [];
+    const outgoingEdges = topo.outgoingByStep[this.stepId] || [];
+    this.forkCount = outgoingEdges.length;
+    this.joinCount = incomingEdges.length;
+    this.isFork = topo.forkStepIds.has(this.stepId);
+    this.isJoin = topo.joinStepIds.has(this.stepId);
+
+    this.incomingBranches = incomingEdges.map((edge, idx) => {
+      const srcStep = allSteps.find((s) => s.id === edge.sourceId);
+      const srcTheme = getStepVisualTheme(srcStep?.type, srcStep?.category);
+      const alias = this.step.joinBranchAliases?.[edge.sourceId]?.trim();
+      const shortName = alias || srcStep?.methodName || srcTheme.shortTag;
+      return {
+        sourceId: edge.sourceId,
+        label: `B${edge.branchIndex} · ${shortName}`,
+        color: edge.color,
+      };
+    });
+
+    // Update input socket labels to reflect connected branches & keep an open slot on Join nodes
+    this.inputKeys.forEach((key, idx) => {
+      const inputObj = this.inputs[key];
+      if (!inputObj) return;
+      const br = this.incomingBranches[idx];
+      if (br) {
+        inputObj.label = br.label;
+      } else if (this.stepType === "join") {
+        inputObj.label = `+ Branch ${idx + 1}`;
+      } else if (this.category === "source") {
+        inputObj.label = "Input (Optional)";
+      } else if (this.category === "target") {
+        inputObj.label = this.inputKeys.length > 1 ? `Target Input ${idx + 1}` : "Target Input";
+      } else {
+        inputObj.label = this.inputKeys.length > 1 ? `Input ${idx + 1}` : "Input";
+      }
+    });
 
     // Determine whether this node runs inside or after a parent Loop step
     this.insideLoopId = undefined;
@@ -97,17 +148,18 @@ export class StepNode extends ClassicPreset.Node {
         if (!bStep) continue;
         const t = getStepVisualTheme(bStep.type, bStep.category);
         const detail = bStep.methodName || (bStep.type === "rest" ? bStep.restMethod || "HTTP" : "") || t.shortTag;
+        const edgeColor = topo.edges[`${this.stepId}->${bStep.id}`]?.color || t.accentHex;
         this.loopBodyTargets.push({
           id: bStep.id,
           icon: t.icon,
           label: `${t.shortTag}${detail && detail !== t.shortTag ? ` · ${detail}` : ""}`,
-          color: t.accentHex,
+          color: edgeColor,
           dryRun: Boolean(bStep.dryRun && isExternalStepType(bStep.type)),
         });
       }
     }
 
-    // Summarize direct downstream targets connected to this node
+    // Summarize direct downstream targets connected to this node (colored with each branch's light line color)
     this.outgoingTargets = [];
     for (const candidate of allSteps) {
       if (candidate.id === this.stepId) continue;
@@ -116,15 +168,22 @@ export class StepNode extends ClassicPreset.Node {
         const detail =
           candidate.methodName ||
           (candidate.type === "rest" ? candidate.restMethod || "" : "") ||
-          (candidate.type === "s3" ? candidate.s3Bucket || "" : "");
+          (candidate.type === "s3" ? candidate.s3Bucket || "" : "") ||
+          (candidate.type === "timer" ? `${candidate.timerDuration ?? 5}${candidate.timerUnit || "s"}` : "");
+        const edgeColor = topo.edges[`${this.stepId}->${candidate.id}`]?.color || t.accentHex;
         this.outgoingTargets.push({
           id: candidate.id,
           icon: t.icon,
           label: detail ? `${t.shortTag} · ${detail}` : t.shortTag,
-          color: t.accentHex,
+          color: edgeColor,
           dryRun: Boolean(candidate.dryRun && isExternalStepType(candidate.type)),
         });
       }
+    }
+
+    // Refresh output socket label (shows Fork ×N when fanning out)
+    if (this.outputs["data"]) {
+      this.outputs["data"].label = this.getOutputSocketLabel();
     }
 
     // Attach latest execution status if available
@@ -145,6 +204,9 @@ export class StepNode extends ClassicPreset.Node {
 
   getOutputSocketLabel(): string {
     if (this.stepType === "loop") return "For Each Item ➔";
+    if (this.stepType === "join") return this.isFork ? `⑂ Fork Merged ×${this.forkCount} ➔` : "Merged Output ➔";
+    if (this.stepType === "timer") return this.isFork ? `⑂ Fork After Delay ×${this.forkCount} ➔` : "After Delay ➔";
+    if (this.isFork) return `⑂ Fork ×${this.forkCount} ➔`;
     if (this.stepType === "transform" || this.stepType === "text_transform") return "Transformed Data ➔";
     if (isExternalStepType(this.stepType)) return this.category === "source" ? "Data Output ➔" : "Response ➔";
     return "Output ➔";
@@ -169,13 +231,20 @@ export class StepNode extends ClassicPreset.Node {
       return;
     }
 
-    // 2. TRANSFORMS & SERVICE CALLS (gRPC, HTTP, Database, Loop, Data Transformer):
+    // 2. TRANSFORMS & SERVICE CALLS (gRPC, HTTP, Database, Loop, Join, Timer, Data Transformer):
     if (this.category === "transform") {
       const sources = this.step.sourceStepIds || [];
-      const count = Math.max(sources.length, 1);
-      for (let i = 1; i <= count; i++) {
+      const minSockets = this.stepType === "join" ? Math.max(sources.length + 1, 2) : Math.max(sources.length, 1);
+      for (let i = 1; i <= minSockets; i++) {
         const key = `source_${i}`;
-        const label = count > 1 ? `Input ${i}` : "Input";
+        const label =
+          this.stepType === "join"
+            ? i <= sources.length
+              ? `Branch ${i}`
+              : `+ Branch ${i}`
+            : minSockets > 1
+              ? `Input ${i}`
+              : "Input";
         if (!this.inputs[key]) {
           this.addInput(key, new ClassicPreset.Input(dataSocket, label, true));
           this.inputKeys.push(key);
@@ -233,6 +302,8 @@ function WorkflowStepNodeCard(props: { data: StepNode; emit: any }) {
   );
   const isDryRun = () => Boolean(props.data.step?.dryRun && isExternalStepType(props.data.stepType));
   const isLoop = () => props.data.stepType === "loop";
+  const isJoinStep = () => props.data.stepType === "join";
+  const isTimer = () => props.data.stepType === "timer";
   const isTransform = () => props.data.stepType === "transform" || props.data.stepType === "text_transform";
   const inputEntries = createMemo(() => Object.entries(props.data.inputs || {}).filter(([, v]) => Boolean(v)));
   const outputEntries = createMemo(() => Object.entries(props.data.outputs || {}).filter(([, v]) => Boolean(v)));
@@ -240,6 +311,8 @@ function WorkflowStepNodeCard(props: { data: StepNode; emit: any }) {
   const roleChip = () => {
     if (props.data.category === "target") return "TARGET";
     if (isLoop()) return "ITERATOR";
+    if (isJoinStep()) return "JOIN";
+    if (isTimer()) return "DELAY";
     if (isTransform()) return "LOGIC";
     return props.data.category === "source" ? "SOURCE" : "STEP";
   };
@@ -249,7 +322,7 @@ function WorkflowStepNodeCard(props: { data: StepNode; emit: any }) {
       data-testid="node"
       data-archetype={theme().archetype}
       data-dry-run={isDryRun() ? "true" : "false"}
-      class={`wf-graph-node ${props.data.selected ? "selected" : ""} ${isLoop() ? "wf-graph-node--loop" : ""} ${isDryRun() ? "wf-graph-node--dryrun" : ""}`}
+      class={`wf-graph-node ${props.data.selected ? "selected" : ""} ${isLoop() ? "wf-graph-node--loop" : ""} ${isJoinStep() || props.data.isJoin ? "wf-graph-node--join" : ""} ${isTimer() ? "wf-graph-node--timer" : ""} ${isDryRun() ? "wf-graph-node--dryrun" : ""}`}
       style={{
         width: `${props.data.width || 310}px`,
         "border-color": isDryRun() ? "#f59e0b" : theme().borderColor,
@@ -275,6 +348,30 @@ function WorkflowStepNodeCard(props: { data: StepNode; emit: any }) {
           </span>
         </div>
         <div class="flex items-center gap-1 shrink-0">
+          <Show when={props.data.isFork}>
+            <span
+              class="px-1.5 py-0.5 rounded text-[9px] font-extrabold uppercase tracking-wider bg-emerald-500/20 text-emerald-200 border border-emerald-400/45"
+              title={`Splits into ${props.data.forkCount} parallel branches`}
+            >
+              ⑂ FORK ×{props.data.forkCount}
+            </span>
+          </Show>
+          <Show when={props.data.isJoin && props.data.joinCount >= 2}>
+            <span
+              class="px-1.5 py-0.5 rounded text-[9px] font-extrabold uppercase tracking-wider bg-teal-500/20 text-teal-200 border border-teal-400/45"
+              title={`Joins ${props.data.joinCount} incoming branches`}
+            >
+              ⑃ JOIN ×{props.data.joinCount}
+            </span>
+          </Show>
+          <Show when={props.data.step?.skipFailure || props.data.step?.joinSkipFailure}>
+            <span
+              class="px-1.5 py-0.5 rounded text-[8.5px] font-bold uppercase bg-amber-500/15 text-amber-200 border border-amber-400/35"
+              title="Skip failure enabled (Windmill-style): errors are skipped without failing sibling branches"
+            >
+              skip err
+            </span>
+          </Show>
           <Show when={isDryRun()}>
             <span class="px-1.5 py-0.5 rounded text-[9px] font-extrabold uppercase tracking-wider bg-amber-500/25 text-amber-200 border border-amber-400/50">
               🧪 DRY RUN
@@ -396,19 +493,32 @@ function WorkflowStepNodeCard(props: { data: StepNode; emit: any }) {
       <div class="wf-graph-node__sockets px-3 py-2 border-t border-white/10 flex items-center justify-between gap-2">
         <div class="flex flex-col gap-1.5 min-w-0">
           <For each={inputEntries()}>
-            {([key, input]) => (
-              <div class="wf-graph-port wf-graph-port--in" data-testid={`input-${key}`}>
-                <SolidPresets.classic.RefSocket
-                  name="input-socket"
-                  side="input"
-                  socketKey={key}
-                  nodeId={props.data.id}
-                  emit={props.emit}
-                  payload={input!.socket}
-                />
-                <span class="text-[10px] font-semibold text-[#9ca3af] truncate">{input!.label || "Input"}</span>
-              </div>
-            )}
+            {([key, input], idx) => {
+              const branchMeta = () => props.data.incomingBranches?.[idx()];
+              return (
+                <div
+                  class="wf-graph-port wf-graph-port--in"
+                  data-testid={`input-${key}`}
+                  style={branchMeta() ? { "--wf-port-color": branchMeta()!.color } : undefined}
+                >
+                  <SolidPresets.classic.RefSocket
+                    name="input-socket"
+                    side="input"
+                    socketKey={key}
+                    nodeId={props.data.id}
+                    emit={props.emit}
+                    payload={input!.socket}
+                  />
+                  <span
+                    class="text-[10px] font-semibold truncate"
+                    style={{ color: branchMeta() ? branchMeta()!.color : "#9ca3af" }}
+                    title={branchMeta() ? `Connected from ${branchMeta()!.sourceId}` : input!.label || "Input"}
+                  >
+                    {input!.label || "Input"}
+                  </span>
+                </div>
+              );
+            }}
           </For>
         </div>
         <div class="flex flex-col items-end gap-1.5 min-w-0">
@@ -430,21 +540,24 @@ function WorkflowStepNodeCard(props: { data: StepNode; emit: any }) {
         </div>
       </div>
 
-      {/* Connected-To Protocol Footer */}
+      {/* Connected-To / Fork-Branches Protocol Footer */}
       <Show when={props.data.outgoingTargets.length > 0 && !isLoop()}>
         <div class="px-3 py-1.5 border-t border-white/10 bg-black/25 flex flex-wrap items-center gap-1 rounded-b-[14px]">
-          <span class="text-[9px] uppercase tracking-wider text-[#6b7280] font-semibold mr-0.5">To:</span>
+          <span class="text-[9px] uppercase tracking-wider text-[#94a3b8] font-semibold mr-0.5">
+            {props.data.isFork ? "⑂ Forks:" : "To:"}
+          </span>
           <For each={props.data.outgoingTargets}>
             {(tgt) => (
               <span
                 class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-semibold border"
                 style={{
-                  "border-color": `${tgt.color}55`,
-                  background: `${tgt.color}1c`,
-                  color: "#e2e8f0",
+                  "border-color": `${tgt.color}88`,
+                  background: `${tgt.color}22`,
+                  color: "#f8fafc",
                 }}
                 title={`Connected to ${tgt.id}`}
               >
+                <span class="inline-block w-1.5 h-1.5 rounded-full shrink-0" style={{ background: tgt.color }} />
                 <span>{tgt.icon}</span>
                 <span class="truncate max-w-[130px]">{tgt.label}</span>
                 <Show when={tgt.dryRun}>
@@ -459,13 +572,19 @@ function WorkflowStepNodeCard(props: { data: StepNode; emit: any }) {
   );
 }
 
-function createWorkflowConnectionEdge(getNodeById: (id: string) => StepNode | undefined) {
+function createWorkflowConnectionEdge(
+  getNodeById: (id: string) => StepNode | undefined,
+  getTopology: () => WorkflowGraphTopology
+) {
   return function WorkflowConnectionEdge(props: { data: ClassicPreset.Connection<StepNode, StepNode> }) {
     const connCtx = SolidPresets.classic.useConnection();
     const edgeDesc = createMemo(() => {
       const srcNode = getNodeById(props.data.source);
       const tgtNode = getNodeById(props.data.target);
-      return describeGraphEdge(srcNode?.step, tgtNode?.step);
+      const topo = getTopology();
+      const edgeMeta =
+        srcNode && tgtNode ? topo.edges[`${srcNode.stepId}->${tgtNode.stepId}`] : undefined;
+      return describeGraphEdge(srcNode?.step, tgtNode?.step, edgeMeta);
     });
     const midpoint = createMemo(() => {
       const s = connCtx.start?.();
@@ -595,6 +714,10 @@ export function getStepDisplayInfo(type: string, category?: StepCategory) {
       return { category: "transform" as StepCategory, label: "Data Transformer", icon: "🔀", color: "purple", border: "border-purple-500", text: "text-purple-400", bg: "bg-purple-500/10" };
     case "loop":
       return { category: "transform" as StepCategory, label: "Loop (For Each)", icon: "🔁", color: "amber", border: "border-amber-500", text: "text-amber-400", bg: "bg-amber-500/10" };
+    case "join":
+      return { category: "transform" as StepCategory, label: "Join / Merge", icon: "⑃", color: "emerald", border: "border-emerald-500", text: "text-emerald-400", bg: "bg-emerald-500/10" };
+    case "timer":
+      return { category: "transform" as StepCategory, label: "Timer / Delay", icon: "⏱️", color: "sky", border: "border-sky-500", text: "text-sky-400", bg: "bg-sky-500/10" };
     case "text_transform":
       return { category: "transform" as StepCategory, label: "Text / Regex Pipeline", icon: "🧪", color: "purple", border: "border-purple-500", text: "text-purple-400", bg: "bg-purple-500/10" };
     case "rest":
@@ -684,7 +807,19 @@ export default function ReteWorkflowEditor(props: ReteWorkflowEditorProps) {
   const [nodeCount, setNodeCount] = createSignal(0);
   const [connectionCount, setConnectionCount] = createSignal(0);
   const [showAddMenu, setShowAddMenu] = createSignal(false);
+  const [showForkMenu, setShowForkMenu] = createSignal(false);
   const [selectedNodeId, setSelectedNodeId] = createSignal<string | null>(props.selectedStepId || null);
+  const [topologyState, setTopologyState] = createSignal<WorkflowGraphTopology>(
+    analyzeWorkflowGraphTopology(props.steps || [])
+  );
+
+  const selectedNodeCategory = createMemo(() => {
+    const sel = selectedNodeId();
+    if (!sel) return null;
+    const st = (props.steps || []).find((s) => s.id === sel);
+    if (!st) return null;
+    return getStepCategory(st.type, st.category, st.sourceStepIds);
+  });
 
   const getCategoryCounts = () => {
     let sources = 0;
@@ -776,6 +911,18 @@ export default function ReteWorkflowEditor(props: ReteWorkflowEditorProps) {
         };
       });
 
+      const nextTopo = analyzeWorkflowGraphTopology(updatedSteps);
+      setTopologyState(nextTopo);
+      for (const node of nodes) {
+        node.step = updatedSteps.find((s) => s.id === node.stepId) || node.step;
+        node.setupSocketsByCategory();
+        node.refreshVisualMeta(updatedSteps, props.connections, props.runLogs, nextTopo);
+        area?.update("node", node.id);
+      }
+      for (const c of connections) {
+        area?.update("connection", c.id);
+      }
+
       props.onStepsChange(updatedSteps);
 
       // Save graph layout
@@ -821,13 +968,16 @@ export default function ReteWorkflowEditor(props: ReteWorkflowEditorProps) {
         nodeByStepId.set(node.stepId, node);
       }
 
+      const nextTopo = analyzeWorkflowGraphTopology(stepsList);
+      setTopologyState(nextTopo);
+
       // 1. Add missing nodes or update existing nodes
       for (let i = 0; i < stepsList.length; i++) {
         const step = stepsList[i];
         let node = nodeByStepId.get(step.id);
         if (!node) {
           node = new StepNode(step);
-          node.refreshVisualMeta(stepsList, props.connections, props.runLogs);
+          node.refreshVisualMeta(stepsList, props.connections, props.runLogs, nextTopo);
           await editor.addNode(node);
           nodeByStepId.set(step.id, node);
           const cat = node.category;
@@ -839,7 +989,7 @@ export default function ReteWorkflowEditor(props: ReteWorkflowEditorProps) {
           node.stepType = step.type || "grpc";
           node.category = getStepCategory(step.type, step.category, step.sourceStepIds);
           node.setupSocketsByCategory();
-          node.refreshVisualMeta(stepsList, props.connections, props.runLogs);
+          node.refreshVisualMeta(stepsList, props.connections, props.runLogs, nextTopo);
           await area.update("node", node.id);
         }
       }
@@ -933,8 +1083,11 @@ export default function ReteWorkflowEditor(props: ReteWorkflowEditorProps) {
     const connection = new ConnectionPlugin<any, AreaExtra>();
     const render = new SolidPlugin<Schemes, AreaExtra>();
 
-    // Configure custom visual presets for distinct Loop, Transform, External, and Target nodes/edges
-    const CustomConnectionEdge = createWorkflowConnectionEdge((id) => editor?.getNode(id));
+    // Configure custom visual presets for distinct Loop, Join, Timer, Transform, External, and Target nodes/edges
+    const CustomConnectionEdge = createWorkflowConnectionEdge(
+      (id) => editor?.getNode(id),
+      () => topologyState()
+    );
     render.addPreset(
       SolidPresets.classic.setup({
         customize: {
@@ -1021,6 +1174,15 @@ export default function ReteWorkflowEditor(props: ReteWorkflowEditorProps) {
       category: getStepCategory(s.type, s.category, s.sourceStepIds),
       direction: s.direction || "",
       dryRun: Boolean(s.dryRun),
+      skipFailure: Boolean(s.skipFailure),
+      joinSkipFailure: Boolean(s.joinSkipFailure),
+      mergeStrategy: s.mergeStrategy || "",
+      joinKeyField: s.joinKeyField || "",
+      joinMode: s.joinMode || "",
+      joinBranchAliases: s.joinBranchAliases || null,
+      timerDuration: s.timerDuration ?? null,
+      timerUnit: s.timerUnit || "",
+      timerPassThrough: s.timerPassThrough !== false,
       runAfterLoop: Boolean(s.runAfterLoop),
       sourceStepIds: [...(s.sourceStepIds || [])],
       serviceName: s.serviceName || "",
@@ -1074,11 +1236,20 @@ export default function ReteWorkflowEditor(props: ReteWorkflowEditorProps) {
     if (area) area.destroy();
   });
 
-  const handleAddNode = async (type: string, explicitCategory?: StepCategory) => {
+  const handleAddNode = async (
+    type: string,
+    explicitCategory?: StepCategory,
+    connectFromStepId?: string
+  ) => {
     if (!editor || !area) return;
     setShowAddMenu(false);
+    setShowForkMenu(false);
 
-    const cat = explicitCategory || getStepCategory(type);
+    const sourceIds = connectFromStepId ? [connectFromStepId] : [];
+    const cat =
+      sourceIds.length > 0 && isDualRoleStepType(type)
+        ? "transform"
+        : explicitCategory || getStepCategory(type, undefined, sourceIds);
     const newStepId = `step_${Math.random().toString(36).substr(2, 9)}`;
     const newStep: WorkflowStep = {
       id: newStepId,
@@ -1087,11 +1258,26 @@ export default function ReteWorkflowEditor(props: ReteWorkflowEditorProps) {
       serviceName: "",
       methodName: "",
       requestBodyTemplate: "{}",
-      sourceStepIds: [],
+      sourceStepIds: sourceIds,
       chartType: "bar",
       infographicTemplate: "list-row-simple-horizontal-arrow",
       transformExpression: "$",
       transformType: "jsonata",
+      ...(type === "join"
+        ? {
+            mergeStrategy: "keyed" as const,
+            joinMode: "left" as const,
+            joinBranchAliases: {},
+            joinSkipFailure: false,
+          }
+        : {}),
+      ...(type === "timer"
+        ? {
+            timerDuration: 5,
+            timerUnit: "s" as const,
+            timerPassThrough: true,
+          }
+        : {}),
       ...(type === "transform"
         ? {
             transformMode: "visual" as const,
@@ -1145,12 +1331,44 @@ export default function ReteWorkflowEditor(props: ReteWorkflowEditorProps) {
     const node = new StepNode(newStep);
     await editor.addNode(node);
 
-    // Place new node according to its category column
-    const colX = cat === "source" ? 80 : cat === "transform" ? 440 : 800;
-    const viewPos = {
-      x: colX + Math.random() * 40,
+    // Place new node cleanly next to its fork parent (below existing siblings) or by category column
+    let viewPos = {
+      x: (cat === "source" ? 80 : cat === "transform" ? 440 : 800) + Math.random() * 40,
       y: -area.area.transform.y / area.area.transform.k + 120 + Math.random() * 60,
     };
+
+    if (connectFromStepId) {
+      const parentNode = editor.getNodes().find((n) => n.stepId === connectFromStepId);
+      if (parentNode) {
+        const parentView = area.nodeViews.get(parentNode.id);
+        const existingChildren = editor
+          .getConnections()
+          .filter((c) => c.source === parentNode.id)
+          .map((c) => area?.nodeViews.get(c.target)?.position)
+          .filter(Boolean) as Array<{ x: number; y: number }>;
+        const px = parentView?.position?.x ?? 80;
+        const py = parentView?.position?.y ?? 100;
+        const maxSiblingY =
+          existingChildren.length > 0
+            ? Math.max(...existingChildren.map((p) => p.y))
+            : py - 290;
+        viewPos = {
+          x: px + 490,
+          y: existingChildren.length > 0 ? maxSiblingY + 290 : py,
+        };
+
+        const outputKey = Object.keys(parentNode.outputs)[0] || "data";
+        const inputKey = node.inputKeys[0] || node.addExtraSourceSocket();
+        try {
+          isInternalSync = true;
+          await editor.addConnection(
+            new ClassicPreset.Connection(parentNode, outputKey, node, inputKey)
+          );
+        } finally {
+          isInternalSync = false;
+        }
+      }
+    }
     await area.translate(node.id, viewPos);
 
     setSelectedNodeId(newStepId);
@@ -1242,34 +1460,74 @@ export default function ReteWorkflowEditor(props: ReteWorkflowEditorProps) {
         columns[colIdx].push(n);
       }
 
-      // Barycenter vertical ordering to minimize edge crossings
-      const rowPos = new Map<string, number>();
-      const LAYER_X_SPACING = 310 + 180; // node width (310) + gap for edge badges (180)
-      const NODE_Y_SPACING = 230 + 80;   // node height (230) + gap (80)
+      // Symmetrical Fork/Join Layout:
+      // 1. Left-to-right pass centers Join nodes vertically between their incoming parents
+      // 2. Right-to-left pass centers Fork roots vertically between their parallel child branches
+      const outgoing = new Map<string, string[]>();
+      for (const n of nodes) outgoing.set(n.id, []);
+      for (const conn of connections) {
+        if (nodeById.has(conn.source) && nodeById.has(conn.target)) {
+          outgoing.get(conn.source)!.push(conn.target);
+        }
+      }
+
+      const LAYER_X_SPACING = 310 + 190; // node width (310) + gap for branch edge badges (190)
+      const NODE_Y_SPACING = 230 + 75;   // node height (230) + vertical gap (75)
       const START_X = 80;
       const START_Y = 80;
+      const yPos = new Map<string, number>();
 
+      // Pass 1: Left -> Right placement with parent-midpoint targeting & non-overlap packing
       for (let colIdx = 0; colIdx < columns.length; colIdx++) {
         const col = columns[colIdx];
-        if (colIdx > 0) {
-          col.sort((a, b) => {
-            const aParents = (incoming.get(a.id) || []).filter(p => rowPos.has(p));
-            const bParents = (incoming.get(b.id) || []).filter(p => rowPos.has(p));
-            const aAvg = aParents.length > 0
-              ? aParents.reduce((sum, p) => sum + (rowPos.get(p) || 0), 0) / aParents.length
-              : Number.MAX_SAFE_INTEGER;
-            const bAvg = bParents.length > 0
-              ? bParents.reduce((sum, p) => sum + (rowPos.get(p) || 0), 0) / bParents.length
-              : Number.MAX_SAFE_INTEGER;
-            return aAvg - bAvg;
-          });
+        const desired = new Map<string, number>();
+        col.forEach((n, idx) => {
+          const parentsWithY = (incoming.get(n.id) || []).filter((p) => yPos.has(p));
+          if (parentsWithY.length > 0) {
+            const avgY =
+              parentsWithY.reduce((sum, p) => sum + (yPos.get(p) || 0), 0) / parentsWithY.length;
+            desired.set(n.id, avgY);
+          } else {
+            desired.set(n.id, START_Y + idx * NODE_Y_SPACING);
+          }
+        });
+
+        col.sort((a, b) => (desired.get(a.id) ?? 0) - (desired.get(b.id) ?? 0));
+
+        let minAllowedY = START_Y;
+        for (const node of col) {
+          const placedY = Math.max(minAllowedY, desired.get(node.id) ?? minAllowedY);
+          yPos.set(node.id, placedY);
+          minAllowedY = placedY + NODE_Y_SPACING;
         }
-        for (let rowIdx = 0; rowIdx < col.length; rowIdx++) {
-          const node = col[rowIdx];
-          rowPos.set(node.id, rowIdx);
-          const x = START_X + colIdx * LAYER_X_SPACING;
-          const y = START_Y + rowIdx * NODE_Y_SPACING;
-          await area.translate(node.id, { x, y });
+      }
+
+      // Pass 2: Right -> Left pass centers Fork roots cleanly against their parallel child lanes
+      for (let colIdx = columns.length - 2; colIdx >= 0; colIdx--) {
+        const col = columns[colIdx];
+        const updated = col.map((node) => {
+          const kids = (outgoing.get(node.id) || []).filter((k) => yPos.has(k));
+          if (kids.length >= 2) {
+            const kidYs = kids.map((k) => yPos.get(k)!);
+            const mid = (Math.min(...kidYs) + Math.max(...kidYs)) / 2;
+            return { node, targetY: Math.max(START_Y, mid) };
+          }
+          return { node, targetY: yPos.get(node.id) ?? START_Y };
+        });
+
+        let minAllowedY = START_Y;
+        for (const item of updated) {
+          const finalY = Math.max(minAllowedY, item.targetY);
+          yPos.set(item.node.id, finalY);
+          minAllowedY = finalY + NODE_Y_SPACING;
+        }
+      }
+
+      // Apply computed coordinates
+      for (let colIdx = 0; colIdx < columns.length; colIdx++) {
+        const x = START_X + colIdx * LAYER_X_SPACING;
+        for (const node of columns[colIdx]) {
+          await area.translate(node.id, { x, y: yPos.get(node.id) ?? START_Y });
         }
       }
 
@@ -1293,6 +1551,7 @@ export default function ReteWorkflowEditor(props: ReteWorkflowEditorProps) {
 
     if (editor && area) {
       const nodes = editor.getNodes();
+      const topo = analyzeWorkflowGraphTopology(nodes.map((n) => n.step));
       svgNodes = nodes.map((node, idx) => {
         const view = area?.nodeViews.get(node.id);
         const pos = view?.position || { x: idx * 380, y: 120 };
@@ -1313,6 +1572,10 @@ export default function ReteWorkflowEditor(props: ReteWorkflowEditorProps) {
           protocolLabel: `${theme.icon} ${theme.protocolLabel}`,
           dryRun: Boolean(node.step.dryRun && isExternalStepType(node.stepType)),
           insideLoop: Boolean(node.insideLoopId),
+          isFork: topo.forkStepIds.has(node.stepId),
+          isJoin: topo.joinStepIds.has(node.stepId),
+          forkCount: topo.outDegree[node.stepId] || 0,
+          joinCount: topo.inDegree[node.stepId] || 0,
           pills: summary.pills,
         };
       });
@@ -1322,7 +1585,8 @@ export default function ReteWorkflowEditor(props: ReteWorkflowEditorProps) {
           const src = editor?.getNode(c.source);
           const dst = editor?.getNode(c.target);
           if (!src || !dst) return null;
-          const desc = describeGraphEdge(src.step, dst.step);
+          const edgeMeta = topo.edges[`${src.stepId}->${dst.stepId}`];
+          const desc = describeGraphEdge(src.step, dst.step, edgeMeta);
           return {
             fromNodeId: src.id,
             toNodeId: dst.id,
@@ -1334,6 +1598,7 @@ export default function ReteWorkflowEditor(props: ReteWorkflowEditorProps) {
         .filter(Boolean) as WorkflowSvgConnection[];
     } else {
       const stepsList = props.steps || [];
+      const topo = analyzeWorkflowGraphTopology(stepsList);
       svgNodes = stepsList.map((s, idx) => {
         const cat = getStepCategory(s.type, s.category, s.sourceStepIds);
         const theme = getStepVisualTheme(s.type, cat);
@@ -1350,13 +1615,17 @@ export default function ReteWorkflowEditor(props: ReteWorkflowEditorProps) {
           accentHex: theme.accentHex,
           protocolLabel: `${theme.icon} ${theme.protocolLabel}`,
           dryRun: Boolean(s.dryRun && isExternalStepType(s.type)),
+          isFork: topo.forkStepIds.has(s.id),
+          isJoin: topo.joinStepIds.has(s.id),
+          forkCount: topo.outDegree[s.id] || 0,
+          joinCount: topo.inDegree[s.id] || 0,
           pills: summary.pills,
         };
       });
       const stepMap = new Map(stepsList.map((s) => [s.id, s]));
       for (const s of stepsList) {
         for (const srcId of s.sourceStepIds || []) {
-          const desc = describeGraphEdge(stepMap.get(srcId), s);
+          const desc = describeGraphEdge(stepMap.get(srcId), s, topo.edges[`${srcId}->${s.id}`]);
           svgConnections.push({
             fromNodeId: srcId,
             toNodeId: s.id,
@@ -1445,6 +1714,18 @@ export default function ReteWorkflowEditor(props: ReteWorkflowEditorProps) {
                     class="w-full text-left px-3 py-1.5 hover:bg-[#222234] text-xs text-amber-300 rounded-lg flex items-center gap-2"
                   >
                     <span>🔁</span> <span>Loop (For Each Item)</span>
+                  </button>
+                  <button
+                    onClick={() => handleAddNode("join", "transform")}
+                    class="w-full text-left px-3 py-1.5 hover:bg-[#222234] text-xs text-emerald-300 rounded-lg flex items-center gap-2"
+                  >
+                    <span>⑃</span> <span>Join / Merge Parallel Branches</span>
+                  </button>
+                  <button
+                    onClick={() => handleAddNode("timer", "transform")}
+                    class="w-full text-left px-3 py-1.5 hover:bg-[#222234] text-xs text-sky-300 rounded-lg flex items-center gap-2"
+                  >
+                    <span>⏱️</span> <span>Timer / Delay</span>
                   </button>
                   <button
                     onClick={() => handleAddNode("text_transform", "transform")}
@@ -1552,6 +1833,64 @@ export default function ReteWorkflowEditor(props: ReteWorkflowEditorProps) {
 
           <Show when={selectedNodeId()}>
             <div class="h-4 w-px bg-[#2a2a3a]" />
+            <Show when={selectedNodeCategory() !== "target"}>
+              <div class="relative">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowAddMenu(false);
+                    setShowForkMenu((prev) => !prev);
+                  }}
+                  class="px-2.5 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 text-xs font-semibold flex items-center gap-1.5 border border-emerald-500/40 transition-colors"
+                  title="Fork a new parallel branch from the selected node"
+                >
+                  <span>⑂</span>
+                  <span>Fork Branch</span>
+                </button>
+                <Show when={showForkMenu()}>
+                  <div class="absolute left-0 mt-2 w-56 rounded-xl bg-[#181824] border border-emerald-500/35 shadow-2xl z-50 p-1.5 space-y-0.5">
+                    <div class="px-2.5 py-1 text-[10px] font-bold text-emerald-300 uppercase tracking-wider">
+                      Split from {selectedNodeId()}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleAddNode("grpc", "transform", selectedNodeId() || undefined)}
+                      class="w-full text-left px-2.5 py-1.5 hover:bg-[#222234] text-xs text-blue-300 rounded-lg flex items-center gap-2"
+                    >
+                      <span>⚡</span> <span>gRPC Call</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleAddNode("rest", "transform", selectedNodeId() || undefined)}
+                      class="w-full text-left px-2.5 py-1.5 hover:bg-[#222234] text-xs text-cyan-300 rounded-lg flex items-center gap-2"
+                    >
+                      <span>🌐</span> <span>HTTP / REST Call</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleAddNode("database", "transform", selectedNodeId() || undefined)}
+                      class="w-full text-left px-2.5 py-1.5 hover:bg-[#222234] text-xs text-teal-300 rounded-lg flex items-center gap-2"
+                    >
+                      <span>🗄️</span> <span>Database Query / Mutation</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleAddNode("transform", "transform", selectedNodeId() || undefined)}
+                      class="w-full text-left px-2.5 py-1.5 hover:bg-[#222234] text-xs text-purple-300 rounded-lg flex items-center gap-2"
+                    >
+                      <span>🔀</span> <span>Data Transformer</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleAddNode("timer", "transform", selectedNodeId() || undefined)}
+                      class="w-full text-left px-2.5 py-1.5 hover:bg-[#222234] text-xs text-sky-300 rounded-lg flex items-center gap-2"
+                    >
+                      <span>⏱️</span> <span>Timer / Delay</span>
+                    </button>
+                  </div>
+                </Show>
+              </div>
+            </Show>
             <button
               onClick={handleDeleteSelected}
               class="px-2.5 py-1.5 rounded-lg bg-red-500/10 hover:bg-red-500/20 text-red-300 text-xs font-medium flex items-center gap-1.5 border border-red-500/30 transition-colors"
@@ -1602,12 +1941,14 @@ export default function ReteWorkflowEditor(props: ReteWorkflowEditorProps) {
           <span class="text-[#3a3a4e]">|</span>
           <span class="text-purple-400 font-bold">🔀 Transform</span>
           <span class="text-amber-400 font-bold">🔁 Loop</span>
+          <span class="text-emerald-300 font-bold">⑂ Fork / ⑃ Join</span>
+          <span class="text-sky-300 font-bold">⏱️ Timer</span>
           <span class="text-emerald-400 font-bold">🎯 Target</span>
           <span class="text-[#3a3a4e]">|</span>
           <span class="text-amber-300 font-bold">🧪 Dry Run</span>
         </div>
         <div class="hidden xl:block bg-[#0a0a0f]/92 backdrop-blur px-3 py-1.5 rounded-lg border border-[#2a2a3a]/60 text-slate-400">
-          Edges show destination protocol &amp; loop iteration flow
+          Distinct light line colors trace parallel Fork &amp; Join branches
         </div>
       </div>
     </div>

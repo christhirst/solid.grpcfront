@@ -462,7 +462,7 @@ export interface WorkflowDefinition {
 
 export interface WorkflowRunLog {
   stepId: string;
-  stepType?: "grpc" | "table" | "chart" | "database" | "rest" | "grpc_stream" | "rest_stream" | "surreal_live" | "transform" | "text_transform" | "loop" | "infographic" | "s3" | "authz" | "oauth_token" | "approval";
+  stepType?: "grpc" | "table" | "chart" | "database" | "rest" | "grpc_stream" | "rest_stream" | "surreal_live" | "transform" | "text_transform" | "loop" | "join" | "timer" | "infographic" | "s3" | "authz" | "oauth_token" | "approval";
   status: "success" | "error" | "waiting_approval";
   dryRun?: boolean;
   request: any;
@@ -1060,8 +1060,90 @@ export function buildExecutionWaves(
     }
   };
 
+  // Compute fork out-degrees so explicitly forked sibling branches (e.g. Start -> [DB, gRPC])
+  // can execute in parallel even when they perform mutating calls, while unconnected sequential
+  // mutations (e.g. CreateSpace then DeleteSpace with sourceStepIds: []) remain sequential barriers.
+  const outDegree = new Map<string, number>();
+  const childrenByParent = new Map<string, string[]>();
   for (const s of orderedSteps) {
-    if (isBarrierStep(s, workflowDirection)) {
+    outDegree.set(s.id, 0);
+    childrenByParent.set(s.id, []);
+  }
+  for (const s of orderedSteps) {
+    if (!Array.isArray(s.sourceStepIds)) continue;
+    for (const srcId of s.sourceStepIds) {
+      if (stepIdSet.has(srcId) && srcId !== s.id) {
+        outDegree.set(srcId, (outDegree.get(srcId) || 0) + 1);
+        childrenByParent.get(srcId)!.push(s.id);
+      }
+    }
+  }
+
+  // Mark steps that lie inside an explicit Fork split (children of a node with outDegree >= 2,
+  // propagating down single-parent branch chains until a Join convergence node)
+  const forkBranchStepIds = new Set<string>();
+  const forkQueue: string[] = [];
+  for (const [parentId, deg] of outDegree.entries()) {
+    if (deg >= 2) {
+      for (const childId of childrenByParent.get(parentId) || []) {
+        if (!forkBranchStepIds.has(childId)) {
+          forkBranchStepIds.add(childId);
+          forkQueue.push(childId);
+        }
+      }
+    }
+  }
+  const stepById = new Map(orderedSteps.map((s) => [s.id, s]));
+  while (forkQueue.length > 0) {
+    const curId = forkQueue.shift()!;
+    for (const nextId of childrenByParent.get(curId) || []) {
+      const nextStep = stepById.get(nextId);
+      const nextParents = (nextStep?.sourceStepIds || []).filter((id) => stepIdSet.has(id) && id !== nextId);
+      // Stop propagating at Join convergence nodes (2+ parents or explicit join step)
+      if (!nextStep || nextStep.type === "join" || nextParents.length >= 2) continue;
+      if (!forkBranchStepIds.has(nextId)) {
+        forkBranchStepIds.add(nextId);
+        forkQueue.push(nextId);
+      }
+    }
+  }
+
+  // Also mark steps feeding into a Join convergence node (2+ incoming sourceStepIds) so parallel
+  // start branches (e.g. [gRPC -> Transform] alongside [HTTP] -> Join) execute concurrently.
+  const joinBranchStepIds = new Set<string>();
+  const joinBackQueue: string[] = [];
+  for (const s of orderedSteps) {
+    const validParents = (s.sourceStepIds || []).filter((id) => stepIdSet.has(id) && id !== s.id);
+    if (validParents.length >= 2) {
+      for (const pId of validParents) {
+        if (!joinBranchStepIds.has(pId)) {
+          joinBranchStepIds.add(pId);
+          joinBackQueue.push(pId);
+        }
+      }
+    }
+  }
+  while (joinBackQueue.length > 0) {
+    const curId = joinBackQueue.shift()!;
+    const curStep = stepById.get(curId);
+    const curParents = (curStep?.sourceStepIds || []).filter((id) => stepIdSet.has(id) && id !== curId);
+    for (const pId of curParents) {
+      if ((outDegree.get(pId) || 0) >= 2) continue; // stop at upstream Fork root
+      if (!joinBranchStepIds.has(pId)) {
+        joinBranchStepIds.add(pId);
+        joinBackQueue.push(pId);
+      }
+    }
+  }
+
+  const isHardBarrier = (s: WorkflowStep): boolean =>
+    s.type === "approval" || s.type === "loop" || s.type === "oauth_token" || s.type === "authz";
+
+  for (const s of orderedSteps) {
+    const isParallelBranch = forkBranchStepIds.has(s.id) || joinBranchStepIds.has(s.id);
+    const treatAsBarrier =
+      isHardBarrier(s) || (isBarrierStep(s, workflowDirection) && !isParallelBranch);
+    if (treatAsBarrier) {
       flushSegment();
       waves.push([s]);
       completed.add(s.id);
@@ -1707,6 +1789,34 @@ async function _runWorkflowBackground(
       context.__varAliasMap = { ...(context.__varAliasMap || {}), ...aliasToCanonical };
     }
     const runContext = context;
+    const failedSkippedStepIds = new Set<string>();
+
+    // Windmill-style skip_failure map:
+    // A step absorbs failure (without failing the whole workflow) if:
+    // 1. step.skipFailure === true, OR
+    // 2. all of its downstream paths feed into a Join step with joinSkipFailure === true.
+    const downstreamConsumersMap = new Map<string, WorkflowStep[]>();
+    for (const s of executionSteps) downstreamConsumersMap.set(s.id, []);
+    for (const s of executionSteps) {
+      for (const srcId of s.sourceStepIds || []) {
+        if (downstreamConsumersMap.has(srcId) && srcId !== s.id) {
+          downstreamConsumersMap.get(srcId)!.push(s);
+        }
+      }
+    }
+    const feedsOnlySkipFailureJoin = (stepId: string, seen = new Set<string>()): boolean => {
+      if (seen.has(stepId)) return false;
+      seen.add(stepId);
+      const consumers = downstreamConsumersMap.get(stepId) || [];
+      if (consumers.length === 0) return false;
+      return consumers.every((c) =>
+        c.type === "join"
+          ? Boolean(c.joinSkipFailure)
+          : feedsOnlySkipFailureJoin(c.id, seen)
+      );
+    };
+    const shouldSkipStepFailure = (step: WorkflowStep): boolean =>
+      Boolean(step.skipFailure) || feedsOnlySkipFailureJoin(step.id);
 
     const executeSingleStep = async (
       rawStep: WorkflowStep,
@@ -2277,6 +2387,164 @@ async function _runWorkflowBackground(
         return "continue";
       }
 
+
+      if (step.type === "join") {
+        const joinStart = Date.now();
+        const sourceIds = Array.isArray(step.sourceStepIds) ? step.sourceStepIds : [];
+        const strategy = step.mergeStrategy || "keyed";
+        const aliases = step.joinBranchAliases || {};
+        const sourceEntries: Array<{ stepId: string; data: any }> = [];
+        const skippedErrors: Record<string, string> = {};
+
+        for (const srcId of sourceIds) {
+          const srcState = context.steps?.[srcId];
+          if (failedSkippedStepIds.has(srcId) || srcState?.skippedFailure) {
+            skippedErrors[srcId] = String(srcState?.error || "Branch failed (skipped)");
+            continue;
+          }
+          if (srcState && srcState.response !== undefined) {
+            sourceEntries.push({ stepId: srcId, data: srcState.response });
+          }
+        }
+
+        const merged = mergeTransformSources(sourceEntries, strategy, {
+          branchAliases: aliases,
+          joinKeyField: step.joinKeyField,
+          joinMode: step.joinMode || "left",
+          preserveShapeForSingleSource: true,
+        });
+
+        const joinRequest = {
+          mergeStrategy: strategy,
+          sourceStepIds: sourceIds,
+          ...(step.joinKeyField
+            ? { joinKeyField: step.joinKeyField, joinMode: step.joinMode || "left" }
+            : {}),
+          ...(Object.keys(aliases).length > 0 ? { branchAliases: aliases } : {}),
+          ...(step.joinSkipFailure ? { joinSkipFailure: true } : {}),
+        };
+
+        context.steps[step.id] = {
+          request: joinRequest,
+          response: merged,
+        };
+
+        const joinLatency = Date.now() - joinStart;
+        pushStepLog({
+          stepId: step.id,
+          stepType: "join",
+          status: "success",
+          request: joinRequest,
+          response: merged,
+          latencyMs: joinLatency,
+          meta: {
+            mergeStrategy: strategy,
+            sourceStepIds: sourceIds,
+            branchCount: sourceEntries.length,
+            totalConnectedBranches: sourceIds.length,
+            ...(Object.keys(skippedErrors).length > 0 ? { skippedErrors } : {}),
+          },
+        });
+
+        emitWorkflowEvent(runId, workflow.id || "", "step_complete", {
+          stepId: step.id,
+          response: merged,
+          latencyMs: joinLatency,
+          timestamp: new Date().toISOString(),
+        });
+        return "continue";
+      }
+
+      if (step.type === "timer") {
+        const MAX_TIMER_DELAY_MS = 600_000; // 10-minute safety cap
+        const timerStart = Date.now();
+        const unit = step.timerUnit || "s";
+        const rawInput =
+          step.timerDuration !== undefined && step.timerDuration !== ""
+            ? step.timerDuration
+            : 5;
+        const resolvedRaw =
+          typeof rawInput === "string" ? interpolateTemplate(rawInput, context) : rawInput;
+        const parsedAmount = Number(resolvedRaw);
+        const multiplier = unit === "m" ? 60_000 : unit === "s" ? 1_000 : 1;
+        const requestedMs =
+          Number.isFinite(parsedAmount) && parsedAmount > 0
+            ? Math.round(parsedAmount * multiplier)
+            : 0;
+        const clampedMs = Math.min(MAX_TIMER_DELAY_MS, Math.max(0, requestedMs));
+
+        const startedAt = new Date().toISOString();
+        emitWorkflowEvent(runId, workflow.id || "", "step_start", {
+          stepId: step.id,
+          stepType: "timer",
+          delayMs: clampedMs,
+          timestamp: startedAt,
+        });
+
+        if (clampedMs > 0) {
+          await new Promise<void>((resolve) => setTimeout(resolve, clampedMs));
+        }
+
+        const completedAt = new Date().toISOString();
+        const actualLatencyMs = Date.now() - timerStart;
+        const passThrough = step.timerPassThrough !== false;
+        const sourceIds = Array.isArray(step.sourceStepIds) ? step.sourceStepIds : [];
+        const sourceEntries = sourceIds
+          .map((srcId: string) => ({ stepId: srcId, data: context.steps?.[srcId]?.response }))
+          .filter((entry) => entry.data !== undefined);
+
+        const timerInfo = {
+          waitedMs: actualLatencyMs,
+          requestedMs: clampedMs,
+          duration: Number.isFinite(parsedAmount) ? parsedAmount : 0,
+          unit,
+          startedAt,
+          completedAt,
+        };
+
+        let timerResponse: any = timerInfo;
+        if (passThrough && sourceEntries.length > 0) {
+          timerResponse =
+            sourceEntries.length === 1
+              ? sourceEntries[0].data
+              : mergeTransformSources(sourceEntries, step.mergeStrategy || "keyed");
+        }
+
+        const timerRequest = {
+          duration: Number.isFinite(parsedAmount) ? parsedAmount : 0,
+          unit,
+          delayMs: clampedMs,
+          passThrough,
+        };
+
+        context.steps[step.id] = {
+          request: timerRequest,
+          response: timerResponse,
+        };
+
+        pushStepLog({
+          stepId: step.id,
+          stepType: "timer",
+          status: "success",
+          request: timerRequest,
+          response: timerResponse,
+          latencyMs: actualLatencyMs,
+          meta: {
+            ...timerInfo,
+            passThrough,
+            clamped: requestedMs > MAX_TIMER_DELAY_MS,
+            sourceStepIds: sourceIds,
+          },
+        });
+
+        emitWorkflowEvent(runId, workflow.id || "", "step_complete", {
+          stepId: step.id,
+          response: timerResponse,
+          latencyMs: actualLatencyMs,
+          timestamp: completedAt,
+        });
+        return "continue";
+      }
 
       if (step.type === "transform") {
         let transformedResult: any;
@@ -4261,13 +4529,66 @@ async function _runWorkflowBackground(
         continue;
       }
 
-      const waveResults = remainingWave.length === 1
-        ? [await executeSingleStep(remainingWave[0])]
-        : await Promise.all(remainingWave.map((rawStep) => executeSingleStep(rawStep)));
+      const stepsToRun: WorkflowStep[] = [];
+      for (const candidateStep of remainingWave) {
+        // Windmill skip_failure branch propagation: if a non-Join step depends on a failed-skipped
+        // upstream step in its branch, skip executing it so the rest of that branch stays clean
+        // while sibling branches and any downstream Join continue normally.
+        const failedParentId =
+          candidateStep.type !== "join"
+            ? (candidateStep.sourceStepIds || []).find((srcId) => failedSkippedStepIds.has(srcId))
+            : undefined;
+        if (failedParentId) {
+          const skipMsg = `Skipped because upstream step "${failedParentId}" failed (skip_failure)`;
+          failedSkippedStepIds.add(candidateStep.id);
+          completedStepIdSet.add(candidateStep.id);
+          runContext.steps[candidateStep.id] = {
+            request: null,
+            response: null,
+            error: skipMsg,
+            skippedFailure: true,
+          };
+          runRecord.logs.push({
+            stepId: candidateStep.id,
+            stepType: (candidateStep.type || "grpc") as any,
+            status: "error",
+            request: null,
+            error: skipMsg,
+            latencyMs: 0,
+            timestamp: new Date().toISOString(),
+            meta: { skippedFailure: true, skippedDueToUpstream: failedParentId },
+          });
+          continue;
+        }
+        stepsToRun.push(candidateStep);
+      }
+
+      if (stepsToRun.length === 0) continue;
+
+      const waveResults = stepsToRun.length === 1
+        ? [await executeSingleStep(stepsToRun[0])]
+        : await Promise.all(stepsToRun.map((rawStep) => executeSingleStep(rawStep)));
 
       let aborted = false;
       let pausedPending: PendingApprovalInfo | undefined;
       for (const res of waveResults) {
+        if (res.outcome === "abort" && shouldSkipStepFailure(res.step)) {
+          // Windmill-style skip_failure: absorb error on this step/branch without crashing sibling branches
+          for (const log of res.logs) {
+            log.meta = { ...(log.meta || {}), skippedFailure: true };
+            runRecord.logs.push(log);
+          }
+          const errMsg = res.logs.find((l) => l.error)?.error || "Step failed (skipped)";
+          failedSkippedStepIds.add(res.step.id);
+          completedStepIdSet.add(res.step.id);
+          runContext.steps[res.step.id] = {
+            ...(runContext.steps[res.step.id] || {}),
+            error: errMsg,
+            skippedFailure: true,
+          };
+          continue;
+        }
+
         for (const log of res.logs) {
           runRecord.logs.push(log);
         }

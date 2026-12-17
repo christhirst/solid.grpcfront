@@ -1007,6 +1007,10 @@ export interface WorkflowSvgNode {
   protocolLabel?: string;
   dryRun?: boolean;
   insideLoop?: boolean;
+  isFork?: boolean;
+  isJoin?: boolean;
+  forkCount?: number;
+  joinCount?: number;
   pills?: string[];
 }
 
@@ -1100,7 +1104,16 @@ export function buildWorkflowGraphSvg(
       const protoLine = node.protocolLabel || ((node.type || "step").toUpperCase() + dir);
       const loopRingXml = node.type === "loop"
         ? `<rect x="${n(x - 4)}" y="${n(y - 4)}" width="${n(w + 8)}" height="${n(h + 8)}" rx="15" fill="none" stroke="#f59e0b" stroke-width="1.2" stroke-dasharray="5 4" stroke-opacity="0.55" />`
-        : "";
+        : node.type === "join" || node.isJoin
+          ? `<rect x="${n(x - 4)}" y="${n(y - 4)}" width="${n(w + 8)}" height="${n(h + 8)}" rx="15" fill="none" stroke="#34d399" stroke-width="1.2" stroke-opacity="0.5" />`
+          : "";
+      const forkJoinBadgeXml = node.isFork
+        ? `<rect x="${n(x + w - 84)}" y="${n(y + h - 26)}" width="72" height="16" rx="4" fill="#064e3b" stroke="#86efac" stroke-width="0.9" />` +
+          `<text x="${n(x + w - 48)}" y="${n(y + h - 15)}" text-anchor="middle" fill="#bbf7d0" font-family="sans-serif" font-size="8.5" font-weight="700">FORK ×${node.forkCount || 2}</text>`
+        : node.isJoin
+          ? `<rect x="${n(x + w - 84)}" y="${n(y + h - 26)}" width="72" height="16" rx="4" fill="#064e3b" stroke="#34d399" stroke-width="0.9" />` +
+            `<text x="${n(x + w - 48)}" y="${n(y + h - 15)}" text-anchor="middle" fill="#a7f3d0" font-family="sans-serif" font-size="8.5" font-weight="700">JOIN ×${node.joinCount || 2}</text>`
+          : "";
       const dryBadgeXml = node.dryRun
         ? `<rect x="${n(x + w - 84)}" y="${n(y + 44)}" width="72" height="16" rx="4" fill="#78350f" stroke="#f59e0b" stroke-width="0.8" />` +
           `<text x="${n(x + w - 48)}" y="${n(y + 55)}" text-anchor="middle" fill="#fde68a" font-family="sans-serif" font-size="8.5" font-weight="700">DRY RUN</text>`
@@ -1120,6 +1133,7 @@ export function buildWorkflowGraphSvg(
         dryBadgeXml +
         (sub ? `<text x="${n(x + 14)}" y="${n(y + 88)}" fill="#9ca3af" font-family="monospace" font-size="11">${escapeXml(sub)}</text>` : "") +
         insideLoopXml +
+        forkJoinBadgeXml +
         `</g>`
       );
     })

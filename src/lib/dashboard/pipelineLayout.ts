@@ -71,6 +71,10 @@ export function getPipelineStepIcon(type?: string): string {
       return "🧪";
     case "loop":
       return "🔁";
+    case "join":
+      return "⑃";
+    case "timer":
+      return "⏱️";
     case "rest":
       return "🌐";
     case "database":

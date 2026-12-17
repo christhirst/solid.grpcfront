@@ -1,6 +1,8 @@
 import { describe, expect, it } from "bun:test";
 import { isExternalStepType, type WorkflowStep } from "./stepCategories";
 import {
+  LIGHT_EDGE_PALETTE,
+  analyzeWorkflowGraphTopology,
   describeGraphEdge,
   getStepVisualTheme,
   summarizeStepForNode,
@@ -109,5 +111,68 @@ describe("workflowGraphVisuals & external step classification", () => {
     expect(describeGraphEdge(tfStep, restStep).label).toContain("HTTP");
     expect(describeGraphEdge(tfStep, dbStep).label).toContain("SurrealDB");
     expect(describeGraphEdge(tfStep, s3Step).label).toContain("S3");
+  });
+
+  it("assigns distinct branch-coherent light colors for Parallel Start -> Join (Pattern 1) and Fork -> Parallel -> Join (Pattern 2)", () => {
+    // Pattern 1: gRPC (green) -> Transformer (green) -> Join, parallel HTTP (sky) -> Join -> Table (amber)
+    const pattern1: WorkflowStep[] = [
+      { id: "grpc_1", type: "grpc", sourceStepIds: [] },
+      { id: "http_1", type: "rest", sourceStepIds: [] },
+      { id: "tf_1", type: "transform", sourceStepIds: ["grpc_1"] },
+      { id: "join_1", type: "join", sourceStepIds: ["tf_1", "http_1"], mergeStrategy: "keyed" },
+      { id: "tbl_1", type: "table", sourceStepIds: ["join_1"] },
+    ];
+    const topo1 = analyzeWorkflowGraphTopology(pattern1);
+    expect(topo1.joinStepIds.has("join_1")).toBe(true);
+    expect(topo1.edges["grpc_1->tf_1"].color).toBe(LIGHT_EDGE_PALETTE[0]);
+    expect(topo1.edges["tf_1->join_1"].color).toBe(LIGHT_EDGE_PALETTE[0]); // stays light green along branch 1
+    expect(topo1.edges["http_1->join_1"].color).toBe(LIGHT_EDGE_PALETTE[1]); // distinct light sky for branch 2
+    expect(topo1.edges["join_1->tbl_1"].color).toBe(LIGHT_EDGE_PALETTE[2]); // fresh light color after Join
+
+    // Pattern 2: Start -> Fork to DB + gRPC -> Join
+    const pattern2: WorkflowStep[] = [
+      { id: "start_1", type: "grpc", sourceStepIds: [] },
+      { id: "db_1", type: "database", sourceStepIds: ["start_1"] },
+      { id: "grpc_2", type: "grpc", sourceStepIds: ["start_1"] },
+      { id: "join_2", type: "join", sourceStepIds: ["db_1", "grpc_2"] },
+    ];
+    const topo2 = analyzeWorkflowGraphTopology(pattern2);
+    expect(topo2.forkStepIds.has("start_1")).toBe(true);
+    expect(topo2.joinStepIds.has("join_2")).toBe(true);
+    expect(topo2.edges["start_1->db_1"].isForkEdge).toBe(true);
+    expect(topo2.edges["start_1->grpc_2"].isForkEdge).toBe(true);
+    expect(topo2.edges["start_1->db_1"].color).not.toBe(topo2.edges["start_1->grpc_2"].color);
+    expect(topo2.edges["db_1->join_2"].color).toBe(topo2.edges["start_1->db_1"].color);
+    expect(topo2.edges["grpc_2->join_2"].color).toBe(topo2.edges["start_1->grpc_2"].color);
+
+    const forkEdgeDesc = describeGraphEdge(pattern2[0], pattern2[1], topo2.edges["start_1->db_1"]);
+    expect(forkEdgeDesc.color).toBe(topo2.edges["start_1->db_1"].color);
+    expect(forkEdgeDesc.label).toContain("Branch 1");
+
+    // Themes & summaries for join & timer
+    expect(getStepVisualTheme("join").archetype).toBe("join");
+    expect(getStepVisualTheme("timer").archetype).toBe("timer");
+    const joinSummary = summarizeStepForNode({
+      id: "join_2",
+      type: "join",
+      sourceStepIds: ["db_1", "grpc_2"],
+      mergeStrategy: "zip_by_key",
+      joinKeyField: "user_id",
+      joinMode: "inner",
+      joinSkipFailure: true,
+    });
+    expect(joinSummary.headline).toContain("user_id");
+    expect(joinSummary.pills).toContain("inner");
+    expect(joinSummary.pills).toContain("skip_failure");
+
+    const timerSummary = summarizeStepForNode({
+      id: "tm_1",
+      type: "timer",
+      timerDuration: 3,
+      timerUnit: "s",
+      timerPassThrough: true,
+    });
+    expect(timerSummary.headline).toBe("Wait 3s");
+    expect(timerSummary.pills).toContain("pass-through");
   });
 });

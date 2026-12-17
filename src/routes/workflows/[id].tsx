@@ -7,6 +7,9 @@ import GrpcMethodPicker, { type ReflectionResult } from "~/components/workflow/G
 import S3FilePicker from "~/components/workflow/S3FilePicker";
 import TransformStepEditor from "~/components/workflow/TransformStepEditor";
 import LoopStepEditor from "~/components/workflow/LoopStepEditor";
+import JoinStepEditor from "~/components/workflow/JoinStepEditor";
+import TimerStepEditor from "~/components/workflow/TimerStepEditor";
+import { analyzeWorkflowGraphTopology } from "~/lib/workflowGraphVisuals";
 
 const ReteWorkflowEditor = clientOnly(() => import("~/components/workflow/ReteWorkflowEditor"));
 import { createSignal, createEffect, on, untrack, onMount, onCleanup, For, Show, createMemo, Index, useTransition, lazy, Suspense } from "solid-js";
@@ -46,7 +49,7 @@ function get(obj: any, path: string | string[], defValue?: any) {
   return result === undefined ? defValue : result;
 }
 
-const DATA_SOURCE_STEP_TYPES = new Set(["grpc", "rest", "database", "s3", "oauth_token", "authz", "approval", "transform", "text_transform", "loop"]);
+const DATA_SOURCE_STEP_TYPES = new Set(["grpc", "rest", "database", "s3", "oauth_token", "authz", "approval", "transform", "text_transform", "loop", "join", "timer"]);
 
 function isDataSourceStep(step: any) {
   return !!step && (!step.type || DATA_SOURCE_STEP_TYPES.has(step.type));
@@ -582,6 +585,8 @@ export default function WorkflowBuilder() {
     })
   );
 
+  const graphTopology = createMemo(() => analyzeWorkflowGraphTopology(steps as any));
+
   const workflowDashboardUsage = createMemo(() => {
     const data = workflow();
     if (!data) return { count: 0, dashboardNames: [] as string[], dashboardIds: [] as string[] };
@@ -929,6 +934,21 @@ export default function WorkflowBuilder() {
             loopMaxIterations: 100,
             loopOnLimit: "error" as const,
             loopDelayMs: 0,
+          }
+        : {}),
+      ...(type === "join"
+        ? {
+            mergeStrategy: "keyed" as const,
+            joinMode: "left" as const,
+            joinBranchAliases: {},
+            joinSkipFailure: false,
+          }
+        : {}),
+      ...(type === "timer"
+        ? {
+            timerDuration: 5,
+            timerUnit: "s" as const,
+            timerPassThrough: true,
           }
         : {}),
       textInputPath: "",
@@ -1987,6 +2007,12 @@ export default function WorkflowBuilder() {
                     <button type="button" onClick={() => addStep("loop", "transform")} class="w-full text-left px-3 py-1.5 text-xs text-amber-300 hover:bg-[#222234] rounded-lg flex items-center gap-2 transition-colors">
                       <span>🔁</span> Loop (For Each Item)
                     </button>
+                    <button type="button" onClick={() => addStep("join", "transform")} class="w-full text-left px-3 py-1.5 text-xs text-emerald-300 hover:bg-[#222234] rounded-lg flex items-center gap-2 transition-colors">
+                      <span>⑃</span> Join / Merge Parallel Branches
+                    </button>
+                    <button type="button" onClick={() => addStep("timer", "transform")} class="w-full text-left px-3 py-1.5 text-xs text-sky-300 hover:bg-[#222234] rounded-lg flex items-center gap-2 transition-colors">
+                      <span>⏱️</span> Timer / Delay
+                    </button>
                     <button type="button" onClick={() => addStep("text_transform", "transform")} class="w-full text-left px-3 py-1.5 text-xs text-fuchsia-300 hover:bg-[#222234] rounded-lg flex items-center gap-2 transition-colors">
                       <span>🧪</span> Text / Regex Pipeline (sed / grep / PEM)
                     </button>
@@ -2287,6 +2313,22 @@ export default function WorkflowBuilder() {
                         <span class={`text-[10px] font-bold px-2.5 py-0.5 rounded-full border ${badgeCls()}`}>
                           {badgeText()}
                         </span>
+                        <Show when={graphTopology().forkStepIds.has(step.id)}>
+                          <span
+                            class="text-[10px] font-bold px-2.5 py-0.5 rounded-full border bg-emerald-500/15 text-emerald-200 border-emerald-400/40"
+                            title={`Forks into ${graphTopology().outDegree[step.id] || 0} parallel branches`}
+                          >
+                            ⑂ FORK ×{graphTopology().outDegree[step.id] || 0}
+                          </span>
+                        </Show>
+                        <Show when={graphTopology().joinStepIds.has(step.id) && (graphTopology().inDegree[step.id] || 0) >= 2}>
+                          <span
+                            class="text-[10px] font-bold px-2.5 py-0.5 rounded-full border bg-teal-500/15 text-teal-200 border-teal-400/40"
+                            title={`Joins ${graphTopology().inDegree[step.id] || 0} incoming branches`}
+                          >
+                            ⑃ JOIN ×{graphTopology().inDegree[step.id] || 0}
+                          </span>
+                        </Show>
                         <Show when={parentLoopStep()}>
                           {(lp) => (
                             <span class="text-[10px] font-bold px-2.5 py-0.5 rounded-full border bg-amber-500/15 text-amber-300 border-amber-500/30">
@@ -2301,6 +2343,21 @@ export default function WorkflowBuilder() {
                         </Show>
                       </div>
                       <div class="flex flex-wrap items-center gap-3">
+                        <Show when={stepCat() !== "target" && step.type !== "join" && step.type !== "timer"}>
+                          <button
+                            type="button"
+                            onClick={() => updateStep(index(), "skipFailure", !Boolean(step.skipFailure))}
+                            title="Windmill-style Skip Failure: if this step/branch fails, log the error and skip it without crashing sibling branches or the workflow"
+                            class={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-all cursor-pointer select-none ${
+                              step.skipFailure
+                                ? "bg-amber-500/20 border-amber-400/70 text-amber-200 shadow-sm shadow-amber-500/20"
+                                : "bg-[#141420] border-[#2a2a3a] text-[#8b8b9e] hover:text-white hover:border-amber-500/40"
+                            }`}
+                          >
+                            <span>🛡️</span>
+                            <span>Skip Failure: {step.skipFailure ? "ON" : "OFF"}</span>
+                          </button>
+                        </Show>
                         <Show when={isExternalStepType(step.type)}>
                           <button
                             type="button"
@@ -2448,16 +2505,26 @@ export default function WorkflowBuilder() {
                                     const isDownstream = () => downstreamIds().has(cStep.id);
                                     const isCircular = () => connected() && isDownstream();
                                     const isBlocked = () => !connected() && isDownstream();
+                                    const edgeColor = () =>
+                                      connected() ? graphTopology().edges[`${cStep.id}->${step.id}`]?.color : undefined;
                                     return (
                                       <button
                                         type="button"
                                         disabled={isBlocked()}
                                         onClick={() => toggleConnection(cStep.id)}
+                                        style={
+                                          connected() && !isCircular() && edgeColor()
+                                            ? {
+                                                "border-color": `${edgeColor()}88`,
+                                                background: `${edgeColor()}1c`,
+                                              }
+                                            : undefined
+                                        }
                                         class={`px-2.5 py-1.5 rounded-lg text-xs font-medium border flex items-center gap-1.5 transition-all ${
                                           isCircular()
                                             ? "bg-rose-600/30 border-rose-500 text-rose-200 ring-1 ring-rose-500/50"
                                             : connected()
-                                              ? "bg-purple-600/30 border-purple-500 text-purple-200 shadow-md shadow-purple-500/20 ring-1 ring-purple-500/50"
+                                              ? "bg-purple-600/30 border-purple-500 text-white shadow-md"
                                               : isBlocked()
                                                 ? "bg-[#14141e] border-[#222230] text-[#4c4c60] cursor-not-allowed opacity-60"
                                                 : "bg-[#1e1e2e] border-[#2a2a3a] text-[#8b8b9e] hover:text-white hover:border-[#4a4a5e]"
@@ -2472,6 +2539,12 @@ export default function WorkflowBuilder() {
                                                 : "Click to connect as upstream source"
                                         }
                                       >
+                                        <Show when={connected() && !isCircular() && edgeColor()}>
+                                          <span
+                                            class="inline-block w-2 h-2 rounded-full shrink-0"
+                                            style={{ background: edgeColor() }}
+                                          />
+                                        </Show>
                                         <span class="font-bold">{isCircular() ? "⚠" : connected() ? "✓" : "+"}</span>
                                         <span>{cCat() === "source" ? "📥" : "🔀"}</span>
                                         <span class="font-mono">{cStep.id}</span>
@@ -2532,6 +2605,8 @@ export default function WorkflowBuilder() {
                             <option value="approval">✅ Approval Gate (Wait for Group)</option>
                             <option value="transform">🔀 Data Transformer (Filter / Map)</option>
                             <option value="loop">🔁 Loop (For Each Item)</option>
+                            <option value="join">⑃ Join / Merge Parallel Branches</option>
+                            <option value="timer">⏱️ Timer / Delay</option>
                             <option value="text_transform">🧪 Text / Regex Pipeline (sed / grep / PEM)</option>
                           </optgroup>
                           <optgroup label="🎯 3. Targets (Terminal Sinks)">
@@ -3687,6 +3762,24 @@ export default function WorkflowBuilder() {
                       step={step}
                       allSteps={steps}
                       runLogs={runData()?.logs || []}
+                      onUpdate={(field, val) => updateStep(index(), field, val)}
+                    />
+                  </Show>
+
+                  {/* Join / Merge Parallel Branches Editor */}
+                  <Show when={step.type === "join"}>
+                    <JoinStepEditor
+                      step={step}
+                      allSteps={steps}
+                      runLogs={runData()?.logs || []}
+                      onUpdate={(field, val) => updateStep(index(), field, val)}
+                    />
+                  </Show>
+
+                  {/* Timer / Delay Step Editor */}
+                  <Show when={step.type === "timer"}>
+                    <TimerStepEditor
+                      step={step}
                       onUpdate={(field, val) => updateStep(index(), field, val)}
                     />
                   </Show>
@@ -5555,7 +5648,7 @@ export default function WorkflowBuilder() {
                                 <Show
                                   when={isDryRunView()}
                                   fallback={
-                                    <Show when={!step.type || step.type === "grpc" || step.type === "grpc_stream" || step.type === "rest" || step.type === "rest_stream" || step.type === "database" || step.type === "surreal_live" || step.type === "transform" || step.type === "text_transform" || step.type === "loop" || step.type === "s3" || step.type === "authz" || step.type === "oauth_token" || step.type === "approval"}>
+                                    <Show when={!step.type || step.type === "grpc" || step.type === "grpc_stream" || step.type === "rest" || step.type === "rest_stream" || step.type === "database" || step.type === "surreal_live" || step.type === "transform" || step.type === "text_transform" || step.type === "loop" || step.type === "join" || step.type === "timer" || step.type === "s3" || step.type === "authz" || step.type === "oauth_token" || step.type === "approval"}>
                                       <div class="flex p-0.5 bg-[#12121a] border border-[#2a2a3a] rounded-lg shadow-sm">
                                         <button
                                           type="button"
@@ -5602,7 +5695,7 @@ export default function WorkflowBuilder() {
                               
                               <div class="flex-1 flex flex-col justify-start overflow-hidden">
                                 <Show when={isDryRunView()} fallback={
-                                <Show when={!step.type || step.type === "grpc" || step.type === "grpc_stream" || step.type === "rest" || step.type === "rest_stream" || step.type === "database" || step.type === "surreal_live" || step.type === "transform" || step.type === "text_transform" || step.type === "loop" || step.type === "s3" || step.type === "authz" || step.type === "oauth_token" || step.type === "approval"}>
+                                <Show when={!step.type || step.type === "grpc" || step.type === "grpc_stream" || step.type === "rest" || step.type === "rest_stream" || step.type === "database" || step.type === "surreal_live" || step.type === "transform" || step.type === "text_transform" || step.type === "loop" || step.type === "join" || step.type === "timer" || step.type === "s3" || step.type === "authz" || step.type === "oauth_token" || step.type === "approval"}>
                                   <Show when={resultTab() === "payload"}>
                                     <pre class="text-[11px] text-blue-300 font-mono overflow-auto max-h-[140px] bg-[#0a0a0f] p-2.5 rounded-lg border border-[#2a2a3a]/40 custom-scrollbar whitespace-pre-wrap break-all flex-1">
                                       {typeof log()!.request === "string" ? log()!.request : JSON.stringify(log()!.request, null, 2)}

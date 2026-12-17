@@ -194,4 +194,26 @@ describe("buildWorkflowGraphSvg", () => {
     expect(svg).toContain("For Each");
     expect(svg).toContain("stroke-dasharray");
   });
+
+  it("renders FORK and JOIN badges with distinct light branch edge colors in exported SVG", () => {
+    const svg = buildWorkflowGraphSvg(
+      [
+        { id: "start", stepId: "start", type: "grpc", category: "source", x: 0, y: 120, isFork: true, forkCount: 2 },
+        { id: "db", stepId: "db", type: "database", category: "transform", x: 420, y: 0 },
+        { id: "grpc2", stepId: "grpc2", type: "grpc", category: "transform", x: 420, y: 240 },
+        { id: "join", stepId: "join", type: "join", category: "transform", x: 840, y: 120, isJoin: true, joinCount: 2 },
+      ],
+      [
+        { fromNodeId: "start", toNodeId: "db", color: "#86efac", label: "⑂ Branch 1 ➔ 🗄️ SurrealDB" },
+        { fromNodeId: "start", toNodeId: "grpc2", color: "#7dd3fc", label: "⑂ Branch 2 ➔ ⚡ gRPC" },
+        { fromNodeId: "db", toNodeId: "join", color: "#86efac", label: "⑃ Branch 1 ➔ ⑃ Join" },
+        { fromNodeId: "grpc2", toNodeId: "join", color: "#7dd3fc", label: "⑃ Branch 2 ➔ ⑃ Join" },
+      ],
+      { title: "Fork Join Flow" }
+    );
+    expect(svg).toContain("FORK ×2");
+    expect(svg).toContain("JOIN ×2");
+    expect(svg).toContain("#86efac");
+    expect(svg).toContain("#7dd3fc");
+  });
 });

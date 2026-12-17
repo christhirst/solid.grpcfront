@@ -1755,3 +1755,235 @@ describe("mutating barriers & workflow/step default variables", () => {
     });
   });
 });
+
+describe("Fork & Join parallel execution, Windmill skip_failure, and Timer step", () => {
+  it("executes Pattern 1 (parallel branches + Transformer -> Join) and Pattern 2 (Fork to mutating branches -> Join) concurrently", async () => {
+    const originalFetch = globalThis.fetch;
+    let inFlight = 0;
+    let maxConcurrent = 0;
+    try {
+      globalThis.fetch = (async (input: RequestInfo | URL) => {
+        const url = String(input);
+        inFlight += 1;
+        maxConcurrent = Math.max(maxConcurrent, inFlight);
+        await new Promise((r) => setTimeout(r, 25));
+        inFlight -= 1;
+
+        if (url.endsWith("/start")) {
+          return new Response(JSON.stringify({ tenant: "acme" }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        if (url.endsWith("/branch-a")) {
+          return new Response(JSON.stringify([{ id: "1", name: "Alpha" }, { id: "2", name: "" }]), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        if (url.endsWith("/branch-b")) {
+          return new Response(JSON.stringify([{ id: "1", score: 99 }]), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        return new Response(JSON.stringify({ url }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }) as typeof fetch;
+
+      // Pattern 1: [REST A -> Transform] parallel with [REST B] -> Join (zip_by_key on id)
+      const wf1: WorkflowDefinition = {
+        id: "workflow:pattern-1",
+        name: "Parallel Start Join",
+        direction: "read",
+        protoContent: "",
+        serverAddress: "",
+        useTls: false,
+        steps: [
+          { id: "src_a", type: "rest", restMethod: "GET", restUrl: "http://mock.local/branch-a" },
+          {
+            id: "tf_a",
+            type: "transform",
+            sourceStepIds: ["src_a"],
+            transformMode: "visual",
+            transformFilters: [{ id: "f1", field: "name", operator: "is_not_empty" }],
+          },
+          { id: "src_b", type: "rest", restMethod: "GET", restUrl: "http://mock.local/branch-b" },
+          {
+            id: "join_ab",
+            type: "join",
+            sourceStepIds: ["tf_a", "src_b"],
+            mergeStrategy: "zip_by_key",
+            joinKeyField: "id",
+            joinMode: "inner",
+          },
+        ],
+      };
+
+      const db1 = createMockDb({ "pattern-1": wf1 });
+      await runWorkflowBackground(wf1, "workflow_run:run-p1", {}, db1);
+      const run1 = db1.runs.get("run-p1");
+      expect(run1.status).toBe("completed");
+      expect(maxConcurrent).toBeGreaterThanOrEqual(2);
+      expect(run1.logs.find((l: any) => l.stepId === "join_ab").response).toEqual([
+        { id: "1", name: "Alpha", score: 99 },
+      ]);
+
+      // Pattern 2: Start -> Fork into 2 POST (mutating) sibling branches -> Join (keyed with aliases)
+      inFlight = 0;
+      maxConcurrent = 0;
+      const wf2: WorkflowDefinition = {
+        id: "workflow:pattern-2",
+        name: "Fork Split Join",
+        direction: "read",
+        protoContent: "",
+        serverAddress: "",
+        useTls: false,
+        steps: [
+          { id: "start", type: "rest", restMethod: "GET", restUrl: "http://mock.local/start" },
+          { id: "fork_db", type: "rest", restMethod: "POST", sourceStepIds: ["start"], restUrl: "http://mock.local/db", requestBodyTemplate: '{"t":"{{ steps.start.response.tenant }}"}' },
+          { id: "fork_grpc", type: "rest", restMethod: "POST", sourceStepIds: ["start"], restUrl: "http://mock.local/grpc", requestBodyTemplate: '{"t":"{{ steps.start.response.tenant }}"}' },
+          {
+            id: "join_fork",
+            type: "join",
+            sourceStepIds: ["fork_db", "fork_grpc"],
+            mergeStrategy: "keyed",
+            joinBranchAliases: { fork_db: "dbResult", fork_grpc: "grpcResult" },
+          },
+        ],
+      };
+
+      expect(buildExecutionWaves(wf2.steps, "read").map((w) => w.map((s) => s.id))).toEqual([
+        ["start"],
+        ["fork_db", "fork_grpc"],
+        ["join_fork"],
+      ]);
+
+      const db2 = createMockDb({ "pattern-2": wf2 });
+      await runWorkflowBackground(wf2, "workflow_run:run-p2", {}, db2);
+      const run2 = db2.runs.get("run-p2");
+      expect(run2.status).toBe("completed");
+      expect(maxConcurrent).toBeGreaterThanOrEqual(2);
+      expect(run2.logs.find((l: any) => l.stepId === "join_fork").response).toEqual({
+        dbResult: { url: "http://mock.local/db" },
+        grpcResult: { url: "http://mock.local/grpc" },
+      });
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("supports Windmill-style skipFailure on a parallel branch and joinSkipFailure on Join", async () => {
+    const originalFetch = globalThis.fetch;
+    try {
+      globalThis.fetch = (async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith("/boom")) {
+          return new Response("upstream exploded", { status: 500 });
+        }
+        return new Response(JSON.stringify({ ok: true, from: "healthy" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }) as typeof fetch;
+
+      const wf: WorkflowDefinition = {
+        id: "workflow:windmill-skip",
+        name: "Windmill Skip Failure",
+        direction: "read",
+        protoContent: "",
+        serverAddress: "",
+        useTls: false,
+        steps: [
+          { id: "bad_src", type: "rest", restMethod: "GET", restUrl: "http://mock.local/boom", skipFailure: true },
+          { id: "bad_tf", type: "transform", sourceStepIds: ["bad_src"], transformExpression: "$" },
+          { id: "good_src", type: "rest", restMethod: "GET", restUrl: "http://mock.local/good" },
+          {
+            id: "join_resilient",
+            type: "join",
+            sourceStepIds: ["bad_tf", "good_src"],
+            mergeStrategy: "keyed",
+            joinBranchAliases: { bad_tf: "bad", good_src: "good" },
+          },
+        ],
+      };
+
+      const db = createMockDb({ "windmill-skip": wf });
+      await runWorkflowBackground(wf, "workflow_run:run-skip", {}, db);
+      const run = db.runs.get("run-skip");
+      expect(run.status).toBe("completed");
+
+      const badSrcLog = run.logs.find((l: any) => l.stepId === "bad_src");
+      expect(badSrcLog.status).toBe("error");
+      expect(badSrcLog.meta?.skippedFailure).toBe(true);
+
+      const badTfLog = run.logs.find((l: any) => l.stepId === "bad_tf");
+      expect(badTfLog.meta?.skippedDueToUpstream).toBe("bad_src");
+
+      const joinLog = run.logs.find((l: any) => l.stepId === "join_resilient");
+      expect(joinLog.status).toBe("success");
+      expect(joinLog.response).toEqual({ good: { ok: true, from: "healthy" } });
+      expect(joinLog.meta?.skippedErrors?.bad_tf).toBeDefined();
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("pauses for configured duration in Timer step (including template variable delay) and forwards upstream response", async () => {
+    const wf: WorkflowDefinition = {
+      id: "workflow:timer-flow",
+      name: "Timer Delay Flow",
+      direction: "read",
+      protoContent: "",
+      serverAddress: "",
+      useTls: false,
+      variables: [
+        { id: "v_delay", name: "delay_ms", direction: "down", type: "number", defaultValue: 35 },
+      ],
+      steps: [
+        {
+          id: "seed",
+          type: "transform",
+          transformMode: "jsonata",
+          transformExpression: '{"space_id": "temp_space"}',
+        },
+        {
+          id: "wait_step",
+          type: "timer",
+          sourceStepIds: ["seed"],
+          timerDuration: "{{ delay_ms }}",
+          timerUnit: "ms",
+          timerPassThrough: true,
+        },
+        {
+          id: "after_wait",
+          type: "grpc",
+          dryRun: true,
+          sourceStepIds: ["wait_step"],
+          serviceName: "rrm.v1.AdminService",
+          methodName: "DeleteSpace",
+          requestBodyTemplate: '{"space_id": "{{ steps.wait_step.response.space_id }}"}',
+        },
+      ],
+    };
+
+    const started = Date.now();
+    const db = createMockDb({ "timer-flow": wf });
+    await runWorkflowBackground(wf, "workflow_run:run-timer", {}, db);
+    const elapsed = Date.now() - started;
+
+    const run = db.runs.get("run-timer");
+    expect(run.status).toBe("completed");
+    expect(elapsed).toBeGreaterThanOrEqual(30);
+
+    const timerLog = run.logs.find((l: any) => l.stepId === "wait_step");
+    expect(timerLog.stepType).toBe("timer");
+    expect(timerLog.meta.requestedMs).toBe(35);
+    expect(timerLog.response).toEqual({ space_id: "temp_space" });
+
+    const afterLog = run.logs.find((l: any) => l.stepId === "after_wait");
+    expect(afterLog.request).toEqual({ space_id: "temp_space" });
+  });
+});

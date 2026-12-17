@@ -389,6 +389,14 @@ body {
   box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.2), 0 12px 34px rgba(0, 0, 0, 0.6);
 }
 
+.wf-graph-node--join {
+  box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.18), 0 12px 34px rgba(0, 0, 0, 0.6);
+}
+
+.wf-graph-node--timer {
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.18), 0 12px 32px rgba(0, 0, 0, 0.58);
+}
+
 .wf-graph-node--dryrun {
   border-style: dashed !important;
   box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.22), 0 12px 30px rgba(0, 0, 0, 0.55);
@@ -427,16 +435,16 @@ body {
   width: 14px;
   height: 14px;
   border-radius: 50%;
-  background: var(--wf-socket-color, #a855f7);
+  background: var(--wf-port-color, var(--wf-socket-color, #a855f7));
   border: 2.5px solid #0a0a0f;
-  box-shadow: 0 0 10px color-mix(in srgb, var(--wf-socket-color, #a855f7) 70%, transparent);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--wf-port-color, var(--wf-socket-color, #a855f7)) 75%, transparent);
   cursor: crosshair;
   transition: transform 0.15s ease, box-shadow 0.15s ease;
 }
 
 .wf-graph-socket:hover {
   transform: scale(1.38);
-  box-shadow: 0 0 14px var(--wf-socket-color, #38bdf8);
+  box-shadow: 0 0 14px var(--wf-port-color, var(--wf-socket-color, #38bdf8));
 }
 
 .rete-node:hover, [data-testid="node"]:not(.wf-graph-node):hover {

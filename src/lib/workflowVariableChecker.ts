@@ -221,6 +221,7 @@ export function detectStepVariables(step: any): StepVariable[] {
     step.authzContext,
     step.approvalTitle,
     step.approvalMessage,
+    typeof step.timerDuration === "string" ? step.timerDuration : undefined,
   ].filter(Boolean) as string[];
 
   const detectedTokens: StepVariable[] = [];

@@ -12,10 +12,48 @@ import {
 
 export type StepVisualArchetype =
   | "loop"
+  | "join"
+  | "timer"
   | "transform"
   | "external"
   | "approval"
   | "target";
+
+/** Curated light pastel/luminous palette so parallel branches and connecting lines stand out clearly on dark graphs. */
+export const LIGHT_EDGE_PALETTE = [
+  "#86efac", // Light Green
+  "#7dd3fc", // Light Sky
+  "#fcd34d", // Light Amber
+  "#f9a8d4", // Light Pink
+  "#c4b5fd", // Light Violet
+  "#5eead4", // Light Teal
+  "#fdba74", // Light Peach
+  "#bef264", // Light Lime
+  "#a5b4fc", // Light Indigo
+  "#fda4af", // Light Rose
+] as const;
+
+export interface GraphEdgeTopologyMeta {
+  edgeKey: string;
+  sourceId: string;
+  targetId: string;
+  color: string;
+  branchIndex: number;
+  isForkEdge: boolean;
+  isJoinEdge: boolean;
+  forkBranchSlot?: number;
+  inputSlotIndex: number;
+}
+
+export interface WorkflowGraphTopology {
+  inDegree: Record<string, number>;
+  outDegree: Record<string, number>;
+  forkStepIds: Set<string>;
+  joinStepIds: Set<string>;
+  edges: Record<string, GraphEdgeTopologyMeta>;
+  incomingByStep: Record<string, GraphEdgeTopologyMeta[]>;
+  outgoingByStep: Record<string, GraphEdgeTopologyMeta[]>;
+}
 
 export interface StepVisualTheme {
   archetype: StepVisualArchetype;
@@ -41,8 +79,173 @@ export interface GraphEdgeDescriptor {
   dashed: boolean;
   isLoopEdge: boolean;
   isDryRunTarget: boolean;
+  isForkEdge?: boolean;
+  isJoinEdge?: boolean;
+  branchIndex?: number;
   label: string;
   targetProtocol: string;
+}
+
+/**
+ * Analyzes the workflow DAG to identify Fork (fan-out) and Join (fan-in) nodes and assign
+ * deterministic, branch-coherent light colors so every parallel branch is visually unmistakable.
+ */
+export function analyzeWorkflowGraphTopology(steps: WorkflowStep[]): WorkflowGraphTopology {
+  const list = Array.isArray(steps) ? steps : [];
+  const stepMap = new Map<string, WorkflowStep>();
+  const parentsMap = new Map<string, string[]>();
+  const childrenMap = new Map<string, string[]>();
+
+  for (const s of list) {
+    if (!s?.id) continue;
+    stepMap.set(s.id, s);
+    parentsMap.set(s.id, []);
+    childrenMap.set(s.id, []);
+  }
+
+  for (const s of list) {
+    if (!s?.id) continue;
+    const seen = new Set<string>();
+    for (const srcId of s.sourceStepIds || []) {
+      if (!srcId || srcId === s.id || !stepMap.has(srcId) || seen.has(srcId)) continue;
+      seen.add(srcId);
+      parentsMap.get(s.id)!.push(srcId);
+      childrenMap.get(srcId)!.push(s.id);
+    }
+  }
+
+  // Topological order (Kahn's algorithm preserving declared step order for ties)
+  const remainingIn = new Map<string, number>();
+  const queue: string[] = [];
+  for (const s of list) {
+    if (!s?.id) continue;
+    const deg = parentsMap.get(s.id)!.length;
+    remainingIn.set(s.id, deg);
+    if (deg === 0) queue.push(s.id);
+  }
+  const topoOrder: string[] = [];
+  const visited = new Set<string>();
+  while (queue.length > 0) {
+    const id = queue.shift()!;
+    if (visited.has(id)) continue;
+    visited.add(id);
+    topoOrder.push(id);
+    for (const childId of childrenMap.get(id) || []) {
+      const nextDeg = (remainingIn.get(childId) || 1) - 1;
+      remainingIn.set(childId, nextDeg);
+      if (nextDeg <= 0 && !visited.has(childId)) {
+        queue.push(childId);
+      }
+    }
+  }
+  // Fallback for cyclic or remaining nodes
+  for (const s of list) {
+    if (s?.id && !visited.has(s.id)) topoOrder.push(s.id);
+  }
+
+  const inDegree: Record<string, number> = {};
+  const outDegree: Record<string, number> = {};
+  const forkStepIds = new Set<string>();
+  const joinStepIds = new Set<string>();
+  const edges: Record<string, GraphEdgeTopologyMeta> = {};
+  const incomingByStep: Record<string, GraphEdgeTopologyMeta[]> = {};
+  const outgoingByStep: Record<string, GraphEdgeTopologyMeta[]> = {};
+
+  for (const s of list) {
+    if (!s?.id) continue;
+    const pCount = parentsMap.get(s.id)!.length;
+    const cCount = childrenMap.get(s.id)!.length;
+    inDegree[s.id] = pCount;
+    outDegree[s.id] = cCount;
+    incomingByStep[s.id] = [];
+    outgoingByStep[s.id] = [];
+    if (cCount >= 2) forkStepIds.add(s.id);
+    if (pCount >= 2 || s.type === "join") joinStepIds.add(s.id);
+  }
+
+  let colorCursor = 0;
+  const allocateBranch = (): { color: string; branchIndex: number } => {
+    const color = LIGHT_EDGE_PALETTE[colorCursor % LIGHT_EDGE_PALETTE.length];
+    colorCursor += 1;
+    return { color, branchIndex: colorCursor };
+  };
+
+  const nodeBranch = new Map<string, { color: string; branchIndex: number }>();
+
+  for (const srcId of topoOrder) {
+    const parents = parentsMap.get(srcId) || [];
+    const children = childrenMap.get(srcId) || [];
+    const srcStep = stepMap.get(srcId);
+
+    // Determine incoming branch identity for non-fork continuation
+    if (parents.length === 1) {
+      const incomingEdge = edges[`${parents[0]}->${srcId}`];
+      if (incomingEdge && srcStep?.type !== "join") {
+        nodeBranch.set(srcId, {
+          color: incomingEdge.color,
+          branchIndex: incomingEdge.branchIndex,
+        });
+      }
+    }
+
+    if (children.length === 0) continue;
+
+    if (children.length >= 2) {
+      // Fork split: every outgoing branch gets a distinct fresh light color
+      children.forEach((dstId, idx) => {
+        const branch = allocateBranch();
+        const dstParents = parentsMap.get(dstId) || [];
+        const edgeKey = `${srcId}->${dstId}`;
+        const meta: GraphEdgeTopologyMeta = {
+          edgeKey,
+          sourceId: srcId,
+          targetId: dstId,
+          color: branch.color,
+          branchIndex: branch.branchIndex,
+          isForkEdge: true,
+          isJoinEdge: joinStepIds.has(dstId),
+          forkBranchSlot: idx + 1,
+          inputSlotIndex: Math.max(0, dstParents.indexOf(srcId)),
+        };
+        edges[edgeKey] = meta;
+        outgoingByStep[srcId].push(meta);
+        incomingByStep[dstId].push(meta);
+      });
+    } else {
+      // Single outgoing continuation: keep branch color along the lane, or start fresh after root/join
+      const dstId = children[0];
+      const dstParents = parentsMap.get(dstId) || [];
+      let branch = nodeBranch.get(srcId);
+      if (!branch || parents.length >= 2 || srcStep?.type === "join") {
+        branch = allocateBranch();
+        nodeBranch.set(srcId, branch);
+      }
+      const edgeKey = `${srcId}->${dstId}`;
+      const meta: GraphEdgeTopologyMeta = {
+        edgeKey,
+        sourceId: srcId,
+        targetId: dstId,
+        color: branch.color,
+        branchIndex: branch.branchIndex,
+        isForkEdge: false,
+        isJoinEdge: joinStepIds.has(dstId),
+        inputSlotIndex: Math.max(0, dstParents.indexOf(srcId)),
+      };
+      edges[edgeKey] = meta;
+      outgoingByStep[srcId].push(meta);
+      incomingByStep[dstId].push(meta);
+    }
+  }
+
+  return {
+    inDegree,
+    outDegree,
+    forkStepIds,
+    joinStepIds,
+    edges,
+    incomingByStep,
+    outgoingByStep,
+  };
 }
 
 function truncateText(text: string, maxLen = 34): string {
@@ -71,6 +274,32 @@ export function getStepVisualTheme(
         badgeBg: "rgba(245, 158, 11, 0.22)",
         badgeText: "#fcd34d",
         socketColor: "#f59e0b",
+      };
+    case "join":
+      return {
+        archetype: "join",
+        icon: "⑃",
+        protocolLabel: "JOIN · MERGE",
+        shortTag: "Join",
+        accentHex: "#34d399",
+        headerBg: "rgba(52, 211, 153, 0.16)",
+        borderColor: "rgba(52, 211, 153, 0.78)",
+        badgeBg: "rgba(52, 211, 153, 0.22)",
+        badgeText: "#a7f3d0",
+        socketColor: "#34d399",
+      };
+    case "timer":
+      return {
+        archetype: "timer",
+        icon: "⏱️",
+        protocolLabel: "TIMER · DELAY",
+        shortTag: "Timer",
+        accentHex: "#38bdf8",
+        headerBg: "rgba(56, 189, 248, 0.16)",
+        borderColor: "rgba(56, 189, 248, 0.76)",
+        badgeBg: "rgba(56, 189, 248, 0.22)",
+        badgeText: "#bae6fd",
+        socketColor: "#38bdf8",
       };
     case "transform":
       return {
@@ -253,6 +482,49 @@ export function summarizeStepForNode(
 ): StepNodeSummary {
   const type = step.type || "grpc";
   const pills: string[] = [];
+
+  if (type === "join") {
+    const strategy = step.mergeStrategy || "keyed";
+    const branchCount = Array.isArray(step.sourceStepIds) ? step.sourceStepIds.length : 0;
+    const strategyHeadline: Record<string, string> = {
+      keyed: "Keyed Object Merge",
+      merge_object: "Deep Merge Objects",
+      concat: "Concatenate Lists",
+      zip_by_key: `Join on "${(step.joinKeyField || "id").trim() || "id"}"`,
+      array: "Ordered Branch Array",
+    };
+    pills.push(strategy);
+    if (strategy === "zip_by_key") {
+      pills.push(step.joinMode === "inner" ? "inner" : "left");
+    }
+    if (step.joinSkipFailure) {
+      pills.push("skip_failure");
+    }
+    return {
+      headline: strategyHeadline[strategy] || "Join Branches",
+      subtitle:
+        branchCount > 0
+          ? `Waits for ${branchCount} ${branchCount === 1 ? "branch" : "branches"}`
+          : "Connect 2+ parallel branches",
+      pills,
+    };
+  }
+
+  if (type === "timer") {
+    const rawDur =
+      step.timerDuration !== undefined && step.timerDuration !== ""
+        ? String(step.timerDuration)
+        : "5";
+    const unit = step.timerUnit || "s";
+    const passThrough = step.timerPassThrough !== false;
+    pills.push(`${rawDur}${unit}`);
+    pills.push(passThrough ? "pass-through" : "delay only");
+    return {
+      headline: `Wait ${rawDur}${unit}`,
+      subtitle: passThrough ? "Delays then forwards upstream data" : "Pauses workflow execution",
+      pills,
+    };
+  }
 
   if (type === "loop") {
     const itemVar = (step.loopItemVar || "item").trim() || "item";
@@ -443,7 +715,8 @@ export function summarizeStepForNode(
  */
 export function describeGraphEdge(
   sourceStep?: WorkflowStep,
-  targetStep?: WorkflowStep
+  targetStep?: WorkflowStep,
+  edgeMeta?: GraphEdgeTopologyMeta
 ): GraphEdgeDescriptor {
   const srcTheme = getStepVisualTheme(sourceStep?.type, sourceStep?.category);
   const tgtTheme = getStepVisualTheme(targetStep?.type, targetStep?.category);
@@ -455,25 +728,37 @@ export function describeGraphEdge(
   const drySuffix = isDryRunTarget ? " 🧪" : "";
 
   let label = "";
-  let color = srcTheme.accentHex;
+  let color = edgeMeta?.color || srcTheme.accentHex;
 
   if (isLoopEdge) {
-    color = "#f59e0b";
+    color = edgeMeta?.color || "#f59e0b";
     label = `🔁 For Each ➔ ${targetProtocol}${drySuffix}`;
   } else if (sourceStep?.type === "loop" && targetStep?.runAfterLoop) {
-    color = "#10b981";
+    color = edgeMeta?.color || "#10b981";
     label = `After Loop ➔ ${targetProtocol}${drySuffix}`;
+  } else if (edgeMeta?.isForkEdge && edgeMeta?.isJoinEdge) {
+    label = `⑂ B${edgeMeta.branchIndex} ➔ ${targetProtocol}${drySuffix}`;
+  } else if (edgeMeta?.isForkEdge) {
+    label = `⑂ Branch ${edgeMeta.forkBranchSlot ?? edgeMeta.branchIndex} ➔ ${targetProtocol}${drySuffix}`;
+  } else if (edgeMeta?.isJoinEdge) {
+    label = `⑃ Branch ${edgeMeta.branchIndex} ➔ ${targetProtocol}${drySuffix}`;
   } else if (targetIsExternal) {
-    color = tgtTheme.accentHex;
+    if (!edgeMeta) color = tgtTheme.accentHex;
     label = `➔ ${targetProtocol}${drySuffix}`;
   } else if (targetStep?.type === "loop") {
-    color = "#f59e0b";
+    if (!edgeMeta) color = "#f59e0b";
     label = `➔ 🔁 Loop`;
+  } else if (targetStep?.type === "join") {
+    if (!edgeMeta) color = "#34d399";
+    label = `➔ ⑃ Join`;
+  } else if (targetStep?.type === "timer") {
+    if (!edgeMeta) color = "#38bdf8";
+    label = `➔ ⏱️ Timer`;
   } else if (tgtTheme.archetype === "transform") {
-    color = "#a855f7";
+    if (!edgeMeta) color = "#a855f7";
     label = `➔ ${targetProtocol}`;
   } else if (tgtTheme.archetype === "target") {
-    color = tgtTheme.accentHex;
+    if (!edgeMeta) color = tgtTheme.accentHex;
     label = `➔ ${targetProtocol}`;
   } else {
     label = targetStep ? `➔ ${targetProtocol}${drySuffix}` : "";
@@ -484,6 +769,9 @@ export function describeGraphEdge(
     dashed: isLoopEdge || isDryRunTarget,
     isLoopEdge,
     isDryRunTarget,
+    isForkEdge: edgeMeta?.isForkEdge,
+    isJoinEdge: edgeMeta?.isJoinEdge,
+    branchIndex: edgeMeta?.branchIndex,
     label,
     targetProtocol,
   };

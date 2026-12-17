@@ -129,22 +129,51 @@ export function getValueByPath(obj: any, path?: string): any {
   return cur;
 }
 
+export type MergeStrategy = "concat" | "merge_object" | "keyed" | "zip_by_key" | "array";
+
+export interface MergeTransformOptions {
+  branchAliases?: Record<string, string>;
+  joinKeyField?: string;
+  joinMode?: "left" | "inner";
+  /** Keep keyed/array wrapper even when only 1 branch input is present (used by Join steps). */
+  preserveShapeForSingleSource?: boolean;
+}
+
 /**
  * Merges multiple upstream step outputs according to `mergeStrategy`.
+ * Supports `concat`, `merge_object`, `keyed` (with optional branch aliases),
+ * `array` (ordered tuple), and `zip_by_key` (`left` / `inner` array join on a shared field).
  */
 export function mergeTransformSources(
   sources: Array<{ stepId: string; data: any }>,
-  strategy: "concat" | "merge_object" | "keyed" = "concat"
+  strategy: MergeStrategy = "concat",
+  options?: MergeTransformOptions
 ): any {
-  if (!sources || sources.length === 0) return null;
-  if (sources.length === 1) return sources[0].data;
+  if (!sources || sources.length === 0) {
+    if (strategy === "keyed" || strategy === "merge_object") return {};
+    if (strategy === "concat" || strategy === "array" || strategy === "zip_by_key") return [];
+    return null;
+  }
+
+  const aliasFor = (stepId: string) => {
+    const raw = options?.branchAliases?.[stepId];
+    return typeof raw === "string" && raw.trim() ? raw.trim() : stepId;
+  };
+
+  if (sources.length === 1 && !options?.preserveShapeForSingleSource) {
+    return sources[0].data;
+  }
 
   if (strategy === "keyed") {
     const keyed: Record<string, any> = {};
     for (const s of sources) {
-      keyed[s.stepId] = s.data;
+      keyed[aliasFor(s.stepId)] = s.data;
     }
     return keyed;
+  }
+
+  if (strategy === "array") {
+    return sources.map((s) => s.data);
   }
 
   if (strategy === "merge_object") {
@@ -159,10 +188,79 @@ export function mergeTransformSources(
           }
         }
       } else if (s.data !== undefined) {
-        merged[s.stepId] = s.data;
+        merged[aliasFor(s.stepId)] = s.data;
       }
     }
     return merged;
+  }
+
+  if (strategy === "zip_by_key") {
+    const keyField = (options?.joinKeyField || "id").trim() || "id";
+    const joinMode = options?.joinMode === "inner" ? "inner" : "left";
+
+    const toItemList = (raw: any): any[] => {
+      if (Array.isArray(raw)) return raw;
+      const resolved = resolveInputArray(raw);
+      if (resolved.items.length > 0) return resolved.items;
+      if (isPlainObject(raw)) return [raw];
+      return [];
+    };
+
+    const leftItems = toItemList(sources[0].data);
+    if (sources.length === 1) return leftItems;
+
+    const rightMaps = sources.slice(1).map((src) => {
+      const map = new Map<string, any>();
+      for (const item of toItemList(src.data)) {
+        const keyVal = getValueByPath(item, keyField);
+        if (keyVal !== undefined && keyVal !== null && String(keyVal) !== "") {
+          map.set(String(keyVal), item);
+        }
+      }
+      return { stepId: src.stepId, alias: aliasFor(src.stepId), map };
+    });
+
+    const joined: any[] = [];
+    for (const leftItem of leftItems) {
+      const keyVal = getValueByPath(leftItem, keyField);
+      const lookupKey =
+        keyVal !== undefined && keyVal !== null && String(keyVal) !== ""
+          ? String(keyVal)
+          : null;
+
+      let allMatched = true;
+      const matchedRights: Array<{ alias: string; item: any }> = [];
+      for (const rm of rightMaps) {
+        const match = lookupKey !== null ? rm.map.get(lookupKey) : undefined;
+        if (match !== undefined) {
+          matchedRights.push({ alias: rm.alias, item: match });
+        } else {
+          allMatched = false;
+        }
+      }
+
+      if (joinMode === "inner" && !allMatched) {
+        continue;
+      }
+
+      const combined: Record<string, any> = isPlainObject(leftItem)
+        ? { ...leftItem }
+        : { value: leftItem };
+
+      for (const { alias, item } of matchedRights) {
+        if (isPlainObject(item)) {
+          for (const [k, v] of Object.entries(item)) {
+            if (k === keyField && combined[k] !== undefined) continue;
+            combined[k] = v;
+          }
+        } else {
+          combined[alias] = item;
+        }
+      }
+
+      joined.push(combined);
+    }
+    return joined;
   }
 
   // Default: concat arrays/items

@@ -303,4 +303,58 @@ describe("dataTransformer", () => {
     expect(hasInvalidLoopItemsPath("workflows")).toBe(false);
     expect(hasInvalidLoopItemsPath("")).toBe(false);
   });
+
+  it("merges parallel Join branches with keyed aliases, array tuple, and zip_by_key left/inner joins", () => {
+    const branchA = [
+      { id: "u1", name: "Alice" },
+      { id: "u2", name: "Bob" },
+    ];
+    const branchB = [{ id: "u1", role: "admin", active: true }];
+
+    expect(
+      mergeTransformSources(
+        [
+          { stepId: "step_grpc", data: branchA },
+          { stepId: "step_http", data: branchB },
+        ],
+        "keyed",
+        { branchAliases: { step_grpc: "users", step_http: "roles" } }
+      )
+    ).toEqual({ users: branchA, roles: branchB });
+
+    expect(
+      mergeTransformSources(
+        [
+          { stepId: "a", data: { ok: 1 } },
+          { stepId: "b", data: { ok: 2 } },
+        ],
+        "array"
+      )
+    ).toEqual([{ ok: 1 }, { ok: 2 }]);
+
+    expect(
+      mergeTransformSources(
+        [
+          { stepId: "a", data: branchA },
+          { stepId: "b", data: branchB },
+        ],
+        "zip_by_key",
+        { joinKeyField: "id", joinMode: "left" }
+      )
+    ).toEqual([
+      { id: "u1", name: "Alice", role: "admin", active: true },
+      { id: "u2", name: "Bob" },
+    ]);
+
+    expect(
+      mergeTransformSources(
+        [
+          { stepId: "a", data: branchA },
+          { stepId: "b", data: branchB },
+        ],
+        "zip_by_key",
+        { joinKeyField: "id", joinMode: "inner" }
+      )
+    ).toEqual([{ id: "u1", name: "Alice", role: "admin", active: true }]);
+  });
 });

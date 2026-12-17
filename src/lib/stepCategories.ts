@@ -66,6 +66,8 @@ export function isDualRoleStepType(type?: string): boolean {
     case "transform":
     case "text_transform":
     case "loop":
+    case "join":
+    case "timer":
     case "approval":
       return false;
     default:
@@ -80,7 +82,14 @@ export function getStepCategory(type?: string, explicitCategory?: StepCategory, 
   }
 
   // Pure processing/control-flow steps are always transforms
-  if (type === "transform" || type === "text_transform" || type === "loop" || type === "approval") {
+  if (
+    type === "transform" ||
+    type === "text_transform" ||
+    type === "loop" ||
+    type === "join" ||
+    type === "timer" ||
+    type === "approval"
+  ) {
     return "transform";
   }
 
@@ -117,12 +126,14 @@ export interface StepVariable {
 
 export interface WorkflowStep {
   id: string;
-  type?: "grpc" | "table" | "chart" | "database" | "rest" | "grpc_stream" | "rest_stream" | "surreal_live" | "infographic" | "transform" | "text_transform" | "loop" | "s3" | "oauth_token" | "authz" | "approval";
+  type?: "grpc" | "table" | "chart" | "database" | "rest" | "grpc_stream" | "rest_stream" | "surreal_live" | "infographic" | "transform" | "text_transform" | "loop" | "join" | "timer" | "s3" | "oauth_token" | "authz" | "approval";
   category?: StepCategory;
   /** Data flow direction: "read" fetches data FROM the source, "write" sends data TO the source. */
   direction?: "read" | "write";
   /** Session-only Dry Run preview flag for outbound external steps (never persisted as true). */
   dryRun?: boolean;
+  /** Windmill-style "Skip failure" toggle: if this step/branch fails, log the error and continue without aborting sibling branches or the workflow. */
+  skipFailure?: boolean;
   /** Upstream/Downstream variables detected or configured in this step. */
   variables?: StepVariable[];
   transformExpression?: string;
@@ -157,7 +168,18 @@ export interface WorkflowStep {
   textOperations?: import("./textProcessor").TextTransformOperation[];
   textOutputFormat?: import("./textProcessor").TextOutputFormat;
   sourceStepIds?: string[];
-  mergeStrategy?: "concat" | "merge_object" | "keyed";
+  mergeStrategy?: "concat" | "merge_object" | "keyed" | "zip_by_key" | "array";
+  /** Join / Merge step fields */
+  joinKeyField?: string;
+  joinMode?: "left" | "inner";
+  joinBranchAliases?: Record<string, string>;
+  /** Windmill-style "Skip failing branches" toggle on a Join step: continue merging surviving branches if an upstream branch fails. */
+  joinSkipFailure?: boolean;
+  /** Timer / Delay step fields */
+  timerDuration?: number | string;
+  timerUnit?: "ms" | "s" | "m";
+  /** When true (default), Timer forwards its upstream step response so inserting a delay between steps preserves data flow. */
+  timerPassThrough?: boolean;
   infographicSyntax?: string;
   infographicTemplate?: string;
   infographicEditable?: boolean;
