@@ -1,5 +1,6 @@
 import { APIEvent } from "@solidjs/start/server";
 import { executeHttpStreamCall, type HttpStreamCallParams } from "~/lib/httpExecutor";
+import { attachAbortListener, SSE_RESPONSE_HEADERS } from "~/lib/sseHelpers";
 
 export async function POST(event: APIEvent) {
   try {
@@ -12,16 +13,35 @@ export async function POST(event: APIEvent) {
       );
     }
 
+    let activeCleanup: (() => void) | null = null;
     const stream = new ReadableStream({
       async start(controller) {
         const encoder = new TextEncoder();
+        let closed = false;
+        let call: { cancel: () => void } | null = null;
+
+        const cleanup = () => {
+          if (closed) return;
+          closed = true;
+          try {
+            call?.cancel();
+          } catch {}
+          call = null;
+        };
+        activeCleanup = cleanup;
+
         const sendEvent = (evt: string, data: any) => {
-          controller.enqueue(encoder.encode(`event: ${evt}\ndata: ${JSON.stringify(data)}\n\n`));
+          if (closed) return;
+          try {
+            controller.enqueue(encoder.encode(`event: ${evt}\ndata: ${JSON.stringify(data)}\n\n`));
+          } catch {
+            cleanup();
+          }
         };
 
         sendEvent("status", { message: "Connecting to HTTP stream...", url: body.url });
 
-        const call = await executeHttpStreamCall(
+        call = await executeHttpStreamCall(
           body,
           (chunk) => {
             sendEvent("data", { chunk, timestamp: new Date().toISOString() });
@@ -29,25 +49,26 @@ export async function POST(event: APIEvent) {
           (error) => {
             sendEvent("error", { error: error.message || String(error) });
             try { controller.close(); } catch {}
+            cleanup();
           },
           () => {
             sendEvent("end", { message: "Stream complete" });
             try { controller.close(); } catch {}
+            cleanup();
           }
         );
 
-        event.request.signal.addEventListener("abort", () => {
-          call.cancel();
-        });
+        if (closed || attachAbortListener(event.request, cleanup)) {
+          cleanup();
+        }
+      },
+      cancel() {
+        activeCleanup?.();
       },
     });
 
     return new Response(stream, {
-      headers: {
-        "Content-Type": "text/event-stream",
-        "Cache-Control": "no-cache",
-        "Connection": "keep-alive",
-      },
+      headers: SSE_RESPONSE_HEADERS,
     });
   } catch (err: any) {
     return new Response(

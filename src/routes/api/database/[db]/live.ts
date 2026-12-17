@@ -1,5 +1,6 @@
 import { APIEvent } from "@solidjs/start/server";
 import { getDynamicDb } from "~/lib/db";
+import { attachAbortListener, SSE_RESPONSE_HEADERS } from "~/lib/sseHelpers";
 
 export async function GET(event: APIEvent) {
   try {
@@ -11,20 +12,40 @@ export async function GET(event: APIEvent) {
       return new Response(JSON.stringify({ success: false, error: "Invalid database name" }), { status: 400 });
     }
 
+    let activeCleanup: (() => void) | null = null;
     const stream = new ReadableStream({
       async start(controller) {
         const encoder = new TextEncoder();
+        let closed = false;
+        let queryUuid: string | null = null;
+        let db: any = null;
+
+        const cleanup = () => {
+          if (closed) return;
+          closed = true;
+          const qid = queryUuid;
+          const conn = db;
+          queryUuid = null;
+          if (qid && conn) {
+            conn.kill(qid).catch(() => {});
+          }
+        };
+        activeCleanup = cleanup;
+
         const sendEvent = (evt: string, data: any) => {
-          controller.enqueue(encoder.encode(`event: ${evt}\ndata: ${JSON.stringify(data)}\n\n`));
+          if (closed) return;
+          try {
+            controller.enqueue(encoder.encode(`event: ${evt}\ndata: ${JSON.stringify(data)}\n\n`));
+          } catch {
+            cleanup();
+          }
         };
 
         sendEvent("status", { message: `Subscribing to live query on table '${table}' in db '${dbName}'` });
 
-        let queryUuid: string | null = null;
-        let db: any = null;
-
         try {
           db = await getDynamicDb(dbName);
+          if (closed) return;
 
           queryUuid = await db.live(table, (action: string, result: any) => {
             sendEvent("live", {
@@ -35,27 +56,29 @@ export async function GET(event: APIEvent) {
             });
           });
 
+          if (closed) {
+            if (queryUuid && db) db.kill(queryUuid).catch(() => {});
+            queryUuid = null;
+            return;
+          }
+
           sendEvent("status", { message: "Live query active", liveUuid: queryUuid });
         } catch (err: any) {
           sendEvent("error", { error: err.message || "Failed to start live query" });
           try { controller.close(); } catch {}
+          cleanup();
           return;
         }
 
-        event.request.signal.addEventListener("abort", () => {
-          if (queryUuid && db) {
-            db.kill(queryUuid).catch(() => {});
-          }
-        });
+        attachAbortListener(event.request, cleanup);
+      },
+      cancel() {
+        activeCleanup?.();
       },
     });
 
     return new Response(stream, {
-      headers: {
-        "Content-Type": "text/event-stream",
-        "Cache-Control": "no-cache",
-        "Connection": "keep-alive",
-      },
+      headers: SSE_RESPONSE_HEADERS,
     });
   } catch (err: any) {
     return new Response(JSON.stringify({ success: false, error: err.message }), {

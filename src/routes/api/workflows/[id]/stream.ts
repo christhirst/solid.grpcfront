@@ -6,6 +6,7 @@ import { getDb } from "~/lib/db";
 import { getEffectiveAccessContext } from "~/lib/auth";
 import { canAccessObject } from "~/lib/groupAuth";
 import { canUseWorkflowViaDashboard } from "~/lib/dashboard/dashboardScope";
+import { attachAbortListener, SSE_RESPONSE_HEADERS } from "~/lib/sseHelpers";
 
 export async function GET(event: APIEvent) {
   try {
@@ -94,7 +95,7 @@ export async function GET(event: APIEvent) {
             console.warn("[Stream] Failed to parse event payload:", e);
           }
         });
-        if (closed || event.request.signal.aborted) {
+        if (closed || attachAbortListener(event.request, cleanup)) {
           cleanup();
           return;
         }
@@ -109,8 +110,6 @@ export async function GET(event: APIEvent) {
             }
           }, 25_000);
         }
-
-        event.request.signal.addEventListener("abort", cleanup, { once: true });
       },
       cancel() {
         activeCleanup?.();
@@ -118,11 +117,7 @@ export async function GET(event: APIEvent) {
     });
 
     return new Response(stream, {
-      headers: {
-        "Content-Type": "text/event-stream",
-        "Cache-Control": "no-cache",
-        "Connection": "keep-alive",
-      },
+      headers: SSE_RESPONSE_HEADERS,
     });
   } catch (err: any) {
     return new Response(JSON.stringify({ success: false, error: err.message }), {

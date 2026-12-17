@@ -533,7 +533,8 @@ export default function WorkflowBuilder() {
         es.onerror = () => {
           es.close();
           if (activeEventSource === es) activeEventSource = null;
-          setIsRunning(false);
+          // Fallback to polling so logs/status still render if the SSE proxy drops mid-run
+          pollRunData(json.runId);
         };
       } else {
         setActionMessage({ type: "error", text: "Failed to start stream run: " + (json.error || `HTTP ${res.status}`) });
