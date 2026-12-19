@@ -1067,7 +1067,13 @@ export default function WorkflowBuilder() {
   };
 
   const updateStep = (index: number, key: string, value: any) => {
-    if (key === "connectionId" && value !== steps[index].connectionId && (!steps[index].type || steps[index].type === "grpc")) {
+    if (
+      key === "connectionId" &&
+      value &&
+      steps[index].connectionId &&
+      value !== steps[index].connectionId &&
+      (!steps[index].type || steps[index].type === "grpc" || steps[index].type === "grpc_stream")
+    ) {
       setSteps(index, { serviceName: "", methodName: "", grpcDescriptorSet: undefined, grpcSchemaConnectionId: undefined, grpcParsedProto: undefined, grpcProtoId: undefined, protoContent: undefined });
     }
     setSteps(index, key, value);
@@ -1971,12 +1977,76 @@ export default function WorkflowBuilder() {
                   <Show when={stepErrors.length > 0}>
                     <div class="space-y-1.5 border-t border-red-500/20 pt-2">
                       <For each={stepErrors}>
-                        {(errLog) => (
-                          <div class="text-xs font-mono text-red-300 bg-red-950/30 border border-red-500/20 px-3 py-2 rounded-lg flex items-start gap-2">
-                            <span class="font-bold text-red-400 shrink-0">[{errLog.stepId}]</span>
-                            <span class="break-all">{errLog.error}</span>
-                          </div>
-                        )}
+                        {(errLog) => {
+                          const stepIdx = () => steps.findIndex((s: any) => s.id === errLog.stepId);
+                          const stepMeta = () => {
+                            const idx = stepIdx();
+                            if (idx < 0) return { label: errLog.stepId, found: false };
+                            const s: any = steps[idx];
+                            const t = s.type || "grpc";
+                            const typeLabels: Record<string, string> = {
+                              grpc: "⚡ gRPC",
+                              grpc_stream: "⚡ gRPC Stream",
+                              rest: "🌐 REST",
+                              rest_stream: "🌐 REST Stream",
+                              database: "🗄️ DB",
+                              surreal_live: "🗄️ Live DB",
+                              s3: "🪣 S3",
+                              oauth_token: "🔐 Auth",
+                              transform: "🔀 Transform",
+                              loop: "🔁 Loop",
+                              join: "⑃ Join",
+                              timer: "⏱️ Timer",
+                              authz_check: "🛡️ AuthZ",
+                              approval: "✋ Approval",
+                              table: "📋 Table",
+                              chart: "📊 Chart",
+                              infographic: "🎨 Infographic",
+                            };
+                            const typeTag = typeLabels[t] || t;
+                            let detail = "";
+                            if ((t === "grpc" || t === "grpc_stream") && (s.serviceName || s.methodName)) {
+                              const shortSvc = String(s.serviceName || "").split(".").pop() || "";
+                              detail = [shortSvc, s.methodName].filter(Boolean).join(".");
+                            } else if (t === "oauth_token") {
+                              detail = s.tokenOutputVar ? `→ {{ ${s.tokenOutputVar} }}` : "";
+                            } else if ((t === "rest" || t === "rest_stream") && s.url) {
+                              detail = `${String(s.httpMethod || "GET").toUpperCase()} ${String(s.url).slice(0, 36)}`;
+                            } else if (s.name) {
+                              detail = String(s.name);
+                            }
+                            const head = `Step ${idx + 1}`;
+                            const middle = detail ? `${typeTag} ${detail}` : typeTag;
+                            return { label: `${head} · ${middle} · ${errLog.stepId}`, found: true };
+                          };
+                          const jumpToStep = () => {
+                            const targetId = `step-card-${errLog.stepId}`;
+                            if (viewMode() !== "steps") {
+                              setViewMode("steps");
+                              setTimeout(() => {
+                                document.getElementById(targetId)?.scrollIntoView({ behavior: "smooth", block: "center" });
+                              }, 50);
+                            } else {
+                              document.getElementById(targetId)?.scrollIntoView({ behavior: "smooth", block: "center" });
+                            }
+                          };
+                          return (
+                            <button
+                              type="button"
+                              onClick={jumpToStep}
+                              title={stepMeta().found ? `Jump to ${stepMeta().label}` : errLog.stepId}
+                              class="w-full text-left text-xs font-mono text-red-300 bg-red-950/30 hover:bg-red-950/55 border border-red-500/20 hover:border-red-400/45 px-3 py-2 rounded-lg flex flex-wrap items-start gap-2 transition-colors cursor-pointer"
+                            >
+                              <span class="font-bold text-red-300 bg-red-500/15 border border-red-500/30 px-1.5 py-0.5 rounded shrink-0">
+                                [{stepMeta().label}]
+                              </span>
+                              <span class="break-all flex-1 min-w-[160px] pt-0.5">{errLog.error}</span>
+                              <Show when={stepMeta().found}>
+                                <span class="text-[10px] font-sans text-red-300/70 shrink-0 pt-0.5">↗ Jump</span>
+                              </Show>
+                            </button>
+                          );
+                        }}
                       </For>
                     </div>
                   </Show>
@@ -2313,6 +2383,7 @@ export default function WorkflowBuilder() {
 
                     return (
                   <div
+                    id={`step-card-${step.id}`}
                     onDragOver={(e) => {
                       if (draggedStepIndex() === null) return;
                       e.preventDefault();
@@ -2785,11 +2856,24 @@ export default function WorkflowBuilder() {
                               <button
                                 type="button"
                                 onClick={() => {
-                                  updateStep(index(), "connectionMode", "saved");
+                                  const patch: Record<string, any> = { connectionMode: "saved" };
                                   if (!step.connectionId) {
-                                    const first = (connections() || []).find((c: any) => c.type === "grpc");
-                                    if (first) updateStep(index(), "connectionId", first.id);
+                                    const grpcConns = (connections() || []).filter((c: any) => c.type === "grpc");
+                                    const matched =
+                                      (step.serverAddress
+                                        ? grpcConns.find((c: any) => String(c.serverAddress || "").trim() === String(step.serverAddress).trim())
+                                        : undefined) || grpcConns[0];
+                                    if (matched) {
+                                      patch.connectionId = matched.id;
+                                      if (step.grpcDescriptorSet) {
+                                        patch.grpcSchemaConnectionId = String(matched.id)
+                                          .replace(/^connection:/, "")
+                                          .replace(/[⟨⟩]/g, "")
+                                          .trim();
+                                      }
+                                    }
                                   }
+                                  setSteps(index(), patch);
                                 }}
                                 class={`px-3 py-1 text-xs rounded-md font-medium transition-all ${!isCustom() ? "bg-blue-600 text-white shadow-sm" : "text-[#8b8b9e] hover:text-white"}`}
                               >
@@ -2798,8 +2882,24 @@ export default function WorkflowBuilder() {
                               <button
                                 type="button"
                                 onClick={() => {
-                                  updateStep(index(), "connectionMode", "custom");
-                                  updateStep(index(), "connectionId", undefined);
+                                  const prevConn = (connections() || []).find((c: any) => c.id === step.connectionId);
+                                  const patch: Record<string, any> = {
+                                    connectionMode: "custom",
+                                    connectionId: undefined,
+                                  };
+                                  if (!step.serverAddress && prevConn?.serverAddress) {
+                                    patch.serverAddress = prevConn.serverAddress;
+                                  }
+                                  if (!step.caId && prevConn?.caId) {
+                                    patch.caId = prevConn.caId;
+                                  }
+                                  if (!step.grpcProtoId && !step.grpcDescriptorSet && prevConn?.protoId) {
+                                    patch.grpcProtoId = prevConn.protoId;
+                                  }
+                                  if (step.grpcDescriptorSet) {
+                                    patch.grpcSchemaConnectionId = "custom";
+                                  }
+                                  setSteps(index(), patch);
                                 }}
                                 class={`px-3 py-1 text-xs rounded-md font-medium transition-all ${isCustom() ? "bg-blue-600 text-white shadow-sm" : "text-[#8b8b9e] hover:text-white"}`}
                               >
@@ -6033,14 +6133,20 @@ function IdpTokenInsertBar(props: {
     return props.prefetchedTokens[cleanId] || props.prefetchedTokens[conn.id];
   };
 
+  const isAuthStepMode = () => props.step?.authType === "auth_step";
+  const authTokenPlaceholder = () =>
+    isAuthStepMode()
+      ? `{{ ${props.step?.authTokenVar || "auth_token"} }}`
+      : "{{ auth.access_token }}";
+
   const insertBearerHeader = (useLiteralToken: boolean) => {
     const conn = activeOauthConn();
-    if (conn) {
+    if (!isAuthStepMode() && conn) {
       props.updateStep(props.index, "authConnectionId", conn.id);
       props.updateStep(props.index, "authType", "oauth");
     }
     const literal = tokenState()?.token;
-    const headerValue = useLiteralToken && literal ? `Bearer ${literal}` : "Bearer {{ auth.access_token }}";
+    const headerValue = useLiteralToken && literal ? `Bearer ${literal}` : `Bearer ${authTokenPlaceholder()}`;
     let headersObj: Record<string, any> = {};
     try {
       const raw = props.step?.headersTemplate || "{}";
@@ -6153,9 +6259,9 @@ function IdpTokenInsertBar(props: {
             type="button"
             onClick={() => insertBearerHeader(false)}
             class="px-2.5 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/30 text-emerald-200 text-[11px] font-semibold transition-colors"
-            title='Sets "Authorization": "Bearer {{ auth.access_token }}" in Step Headers and links OAuth connection'
+            title={`Sets "Authorization": "Bearer ${authTokenPlaceholder()}" in Step Headers`}
           >
-            + Insert Bearer Header (<code class="font-mono text-[10px]">{`{{ auth.access_token }}`}</code>)
+            + Insert Bearer Header (<code class="font-mono text-[10px]">{authTokenPlaceholder()}</code>)
           </button>
 
           <Show when={tokenState()?.token}>
@@ -6173,14 +6279,14 @@ function IdpTokenInsertBar(props: {
             type="button"
             onMouseDown={(e) => {
               e.preventDefault();
-              if (!props.onInsertAtCursor("{{ auth.access_token }}")) {
+              if (!props.onInsertAtCursor(authTokenPlaceholder())) {
                 insertBearerHeader(false);
               }
             }}
             class="px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-200 text-[11px] font-mono transition-colors"
-            title="Inserts {{ auth.access_token }} at the active input cursor (or into Headers if no input is focused)"
+            title={`Inserts ${authTokenPlaceholder()} at the active input cursor (or into Headers if no input is focused)`}
           >
-            + {`{{ auth.access_token }}`}
+            + {authTokenPlaceholder()}
           </button>
         </div>
       </div>
@@ -6219,11 +6325,13 @@ function SavedStepAuthTokenBar(props: {
             props.updateStep(props.index, "authType", "none");
             props.updateStep(props.index, "authStepId", undefined);
             props.updateStep(props.index, "authTokenVar", undefined);
+            props.updateStep(props.index, "authConnectionId", undefined);
           } else {
             const target = authSteps().find((s: any) => s.id === val);
             props.updateStep(props.index, "authType", "auth_step");
             props.updateStep(props.index, "authStepId", val);
             props.updateStep(props.index, "authTokenVar", target?.tokenOutputVar || "auth_token");
+            props.updateStep(props.index, "authConnectionId", undefined);
           }
         }}
       >
@@ -6305,7 +6413,10 @@ function StepAuthSettings(props: {
       <div class="flex flex-wrap p-1 bg-[#151520] rounded-lg max-w-md mb-3 gap-0.5">
         <button
           type="button"
-          onClick={() => props.updateStep(props.index, "authType", "none")}
+          onClick={() => {
+            props.updateStep(props.index, "authType", "none");
+            props.updateStep(props.index, "authConnectionId", undefined);
+          }}
           class={`flex-1 px-2 py-1 text-xs font-bold rounded transition-all ${currentAuthType() === "none" ? "bg-blue-600 text-white shadow" : "text-[#8b8b9e] hover:text-white"}`}
         >
           {props.isSavedConnection ? "Inherit" : "None"}
@@ -6314,6 +6425,7 @@ function StepAuthSettings(props: {
           type="button"
           onClick={() => {
             props.updateStep(props.index, "authType", "auth_step");
+            props.updateStep(props.index, "authConnectionId", undefined);
             if (!props.step?.authStepId && authSteps().length > 0) {
               const first = authSteps()[0];
               props.updateStep(props.index, "authStepId", first.id);
@@ -6327,14 +6439,20 @@ function StepAuthSettings(props: {
         </button>
         <button
           type="button"
-          onClick={() => props.updateStep(props.index, "authType", "basic")}
+          onClick={() => {
+            props.updateStep(props.index, "authType", "basic");
+            props.updateStep(props.index, "authConnectionId", undefined);
+          }}
           class={`flex-1 px-2 py-1 text-xs font-bold rounded transition-all ${currentAuthType() === "basic" ? "bg-blue-600 text-white shadow" : "text-[#8b8b9e] hover:text-white"}`}
         >
           Basic
         </button>
         <button
           type="button"
-          onClick={() => props.updateStep(props.index, "authType", "bearer")}
+          onClick={() => {
+            props.updateStep(props.index, "authType", "bearer");
+            props.updateStep(props.index, "authConnectionId", undefined);
+          }}
           class={`flex-1 px-2 py-1 text-xs font-bold rounded transition-all ${currentAuthType() === "bearer" ? "bg-blue-600 text-white shadow" : "text-[#8b8b9e] hover:text-white"}`}
         >
           Bearer
@@ -6369,6 +6487,7 @@ function StepAuthSettings(props: {
                 const target = authSteps().find((s: any) => s.id === val);
                 props.updateStep(props.index, "authStepId", val);
                 props.updateStep(props.index, "authTokenVar", target?.tokenOutputVar || "auth_token");
+                props.updateStep(props.index, "authConnectionId", undefined);
               }}
             >
               <option value="" disabled>Choose an Authentication step...</option>

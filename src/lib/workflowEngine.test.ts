@@ -1,4 +1,8 @@
 import { describe, expect, it } from "bun:test";
+import * as grpc from "@grpc/grpc-js";
+import * as loader from "@grpc/proto-loader";
+import protobuf from "protobufjs";
+import descriptor from "protobufjs/ext/descriptor/index.js";
 import { buildAccessContext } from "./groupAuth";
 import {
   buildExecutionWaves,
@@ -2173,6 +2177,209 @@ describe("Auth Connection + Authentication step (one login → many steps & secr
       expect(run.context.form.login_user).toBe("nsuser");
     } finally {
       globalThis.fetch = originalFetch;
+    }
+  });
+});
+
+describe("Runtime gRPC server reflection fallback", () => {
+  it("auto-reflects a live gRPC server when no proto/descriptorSet is saved, caches reflection per run, and reports clear errors on reflection failure", async () => {
+    const files = [
+      {
+        name: "echo.proto",
+        package: "demo.v1",
+        syntax: "proto3",
+        service: [
+          {
+            name: "EchoService",
+            method: [{ name: "Say", inputType: ".demo.v1.Msg", outputType: ".demo.v1.Msg" }],
+          },
+        ],
+        messageType: [
+          {
+            name: "Msg",
+            field: [{ name: "text", number: 1, label: 1, type: 9 }],
+          },
+        ],
+      },
+    ];
+    const wire = protobuf.parse(
+      `syntax = "proto3";
+       message Request { string file_by_filename = 3; string file_containing_symbol = 4; optional string list_services = 7; }
+       message Response { Files file_descriptor_response = 4; Services list_services_response = 6; Error error_response = 7; }
+       message Files { repeated bytes file_descriptor_proto = 1; }
+       message Services { repeated Service service = 1; }
+       message Service { string name = 1; }
+       message Error { int32 error_code = 1; string error_message = 2; }`,
+      { keepCase: true }
+    ).root;
+    const reqType = wire.lookupType("Request");
+    const resType = wire.lookupType("Response");
+
+    let listServicesCount = 0;
+    const receivedAuthHeaders: string[] = [];
+    const server = new grpc.Server();
+    const def = loader.loadFileDescriptorSetFromBuffer(
+      Buffer.from(descriptor.FileDescriptorSet.encode({ file: files }).finish())
+    );
+    server.addService(def["demo.v1.EchoService"] as grpc.ServiceDefinition, {
+      Say: (call: any, callback: any) => {
+        receivedAuthHeaders.push(String(call.metadata.get("authorization")[0] || ""));
+        callback(null, { text: `echo:${call.request.text}` });
+      },
+    });
+    server.addService(
+      {
+        ServerReflectionInfo: {
+          path: "/grpc.reflection.v1.ServerReflection/ServerReflectionInfo",
+          requestStream: true,
+          responseStream: true,
+          requestSerialize: (value: any) => Buffer.from(reqType.encode(value).finish()),
+          requestDeserialize: (bytes: Buffer) => reqType.toObject(reqType.decode(bytes)),
+          responseSerialize: (value: any) => Buffer.from(resType.encode(value).finish()),
+          responseDeserialize: (bytes: Buffer) => resType.toObject(resType.decode(bytes)),
+        },
+      },
+      {
+        ServerReflectionInfo: (call: any) => {
+          call.on("error", () => {});
+          call.on("data", (request: any) => {
+            if ("list_services" in request) {
+              listServicesCount++;
+              call.write({
+                list_services_response: {
+                  service: [{ name: "demo.v1.EchoService" }],
+                },
+              });
+            } else {
+              call.write({
+                file_descriptor_response: {
+                  file_descriptor_proto: [descriptor.FileDescriptorProto.encode(files[0]).finish()],
+                },
+              });
+            }
+          });
+        },
+      }
+    );
+
+    const port = await new Promise<number>((resolve, reject) =>
+      server.bindAsync("127.0.0.1:0", grpc.ServerCredentials.createInsecure(), (err, boundPort) =>
+        err ? reject(err) : resolve(boundPort)
+      )
+    );
+    const addr = `127.0.0.1:${port}`;
+    const originalFetch = globalThis.fetch;
+
+    try {
+      globalThis.fetch = (async (input: RequestInfo | URL) => {
+        if (String(input) === "http://idp.local/token") {
+          return Response.json({ access_token: "live-reflected-token", token_type: "Bearer" });
+        }
+        return new Response("Not Found", { status: 404 });
+      }) as typeof fetch;
+
+      const authConn = {
+        id: "connection:auth-ref",
+        name: "Auth Ref",
+        type: "oauth",
+        authType: "oauth",
+        oauthProvider: true,
+        tokenUrl: "http://idp.local/token",
+        tokenMethod: "POST",
+        tokenGrantType: "client_credentials",
+        tokenClientId: "cid",
+        tokenClientSecret: "csec",
+        tokenPath: "access_token",
+      };
+
+      // Workflow has NO protoContent and NO grpcDescriptorSet on either gRPC step
+      const wf: WorkflowDefinition = {
+        id: "workflow:runtime-reflect",
+        name: "Runtime Reflection Test",
+        direction: "write",
+        protoContent: "",
+        serverAddress: "",
+        useTls: false,
+        steps: [
+          {
+            id: "step_auth",
+            type: "oauth_token",
+            authConnectionId: "connection:auth-ref",
+            tokenOutputVar: "auth_token",
+          },
+          {
+            id: "step_grpc_1",
+            type: "grpc",
+            connectionMode: "custom",
+            serverAddress: addr,
+            serviceName: "demo.v1.EchoService",
+            methodName: "Say",
+            authType: "auth_step",
+            authStepId: "step_auth",
+            authTokenVar: "auth_token",
+            requestBodyTemplate: '{"text": "first"}',
+          },
+          {
+            id: "step_grpc_2",
+            type: "grpc",
+            connectionMode: "custom",
+            serverAddress: addr,
+            serviceName: "demo.v1.EchoService",
+            methodName: "Say",
+            sourceStepIds: ["step_grpc_1"],
+            authType: "auth_step",
+            authStepId: "step_auth",
+            authTokenVar: "auth_token",
+            requestBodyTemplate: '{"text": "{{ steps.step_grpc_1.response.text }}"}',
+          },
+        ],
+      };
+
+      const db = createMockDb({ "runtime-reflect": wf }, { "auth-ref": authConn });
+      await runWorkflowBackground(wf, "workflow_run:run-reflect-ok", {}, db);
+      const run = db.runs.get("run-reflect-ok");
+      expect(run.status).toBe("completed");
+      expect(listServicesCount).toBe(1); // Reflection cached per run across both steps!
+      expect(receivedAuthHeaders).toEqual([
+        "Bearer live-reflected-token",
+        "Bearer live-reflected-token",
+      ]);
+      const log1 = run.logs.find((l: any) => l.stepId === "step_grpc_1");
+      const log2 = run.logs.find((l: any) => l.stepId === "step_grpc_2");
+      expect(log1.response).toEqual({ text: "echo:first" });
+      expect(log2.response).toEqual({ text: "echo:echo:first" });
+
+      // Unreachable host with no .proto should surface clear reflection fallback error
+      const failWf: WorkflowDefinition = {
+        id: "workflow:runtime-reflect-fail",
+        name: "Runtime Reflection Fail Test",
+        direction: "read",
+        protoContent: "",
+        serverAddress: "",
+        useTls: false,
+        steps: [
+          {
+            id: "step_unreachable",
+            type: "grpc",
+            connectionMode: "custom",
+            serverAddress: "127.0.0.1:1",
+            serviceName: "demo.v1.EchoService",
+            methodName: "Say",
+            requestBodyTemplate: '{"text": "hi"}',
+          },
+        ],
+      };
+      const dbFail = createMockDb({ "runtime-reflect-fail": failWf });
+      await runWorkflowBackground(failWf, "workflow_run:run-reflect-fail", {}, dbFail);
+      const failRun = dbFail.runs.get("run-reflect-fail");
+      expect(failRun.status).toBe("failed");
+      const failLog = failRun.logs.find((l: any) => l.stepId === "step_unreachable");
+      expect(String(failLog?.error || "")).toContain(
+        "No .proto schema provided and live gRPC reflection on '127.0.0.1:1' failed:"
+      );
+    } finally {
+      globalThis.fetch = originalFetch;
+      server.forceShutdown();
     }
   });
 });
