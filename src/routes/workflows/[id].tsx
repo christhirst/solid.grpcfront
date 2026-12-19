@@ -9,6 +9,7 @@ import TransformStepEditor from "~/components/workflow/TransformStepEditor";
 import LoopStepEditor from "~/components/workflow/LoopStepEditor";
 import JoinStepEditor from "~/components/workflow/JoinStepEditor";
 import TimerStepEditor from "~/components/workflow/TimerStepEditor";
+import AuthStepEditor from "~/components/workflow/AuthStepEditor";
 import WebhookConfigPanel from "~/components/workflow/WebhookConfigPanel";
 import { analyzeWorkflowGraphTopology } from "~/lib/workflowGraphVisuals";
 import { createDefaultWebhookConfig, type WorkflowWebhookConfig } from "~/lib/workflowWebhooks";
@@ -1017,12 +1018,17 @@ export default function WorkflowBuilder() {
        newStep.s3OutputFormat = "uri";
        newStep.s3SelectedKeys = [];
     } else if (type === "oauth_token") {
-       const conn = (connections() || []).find((c: any) => isOAuthProvider(c));
+       const allConns = connections() || [];
+       const conn =
+         allConns.find((c: any) => c.type === "oauth") ||
+         allConns.find((c: any) => isOAuthProvider(c));
        newStep.connectionMode = conn ? "saved" : "custom";
        if (conn) {
          newStep.authConnectionId = conn.id;
          newStep.connectionId = conn.id;
        }
+       const existingAuthCount = steps.filter((s: any) => s.type === "oauth_token").length;
+       newStep.tokenOutputVar = existingAuthCount === 0 ? "auth_token" : `auth_token_${existingAuthCount + 1}`;
     } else if (type === "authz") {
        const conn = (connections() || []).find((c: any) => c.type === "grpc" || c.type === "http");
        newStep.connectionMode = conn ? "saved" : "custom";
@@ -1812,6 +1818,7 @@ export default function WorkflowBuilder() {
                           onChange={(e) => upsertWorkflowVariable(wfVar.name, { type: e.currentTarget.value as any })}
                         >
                           <option value="string">String</option>
+                          <option value="password">Password (Masked)</option>
                           <option value="number">Number</option>
                           <option value="boolean">Boolean</option>
                           <option value="select">Select</option>
@@ -2051,8 +2058,8 @@ export default function WorkflowBuilder() {
                     <button type="button" onClick={() => addStep("s3", "source")} class="w-full text-left px-3 py-1.5 text-xs text-amber-300 hover:bg-[#222234] rounded-lg flex items-center gap-2 transition-colors">
                       <span>🪣</span> S3 Storage Files (Source)
                     </button>
-                    <button type="button" onClick={() => addStep("oauth_token", "source")} class="w-full text-left px-3 py-1.5 text-xs text-amber-300 hover:bg-[#222234] rounded-lg flex items-center gap-2 transition-colors">
-                      <span>🔑</span> OAuth Token (Source)
+                    <button type="button" onClick={() => addStep("oauth_token", "source")} class="w-full text-left px-3 py-1.5 text-xs text-rose-300 hover:bg-[#222234] rounded-lg flex items-center gap-2 transition-colors">
+                      <span>🔐</span> Authentication (Login / OAuth)
                     </button>
                     <button type="button" onClick={() => addStep("authz", "source")} class="w-full text-left px-3 py-1.5 text-xs text-emerald-300 hover:bg-[#222234] rounded-lg flex items-center gap-2 transition-colors">
                       <span>🛡️</span> Authorization (AuthZEN / Cerbos)
@@ -2668,7 +2675,7 @@ export default function WorkflowBuilder() {
                             <option value="rest">🌐 HTTP / REST Request</option>
                             <option value="database">🛢️ Database Query</option>
                             <option value="s3">🪣 S3 Storage Files (Filenames / URIs)</option>
-                            <option value="oauth_token">🔑 OAuth Token (Fetch &amp; Output)</option>
+                            <option value="oauth_token">🔐 Authentication (Login / OAuth)</option>
                             <option value="authz">🛡️ Authorization (AuthZEN / Cerbos)</option>
                           </optgroup>
                           <optgroup label="🔀 2. Transforms (Processing)">
@@ -2916,8 +2923,28 @@ export default function WorkflowBuilder() {
                                       onInput={(e) => updateStep(index(), "headersTemplate", e.currentTarget.value)}
                                     />
                                   </div>
+                                  <StepAuthSettings
+                                    step={step}
+                                    index={index()}
+                                    updateStep={updateStep}
+                                    connections={connections() || []}
+                                    allSteps={steps}
+                                    isSavedConnection={true}
+                                    onPrefetch={(cId) => prefetchConnectionToken(cId, true)}
+                                    onRefresh={() => refetchConnections()}
+                                    isLoading={connections.loading}
+                                  />
                                 </div>
                               </details>
+                              <Show when={steps.some((s: any) => s.type === "oauth_token") || step.authType === "auth_step"}>
+                                <SavedStepAuthTokenBar
+                                  step={step}
+                                  index={index()}
+                                  allSteps={steps}
+                                  connections={connections() || []}
+                                  updateStep={updateStep}
+                                />
+                              </Show>
                             </div>
                           </Show>
 
@@ -2960,6 +2987,7 @@ export default function WorkflowBuilder() {
                                 index={index()}
                                 updateStep={updateStep}
                                 connections={connections() || []}
+                                allSteps={steps}
                                 onPrefetch={(cId) => prefetchConnectionToken(cId, true)}
                                 onRefresh={() => refetchConnections()}
                                 isLoading={connections.loading}
@@ -3244,8 +3272,28 @@ export default function WorkflowBuilder() {
                                       onInput={(e) => updateStep(index(), "headersTemplate", e.currentTarget.value)}
                                     />
                                   </div>
+                                  <StepAuthSettings
+                                    step={step}
+                                    index={index()}
+                                    updateStep={updateStep}
+                                    connections={connections() || []}
+                                    allSteps={steps}
+                                    isSavedConnection={true}
+                                    onPrefetch={(cId) => prefetchConnectionToken(cId, true)}
+                                    onRefresh={() => refetchConnections()}
+                                    isLoading={connections.loading}
+                                  />
                                 </div>
                               </details>
+                              <Show when={steps.some((s: any) => s.type === "oauth_token") || step.authType === "auth_step"}>
+                                <SavedStepAuthTokenBar
+                                  step={step}
+                                  index={index()}
+                                  allSteps={steps}
+                                  connections={connections() || []}
+                                  updateStep={updateStep}
+                                />
+                              </Show>
                             </div>
                           </Show>
 
@@ -3302,6 +3350,7 @@ export default function WorkflowBuilder() {
                                 index={index()}
                                 updateStep={updateStep}
                                 connections={connections() || []}
+                                allSteps={steps}
                                 onPrefetch={(cId) => prefetchConnectionToken(cId, true)}
                                 onRefresh={() => refetchConnections()}
                                 isLoading={connections.loading}
@@ -3680,138 +3729,18 @@ export default function WorkflowBuilder() {
                     })()}
                   </Show>
 
-                  {/* Dedicated OAuth Token Step Configuration */}
+                  {/* Dedicated Authentication (Login / OAuth) Step Configuration */}
                   <Show when={step.type === "oauth_token"}>
-                    {(() => {
-                      const oauthConns = () => (connections() || []).filter((c: any) => isOAuthProvider(c));
-                      const selectedConnId = () => step.authConnectionId || step.connectionId || oauthConns()[0]?.id;
-                      const selectedConn = () => (connections() || []).find((c: any) => c.id === selectedConnId());
-                      const tokState = () => {
-                        const id = selectedConnId();
-                        if (!id) return undefined;
-                        const cleanId = String(id).replace(/^connection:/, "").replace(/[⟨⟩]/g, "").trim();
-                        return prefetchedTokens()[cleanId] || prefetchedTokens()[id];
-                      };
-
-                      return (
-                        <div class="mb-4 space-y-4">
-                          <div class="p-3 rounded-xl bg-amber-500/10 border border-amber-500/25 text-xs text-amber-200 flex items-start gap-2.5">
-                            <span class="text-base leading-none mt-0.5">🔑</span>
-                            <div class="space-y-1">
-                              <div class="font-bold text-amber-300">Dedicated OAuth Token Step</div>
-                              <p class="text-[11px] text-amber-200/80">
-                                Fetches an access token from the selected IDP / OAuth provider so downstream REST, gRPC, or Database steps can reference it anywhere.
-                              </p>
-                              <div class="flex flex-wrap gap-1.5 pt-1 font-mono text-[10px] text-amber-300">
-                                <span class="px-1.5 py-0.5 rounded bg-black/40 border border-amber-500/30">{`{{ steps.${step.id}.response.access_token }}`}</span>
-                                <span class="px-1.5 py-0.5 rounded bg-black/40 border border-amber-500/30">{`{{ auth.access_token }}`}</span>
-                              </div>
-                            </div>
-                          </div>
-
-                          <div class="space-y-3">
-                            <div class="flex items-center justify-between">
-                              <label class="block text-xs font-semibold text-[#8b8b9e] uppercase tracking-wider">
-                                Select OAuth Provider Connection
-                              </label>
-                              <button
-                                type="button"
-                                onClick={() => refetchConnections()}
-                                class="px-2 py-0.5 text-[10px] font-semibold rounded bg-[#1e1e2e] hover:bg-[#2a2a3a] text-[#8b8b9e] hover:text-white border border-[#2a2a3a] transition-colors flex items-center gap-1"
-                                title="Reload connections from server"
-                              >
-                                ↻ Refresh Connections
-                              </button>
-                            </div>
-                            <Show
-                              when={oauthConns().length > 0}
-                              fallback={
-                                <div class="rounded-xl border border-amber-500/20 bg-amber-500/5 p-3 text-xs text-amber-300 flex items-center justify-between gap-2">
-                                  <span>
-                                    {connections.loading
-                                      ? "Loading connections..."
-                                      : "No OAuth provider connections found in /connections."}
-                                  </span>
-                                  <div class="flex items-center gap-2 shrink-0">
-                                    <button
-                                      type="button"
-                                      onClick={() => refetchConnections()}
-                                      class="px-2.5 py-1 bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 rounded-lg font-medium transition-colors"
-                                    >
-                                      ↻ Refresh
-                                    </button>
-                                    <a href="/connections" target="_blank" class="px-3 py-1 bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 rounded-lg font-medium transition-colors">
-                                      + Create Connection ↗
-                                    </a>
-                                  </div>
-                                </div>
-                              }
-                            >
-                              <select
-                                class="w-full rounded-lg border border-[#2a2a3a] bg-[#1e1e2e] p-2.5 text-sm text-white focus:border-amber-500 focus:outline-none"
-                                value={selectedConnId() || ""}
-                                onChange={(e) => {
-                                  const val = e.currentTarget.value;
-                                  updateStep(index(), "authConnectionId", val);
-                                  updateStep(index(), "connectionId", val);
-                                  prefetchConnectionToken(val, true);
-                                }}
-                              >
-                                <option value="" disabled>Choose an OAuth Connection...</option>
-                                <For each={oauthConns()}>
-                                  {(conn: any) => (
-                                    <option value={conn.id}>
-                                      🔑 {conn.name} {conn.oauthVerifiedAt ? "(✓ Verified)" : "(⚠ Not tested)"}
-                                    </option>
-                                  )}
-                                </For>
-                              </select>
-                            </Show>
-
-                            <Show when={selectedConn()}>
-                              <div class="p-3 rounded-xl bg-black/30 border border-amber-500/20 space-y-2 text-xs">
-                                <div class="flex items-center justify-between">
-                                  <div class="flex items-center gap-2">
-                                    <span class="font-bold text-white">{selectedConn()?.name}</span>
-                                    <Show when={selectedConn()?.oauthVerifiedAt}>
-                                      <span class="text-[10px] text-emerald-400 font-mono bg-emerald-500/10 px-1.5 py-0.5 rounded border border-emerald-500/20">
-                                        ✓ Verified
-                                      </span>
-                                    </Show>
-                                    <Show when={!selectedConn()?.oauthVerifiedAt}>
-                                      <span class="text-[10px] text-amber-400 font-mono bg-amber-500/10 px-1.5 py-0.5 rounded border border-amber-500/20">
-                                        ⚠ Not tested
-                                      </span>
-                                    </Show>
-                                  </div>
-                                  <button
-                                    type="button"
-                                    onClick={() => prefetchConnectionToken(selectedConn()!.id, true)}
-                                    disabled={tokState()?.loading}
-                                    class="px-2.5 py-1 rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 text-xs font-semibold border border-amber-500/30 transition-colors disabled:opacity-40"
-                                  >
-                                    {tokState()?.loading ? "Fetching..." : "↻ Test / Fetch Token"}
-                                  </button>
-                                </div>
-                                <div class="text-[11px] font-mono text-[#8b8b9e] break-all">
-                                  Endpoint: {selectedConn()?.tokenUrl || selectedConn()?.url}
-                                </div>
-                                <Show when={tokState()?.token}>
-                                  <div class="p-2 rounded bg-black/60 border border-emerald-500/20 font-mono text-[11px] text-emerald-300 break-all">
-                                    <span class="text-[#8b8b9e]">Token:</span> {tokState()!.token!.slice(0, 48)}...
-                                  </div>
-                                </Show>
-                                <Show when={tokState()?.error}>
-                                  <div class="p-2 rounded bg-red-950/40 border border-red-500/20 font-mono text-[11px] text-red-300 break-all">
-                                    Error: {tokState()!.error}
-                                  </div>
-                                </Show>
-                              </div>
-                            </Show>
-                          </div>
-                        </div>
-                      );
-                    })()}
+                    <AuthStepEditor
+                      step={step}
+                      connections={connections() || []}
+                      connectionsLoading={connections.loading}
+                      prefetchedTokens={prefetchedTokens()}
+                      onUpdate={(field, val) => updateStep(index(), field, val)}
+                      onUpdateMany={(patch) => setSteps(index(), patch)}
+                      onPrefetch={(cId, force) => prefetchConnectionToken(cId, force)}
+                      onRefreshConnections={() => refetchConnections()}
+                    />
                   </Show>
 
                   {/* Database Query Config */}
@@ -5492,6 +5421,7 @@ export default function WorkflowBuilder() {
                                                 onChange={(e) => updateVar(v().name, { type: e.currentTarget.value as any })}
                                               >
                                                 <option value="string">String</option>
+                                                <option value="password">Password (Masked)</option>
                                                 <option value="number">Number</option>
                                                 <option value="boolean">Boolean</option>
                                                 <option value="select">Select</option>
@@ -6258,11 +6188,70 @@ function IdpTokenInsertBar(props: {
   );
 }
 
+function SavedStepAuthTokenBar(props: {
+  step: any;
+  index: number;
+  allSteps: any[];
+  connections: any[];
+  updateStep: (idx: number, key: string, val: any) => void;
+}) {
+  const authSteps = () =>
+    (props.allSteps || []).filter((s: any) => s?.type === "oauth_token" && s.id !== props.step?.id);
+
+  const selectedValue = () =>
+    props.step?.authType === "auth_step" ? (props.step?.authStepId || "") : "";
+
+  return (
+    <div class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-500/25 bg-rose-500/5 px-3 py-2 text-xs">
+      <div class="flex items-center gap-2 min-w-0">
+        <span class="text-sm">🔐</span>
+        <span class="font-semibold text-rose-200 shrink-0">Token Source:</span>
+        <span class="text-[10px] text-[#8b8b9e] hidden sm:inline">
+          Reuse a token from an Authentication step instead of the connection's default auth
+        </span>
+      </div>
+      <select
+        class="rounded-lg border border-rose-500/35 bg-[#12121d] px-2.5 py-1 text-xs text-white font-mono focus:border-rose-400 focus:outline-none"
+        value={selectedValue()}
+        onChange={(e) => {
+          const val = e.currentTarget.value;
+          if (!val) {
+            props.updateStep(props.index, "authType", "none");
+            props.updateStep(props.index, "authStepId", undefined);
+            props.updateStep(props.index, "authTokenVar", undefined);
+          } else {
+            const target = authSteps().find((s: any) => s.id === val);
+            props.updateStep(props.index, "authType", "auth_step");
+            props.updateStep(props.index, "authStepId", val);
+            props.updateStep(props.index, "authTokenVar", target?.tokenOutputVar || "auth_token");
+          }
+        }}
+      >
+        <option value="">Inherit from Saved Connection</option>
+        <For each={authSteps()}>
+          {(as: any) => {
+            const connName = (props.connections || []).find(
+              (c: any) => c.id === (as.authConnectionId || as.connectionId)
+            )?.name;
+            return (
+              <option value={as.id}>
+                🔐 {as.id} → {`{{ ${as.tokenOutputVar || "auth_token"} }}`}{connName ? ` (${connName})` : ""}
+              </option>
+            );
+          }}
+        </For>
+      </select>
+    </div>
+  );
+}
+
 function StepAuthSettings(props: {
   step: any;
   index: number;
   updateStep: (idx: number, key: string, val: any) => void;
   connections: any[];
+  allSteps?: any[];
+  isSavedConnection?: boolean;
   onPrefetch?: (connId: string) => void;
   onRefresh?: () => void;
   isLoading?: boolean;
@@ -6270,6 +6259,8 @@ function StepAuthSettings(props: {
   const [offloadingField, setOffloadingField] = createSignal<string | null>(null);
   const currentAuthType = () => props.step?.authType || "none";
   const oauthConnections = () => (props.connections || []).filter((c: any) => isOAuthProvider(c));
+  const authSteps = () =>
+    (props.allSteps || []).filter((s: any) => s?.type === "oauth_token" && s.id !== props.step?.id);
   const currentAuthConnId = () =>
     props.step?.authConnectionId || (props.step?.authType === "oauth" ? props.step?.connectionId : "");
   const selectedConnection = () => {
@@ -6277,6 +6268,8 @@ function StepAuthSettings(props: {
     const targetId = currentAuthConnId();
     return (props.connections || []).find((c: any) => c.id === targetId);
   };
+  const isBearerTemplate = () =>
+    typeof props.step?.bearerToken === "string" && props.step.bearerToken.includes("{{");
 
   const offloadStepSecret = async (field: string, currentValue: string) => {
     if (!currentValue || isVaultSecretRef(currentValue)) return;
@@ -6309,38 +6302,101 @@ function StepAuthSettings(props: {
     <div class="mt-4 border-t border-[#2a2a3a]/60 pt-4 text-left">
       <label class="mb-2 block text-xs font-semibold text-[#8b8b9e] uppercase tracking-wider">Authentication</label>
       
-      <div class="flex p-1 bg-[#151520] rounded-lg max-w-xs mb-3">
+      <div class="flex flex-wrap p-1 bg-[#151520] rounded-lg max-w-md mb-3 gap-0.5">
         <button
+          type="button"
           onClick={() => props.updateStep(props.index, "authType", "none")}
-          class={`flex-1 py-1 text-xs font-bold rounded transition-all ${currentAuthType() === "none" ? "bg-blue-600 text-white shadow" : "text-[#8b8b9e] hover:text-white"}`}
+          class={`flex-1 px-2 py-1 text-xs font-bold rounded transition-all ${currentAuthType() === "none" ? "bg-blue-600 text-white shadow" : "text-[#8b8b9e] hover:text-white"}`}
         >
-          None
+          {props.isSavedConnection ? "Inherit" : "None"}
         </button>
         <button
+          type="button"
+          onClick={() => {
+            props.updateStep(props.index, "authType", "auth_step");
+            if (!props.step?.authStepId && authSteps().length > 0) {
+              const first = authSteps()[0];
+              props.updateStep(props.index, "authStepId", first.id);
+              props.updateStep(props.index, "authTokenVar", first.tokenOutputVar || "auth_token");
+            }
+          }}
+          class={`flex-1 px-2 py-1 text-xs font-bold rounded transition-all whitespace-nowrap ${currentAuthType() === "auth_step" ? "bg-rose-600 text-white shadow" : "text-rose-300/80 hover:text-white"}`}
+          title="Reuse the extracted token from an Authentication step in this workflow"
+        >
+          🔐 Auth Step
+        </button>
+        <button
+          type="button"
           onClick={() => props.updateStep(props.index, "authType", "basic")}
-          class={`flex-1 py-1 text-xs font-bold rounded transition-all ${currentAuthType() === "basic" ? "bg-blue-600 text-white shadow" : "text-[#8b8b9e] hover:text-white"}`}
+          class={`flex-1 px-2 py-1 text-xs font-bold rounded transition-all ${currentAuthType() === "basic" ? "bg-blue-600 text-white shadow" : "text-[#8b8b9e] hover:text-white"}`}
         >
           Basic
         </button>
         <button
+          type="button"
           onClick={() => props.updateStep(props.index, "authType", "bearer")}
-          class={`flex-1 py-1 text-xs font-bold rounded transition-all ${currentAuthType() === "bearer" ? "bg-blue-600 text-white shadow" : "text-[#8b8b9e] hover:text-white"}`}
+          class={`flex-1 px-2 py-1 text-xs font-bold rounded transition-all ${currentAuthType() === "bearer" ? "bg-blue-600 text-white shadow" : "text-[#8b8b9e] hover:text-white"}`}
         >
           Bearer
         </button>
         <button
+          type="button"
           onClick={() => props.updateStep(props.index, "authType", "oauth")}
-          class={`flex-1 py-1 text-xs font-bold rounded transition-all ${currentAuthType() === "oauth" ? "bg-amber-600 text-white shadow" : "text-[#8b8b9e] hover:text-white"}`}
+          class={`flex-1 px-2 py-1 text-xs font-bold rounded transition-all ${currentAuthType() === "oauth" ? "bg-amber-600 text-white shadow" : "text-[#8b8b9e] hover:text-white"}`}
         >
           OAuth
         </button>
       </div>
 
+      <Show when={currentAuthType() === "auth_step"}>
+        <div class="max-w-md space-y-2 p-3 rounded-lg bg-rose-500/5 border border-rose-500/25">
+          <label class="block text-[10px] font-semibold text-rose-200 uppercase tracking-wider">
+            Select Workflow Authentication Step
+          </label>
+          <Show
+            when={authSteps().length > 0}
+            fallback={
+              <div class="text-[11px] text-rose-200/80">
+                No Authentication steps in this workflow yet. Click <strong>+ Add Step → 🔐 Authentication (Login / OAuth)</strong> to create a shared login step.
+              </div>
+            }
+          >
+            <select
+              class="w-full rounded border border-rose-500/35 bg-[#1a1a26] p-2 text-xs text-white font-mono focus:border-rose-400 focus:outline-none"
+              value={props.step?.authStepId || ""}
+              onChange={(e) => {
+                const val = e.currentTarget.value;
+                const target = authSteps().find((s: any) => s.id === val);
+                props.updateStep(props.index, "authStepId", val);
+                props.updateStep(props.index, "authTokenVar", target?.tokenOutputVar || "auth_token");
+              }}
+            >
+              <option value="" disabled>Choose an Authentication step...</option>
+              <For each={authSteps()}>
+                {(as: any) => {
+                  const connName = (props.connections || []).find(
+                    (c: any) => c.id === (as.authConnectionId || as.connectionId)
+                  )?.name;
+                  return (
+                    <option value={as.id}>
+                      🔐 {as.id} → {`{{ ${as.tokenOutputVar || "auth_token"} }}`}{connName ? ` (${connName})` : ""}
+                    </option>
+                  );
+                }}
+              </For>
+            </select>
+            <p class="text-[10px] text-[#8b8b9e]">
+              The Authentication step automatically runs first; its extracted token is sent as <code class="font-mono text-emerald-300">Authorization: Bearer &lt;token&gt;</code> on this step.
+            </p>
+          </Show>
+        </div>
+      </Show>
+
       <Show when={currentAuthType() === "bearer"}>
-        <div class="max-w-md space-y-1">
+        <div class="max-w-md space-y-1.5">
           <div class="flex items-center justify-between">
-            <label class="text-[10px] text-[#8b8b9e]">Bearer Token</label>
-            <Show when={(props.step?.bearerToken || "").trim()}>
+            <label class="text-[10px] text-[#8b8b9e]">Bearer Token (Static, Vault Ref, or {`{{ variable }}`})</label>
+            <Show when={(props.step?.bearerToken || "").trim() && !isBearerTemplate()}>
               <div class="flex items-center gap-1.5">
                 <span class={`text-[9px] font-bold px-1.5 py-0.5 rounded border ${
                   isVaultSecretRef(props.step?.bearerToken)
@@ -6361,14 +6417,38 @@ function StepAuthSettings(props: {
                 </Show>
               </div>
             </Show>
+            <Show when={isBearerTemplate()}>
+              <span class="text-[9px] font-bold px-1.5 py-0.5 rounded border bg-emerald-500/15 text-emerald-300 border-emerald-500/30">
+                ✓ Dynamic Variable
+              </span>
+            </Show>
           </div>
           <input
-            type={isVaultSecretRef(props.step?.bearerToken) ? "text" : "password"}
+            type={isVaultSecretRef(props.step?.bearerToken) || isBearerTemplate() ? "text" : "password"}
             class="w-full rounded border border-[#2a2a3a] bg-[#1a1a26] p-2 text-xs text-white focus:border-blue-500 focus:outline-none font-mono"
-            placeholder="eyJhbGciOi... or bao:secret/path#token"
+            placeholder="eyJhbGciOi..., {{ auth_token }}, or bao:secret/path#token"
             value={props.step?.bearerToken || ""}
             onInput={(e) => props.updateStep(props.index, "bearerToken", e.currentTarget.value)}
           />
+          <Show when={authSteps().length > 0}>
+            <div class="flex flex-wrap items-center gap-1 pt-0.5">
+              <span class="text-[9px] text-[#8b8b9e]">Quick insert:</span>
+              <For each={authSteps()}>
+                {(as: any) => {
+                  const v = as.tokenOutputVar || "auth_token";
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => props.updateStep(props.index, "bearerToken", `{{ ${v} }}`)}
+                      class="px-1.5 py-0.5 rounded text-[9px] font-mono bg-emerald-500/10 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30"
+                    >
+                      {`{{ ${v} }}`}
+                    </button>
+                  );
+                }}
+              </For>
+            </div>
+          </Show>
         </div>
       </Show>
 

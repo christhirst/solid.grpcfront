@@ -694,6 +694,63 @@ describe("workflow-level variables & dashboard-side missing variable validation"
   });
 });
 
+describe("Authentication step variable detection & tokenOutputVar exclusion", () => {
+  it("detects auth step credential variables (inferring password type) and excludes produced tokenOutputVar from Dashboard requirements", async () => {
+    const {
+      detectStepVariables,
+      collectWorkflowDownstreamVariables,
+      buildFormFieldFromVariable,
+    } = await import("./workflowVariableChecker");
+
+    const wf = {
+      id: "workflow:wf_auth_login",
+      name: "User Login Flow",
+      steps: [
+        {
+          id: "step_login",
+          type: "oauth_token",
+          authConnectionId: "connection:auth-ferriskey",
+          tokenUsername: "{{ login_user }}",
+          tokenPassword: "{{ login_pass }}",
+          tokenOutputVar: "rrm_token",
+        },
+        {
+          id: "step_call_1",
+          type: "rest",
+          restUrl: "https://api.example.com/spaces/{{ space }}",
+          authType: "bearer",
+          bearerToken: "{{ rrm_token }}",
+        },
+        {
+          id: "step_call_2",
+          type: "grpc",
+          authType: "auth_step",
+          authStepId: "step_login",
+          headersTemplate: '{"Authorization": "Bearer {{ vars.rrm_token }}"}',
+          requestBodyTemplate: '{"space": "{{ space }}"}',
+        },
+      ],
+    };
+
+    const authVars = detectStepVariables(wf.steps[0]);
+    const userVar = authVars.find((v) => v.name === "login_user");
+    const passVar = authVars.find((v) => v.name === "login_pass");
+    expect(userVar?.direction).toBe("down");
+    expect(userVar?.type).toBe("string");
+    expect(passVar?.direction).toBe("down");
+    expect(passVar?.type).toBe("password");
+
+    const downstream = collectWorkflowDownstreamVariables(wf);
+    const names = downstream.map((v) => v.name);
+    expect(names).toEqual(["login_user", "login_pass", "space"]);
+    expect(names).not.toContain("rrm_token");
+
+    const passDown = downstream.find((v) => v.name === "login_pass")!;
+    const formField = buildFormFieldFromVariable(passDown);
+    expect(formField.type).toBe("password");
+  });
+});
+
 
 
 

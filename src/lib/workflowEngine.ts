@@ -218,8 +218,48 @@ async function getStepAuthHeader(
   }
   const step = await resolveObjectSecrets(rawStep, STEP_SECRET_FIELDS);
   const authType = step.authType || "none";
+
+  // Reuse an extracted token from an upstream Authentication (oauth_token) step
+  if (authType === "auth_step") {
+    const refStepId = typeof step.authStepId === "string" ? step.authStepId.trim() : "";
+    const refVar = typeof step.authTokenVar === "string"
+      ? step.authTokenVar.trim().replace(/^\{\{\s*|\s*\}\}$/g, "").replace(/^(vars|auth)\./, "")
+      : "";
+    let resolvedToken: string | undefined;
+    let resolvedPrefix: string | undefined = step.tokenHeaderPrefix;
+
+    if (refStepId && context?.authSteps?.[refStepId]) {
+      resolvedToken = context.authSteps[refStepId].token;
+      if (resolvedPrefix === undefined) {
+        resolvedPrefix = context.authSteps[refStepId].prefix;
+      }
+    }
+    if (!resolvedToken && refStepId && context?.steps?.[refStepId]?.response) {
+      const resp = context.steps[refStepId].response;
+      resolvedToken = resp.access_token || resp.token;
+    }
+    if (!resolvedToken && refVar) {
+      const fromVar = context?.vars?.[refVar] ?? context?.auth?.[refVar] ?? context?.[refVar];
+      if (typeof fromVar === "string" && fromVar.trim()) {
+        resolvedToken = fromVar.trim();
+      }
+    }
+    if (!resolvedToken) {
+      const label = refStepId || refVar || "(unset)";
+      throw new Error(
+        `Authentication step '${label}' did not produce an access token before step '${step.id || "unknown"}' executed.`
+      );
+    }
+    const prefix = resolvedPrefix !== undefined ? resolvedPrefix : "Bearer ";
+    return `${prefix}${resolvedToken}`;
+  }
+
   if (authType === "basic" && (step.authUsername || step.authPassword || step.username || step.password)) {
-    const rawToken = Buffer.from(`${step.authUsername || step.username || ""}:${step.authPassword || step.password || ""}`).toString("base64");
+    const rawUser = String(step.authUsername || step.username || "");
+    const rawPass = String(step.authPassword || step.password || "");
+    const resolvedUser = context && rawUser.includes("{{") ? interpolateTemplate(rawUser, context) : rawUser;
+    const resolvedPass = context && rawPass.includes("{{") ? interpolateTemplate(rawPass, context) : rawPass;
+    const rawToken = Buffer.from(`${resolvedUser}:${resolvedPass}`).toString("base64");
     if (context) {
       context.auth = { ...(context.auth || {}), token: rawToken, access_token: rawToken };
       if (!context.access_token) context.access_token = rawToken;
@@ -228,12 +268,22 @@ async function getStepAuthHeader(
     return `Basic ${rawToken}`;
   }
   if (authType === "bearer" && step.bearerToken) {
-    if (context) {
-      context.auth = { ...(context.auth || {}), token: step.bearerToken, access_token: step.bearerToken };
-      if (!context.access_token) context.access_token = step.bearerToken;
-      if (!context.token) context.token = step.bearerToken;
+    const rawBearer = String(step.bearerToken);
+    const resolvedBearer = (
+      context && rawBearer.includes("{{")
+        ? interpolateTemplate(rawBearer, context)
+        : rawBearer
+    ).trim();
+    if (!resolvedBearer) {
+      return undefined;
     }
-    return `Bearer ${step.bearerToken}`;
+    if (context) {
+      context.auth = { ...(context.auth || {}), token: resolvedBearer, access_token: resolvedBearer };
+      if (!context.access_token) context.access_token = resolvedBearer;
+      if (!context.token) context.token = resolvedBearer;
+    }
+    const prefix = step.tokenHeaderPrefix !== undefined ? step.tokenHeaderPrefix : "Bearer ";
+    return `${prefix}${resolvedBearer}`;
   }
   
   const authConnId = step.authConnectionId || (authType === "oauth" ? step.connectionId : step.connectionId);
@@ -857,15 +907,78 @@ export function evaluateJsonOrTemplateObject(
 }
 
 
+function sanitizeAuthVarName(raw?: string): string {
+  if (!raw || typeof raw !== "string") return "";
+  return raw
+    .trim()
+    .replace(/^\{\{\s*|\s*\}\}$/g, "")
+    .replace(/^(vars|auth)\./, "")
+    .replace(/[^a-zA-Z0-9_]/g, "");
+}
+
+function buildAuthVarProducerMap(steps: WorkflowStep[]): Map<string, string> {
+  const map = new Map<string, string>();
+  for (const s of steps) {
+    if (s.type === "oauth_token") {
+      const outVar = sanitizeAuthVarName(s.tokenOutputVar);
+      if (outVar) {
+        map.set(outVar, s.id);
+      }
+    }
+  }
+  return map;
+}
+
+function collectImplicitAuthStepDeps(
+  step: WorkflowStep,
+  stepIdSet: Set<string>,
+  authVarMap: Map<string, string>
+): string[] {
+  const deps: string[] = [];
+  if (step.authType === "auth_step") {
+    if (step.authStepId && stepIdSet.has(step.authStepId) && step.authStepId !== step.id) {
+      deps.push(step.authStepId);
+    }
+    const cleanVar = sanitizeAuthVarName(step.authTokenVar);
+    const prod = cleanVar ? authVarMap.get(cleanVar) : undefined;
+    if (prod && prod !== step.id) deps.push(prod);
+  }
+  if (authVarMap.size > 0 && step.type !== "oauth_token") {
+    const authBlob = [
+      step.bearerToken,
+      step.headersTemplate,
+      step.requestBodyTemplate,
+      step.restUrl,
+      step.authUsername,
+      step.authPassword,
+      (step as any).surrealQuery,
+    ]
+      .filter((x): x is string => typeof x === "string" && x.includes("{{"))
+      .join("\n");
+    for (const m of authBlob.matchAll(/\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}/g)) {
+      const token = (m[1] || "").trim();
+      const parts = token.split(".");
+      const candidate =
+        parts[0] === "vars" || parts[0] === "auth" ? parts[1] : parts[0];
+      const prod = candidate ? authVarMap.get(candidate) : undefined;
+      if (prod && prod !== step.id) deps.push(prod);
+    }
+  }
+  return deps;
+}
+
 /**
- * Topologically sort workflow steps so that all upstream dependencies (sourceStepIds)
- * execute before the target steps that consume them. Cycles gracefully fall back to linear order.
+ * Topologically sort workflow steps so that all upstream dependencies (sourceStepIds
+ * and implicit Authentication step token consumers) execute before the steps that consume them.
+ * Cycles gracefully fall back to linear order.
  */
 export function sortStepsTopologically(steps: WorkflowStep[]): WorkflowStep[] {
   if (!steps || steps.length <= 1) return steps || [];
 
   const stepMap = new Map<string, WorkflowStep>();
   steps.forEach((s) => stepMap.set(s.id, s));
+  const stepIdSet = new Set(stepMap.keys());
+  const authVarMap = buildAuthVarProducerMap(steps);
 
   const visited = new Set<string>();
   const visiting = new Set<string>();
@@ -878,11 +991,18 @@ export function sortStepsTopologically(steps: WorkflowStep[]): WorkflowStep[] {
     }
     visiting.add(stepId);
     const step = stepMap.get(stepId);
-    if (step && Array.isArray(step.sourceStepIds)) {
-      for (const srcId of step.sourceStepIds) {
-        if (stepMap.has(srcId)) {
-          visit(srcId);
+    if (step) {
+      const upstreamIds = new Set<string>();
+      if (Array.isArray(step.sourceStepIds)) {
+        for (const srcId of step.sourceStepIds) {
+          if (stepMap.has(srcId) && srcId !== step.id) upstreamIds.add(srcId);
         }
+      }
+      for (const authDepId of collectImplicitAuthStepDeps(step, stepIdSet, authVarMap)) {
+        if (stepMap.has(authDepId) && authDepId !== step.id) upstreamIds.add(authDepId);
+      }
+      for (const srcId of upstreamIds) {
+        visit(srcId);
       }
     }
     visiting.delete(stepId);
@@ -925,9 +1045,18 @@ export function buildExecutionWaves(
   if (orderedSteps.length === 1) return [[orderedSteps[0]]];
 
   const stepIdSet = new Set(orderedSteps.map((s) => s.id));
+  const authVarMap = buildAuthVarProducerMap(orderedSteps);
   const varProducers = new Map<string, Array<{ stepId: string; idx: number }>>();
 
   orderedSteps.forEach((s, idx) => {
+    if (s.type === "oauth_token") {
+      const outVar = sanitizeAuthVarName(s.tokenOutputVar);
+      if (outVar) {
+        const list = varProducers.get(outVar) || [];
+        list.push({ stepId: s.id, idx });
+        varProducers.set(outVar, list);
+      }
+    }
     if (!Array.isArray(s.variables)) return;
     for (const v of s.variables) {
       if (v && v.direction === "up") {
@@ -954,6 +1083,9 @@ export function buildExecutionWaves(
         if (stepIdSet.has(srcId) && srcId !== s.id) deps.add(srcId);
       }
     }
+    for (const authDepId of collectImplicitAuthStepDeps(s, stepIdSet, authVarMap)) {
+      if (stepIdSet.has(authDepId) && authDepId !== s.id) deps.add(authDepId);
+    }
 
     const blob = JSON.stringify(s);
     for (const m of blob.matchAll(/\bsteps\.([a-zA-Z0-9_-]+)/g)) {
@@ -962,7 +1094,8 @@ export function buildExecutionWaves(
     }
 
     for (const m of blob.matchAll(/\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}/g)) {
-      const root = (m[1] || "").split(".")[0];
+      const parts = (m[1] || "").split(".");
+      const root = parts[0] === "vars" || parts[0] === "auth" ? (parts[1] || parts[0]) : parts[0];
       const producers = varProducers.get(root);
       if (producers) {
         for (let i = producers.length - 1; i >= 0; i--) {
@@ -1170,10 +1303,153 @@ async function _runWorkflowBackground(
   if (!context.steps || typeof context.steps !== "object") context.steps = {};
   if (!context.auth || typeof context.auth !== "object") context.auth = {};
   if (!context.variables || typeof context.variables !== "object") context.variables = {};
+  if (!context.vars || typeof context.vars !== "object") context.vars = {};
+  if (!context.authSteps || typeof context.authSteps !== "object") context.authSteps = {};
+
+  // Collect secret/password input variable names and auth-step output token variable names
+  // so persisted workflow_run records never store cleartext end-user passwords or raw JWTs.
+  const secretInputVarNames = new Set<string>();
+  const authOutputVarNames = new Set<string>();
+  const oauthStepIds = new Set<string>();
+  const collectSecretTokensFromTemplate = (tpl?: unknown) => {
+    if (typeof tpl !== "string" || !tpl.includes("{{")) return;
+    for (const m of tpl.matchAll(/\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}/g)) {
+      const raw = (m[1] || "").trim();
+      const clean = raw.replace(/^(form|dashboard_form)\./, "");
+      if (clean && !clean.includes(".")) secretInputVarNames.add(clean);
+    }
+  };
+  for (const wv of Array.isArray(workflow.variables) ? workflow.variables : []) {
+    if (wv?.type === "password" && wv.name) {
+      secretInputVarNames.add(wv.name.trim().replace(/^(form|dashboard_form)\./, ""));
+    }
+  }
+  for (const st of Array.isArray(workflow.steps) ? workflow.steps : []) {
+    if (st?.type === "oauth_token") {
+      oauthStepIds.add(st.id);
+      const outVar = sanitizeAuthVarName(st.tokenOutputVar);
+      if (outVar) authOutputVarNames.add(outVar);
+    }
+    collectSecretTokensFromTemplate(st?.tokenPassword);
+    collectSecretTokensFromTemplate(st?.tokenClientSecret);
+    collectSecretTokensFromTemplate(st?.authPassword);
+    for (const sv of Array.isArray(st?.variables) ? st.variables : []) {
+      if (sv?.type === "password" && sv.name) {
+        secretInputVarNames.add(sv.name.trim().replace(/^(form|dashboard_form)\./, ""));
+      }
+    }
+  }
+
+  const maskTokenForStorage = (val: unknown): unknown => {
+    if (typeof val !== "string" || !val) return val;
+    return val.length > 20 ? `${val.slice(0, 10)}...${val.slice(-6)}` : "***";
+  };
+
+  const redactRecordSecrets = (obj: Record<string, any> | undefined): Record<string, any> | undefined => {
+    if (!obj || typeof obj !== "object" || Array.isArray(obj)) return obj;
+    if (secretInputVarNames.size === 0) return obj;
+    let copied: Record<string, any> | null = null;
+    for (const key of Object.keys(obj)) {
+      if (secretInputVarNames.has(key) && obj[key] !== undefined && obj[key] !== "") {
+        if (!copied) copied = { ...obj };
+        copied[key] = "[redacted]";
+      }
+    }
+    return copied || obj;
+  };
 
   const sanitizeContextForStorage = (ctx: Record<string, any>) => {
     const { __vaultRefs, __stepLiteralVars, __triggerOrigin, ...rest } = ctx || {};
-    return rest;
+    const out: Record<string, any> = { ...rest };
+
+    if (secretInputVarNames.size > 0) {
+      if (out.form) out.form = redactRecordSecrets(out.form);
+      if (out.dashboard_form) out.dashboard_form = redactRecordSecrets(out.dashboard_form);
+      if (out.variables) out.variables = redactRecordSecrets(out.variables);
+      for (const secretName of secretInputVarNames) {
+        if (secretName in out && out[secretName] !== undefined && out[secretName] !== "") {
+          out[secretName] = "[redacted]";
+        }
+      }
+    }
+
+    if (oauthStepIds.size > 0 || authOutputVarNames.size > 0) {
+      if (out.access_token) out.access_token = maskTokenForStorage(out.access_token);
+      if (out.token) out.token = maskTokenForStorage(out.token);
+      if (out.auth && typeof out.auth === "object") {
+        const safeAuth: Record<string, any> = { ...out.auth };
+        if (safeAuth.token) safeAuth.token = maskTokenForStorage(safeAuth.token);
+        if (safeAuth.access_token) safeAuth.access_token = maskTokenForStorage(safeAuth.access_token);
+        for (const outVar of authOutputVarNames) {
+          if (safeAuth[outVar]) safeAuth[outVar] = maskTokenForStorage(safeAuth[outVar]);
+        }
+        delete safeAuth.response;
+        out.auth = safeAuth;
+      }
+      if (out.vars && typeof out.vars === "object") {
+        const safeVars: Record<string, any> = { ...out.vars };
+        for (const outVar of authOutputVarNames) {
+          if (safeVars[outVar]) safeVars[outVar] = maskTokenForStorage(safeVars[outVar]);
+        }
+        out.vars = safeVars;
+      }
+      for (const outVar of authOutputVarNames) {
+        if (out[outVar]) out[outVar] = maskTokenForStorage(out[outVar]);
+      }
+      if (out.authSteps && typeof out.authSteps === "object") {
+        const safeAuthSteps: Record<string, any> = {};
+        for (const [k, v] of Object.entries(out.authSteps as Record<string, any>)) {
+          safeAuthSteps[k] = v && typeof v === "object"
+            ? { ...v, token: maskTokenForStorage(v.token), header: v.header ? `${v.prefix || "Bearer "}${maskTokenForStorage(v.token)}` : undefined }
+            : v;
+        }
+        out.authSteps = safeAuthSteps;
+      }
+      if (out.oauth && typeof out.oauth === "object") {
+        const safeOauth: Record<string, any> = {};
+        for (const [k, v] of Object.entries(out.oauth as Record<string, any>)) {
+          safeOauth[k] = v && typeof v === "object"
+            ? {
+                ...(v.token ? { token: maskTokenForStorage(v.token) } : {}),
+                ...(v.access_token ? { access_token: maskTokenForStorage(v.access_token) } : {}),
+              }
+            : v;
+        }
+        out.oauth = safeOauth;
+      }
+      if (out.connections && typeof out.connections === "object") {
+        const safeConns: Record<string, any> = {};
+        for (const [k, v] of Object.entries(out.connections as Record<string, any>)) {
+          safeConns[k] = v && typeof v === "object"
+            ? {
+                ...(v.token ? { token: maskTokenForStorage(v.token) } : {}),
+                ...(v.access_token ? { access_token: maskTokenForStorage(v.access_token) } : {}),
+              }
+            : v;
+        }
+        out.connections = safeConns;
+      }
+      if (out.steps && typeof out.steps === "object") {
+        const safeSteps: Record<string, any> = { ...out.steps };
+        for (const sId of oauthStepIds) {
+          if (safeSteps[sId]?.response) {
+            const resp = safeSteps[sId].response;
+            safeSteps[sId] = {
+              ...safeSteps[sId],
+              response: {
+                ...resp,
+                ...(resp.access_token ? { access_token: maskTokenForStorage(resp.access_token) } : {}),
+                ...(resp.token ? { token: maskTokenForStorage(resp.token) } : {}),
+                raw: undefined,
+              },
+            };
+          }
+        }
+        out.steps = safeSteps;
+      }
+    }
+
+    return out;
   };
 
   const completedStepIdSet = new Set<string>(
@@ -1599,15 +1875,20 @@ async function _runWorkflowBackground(
       );
     }
 
-    // 1c. Prefetch tokens for any step connections (or fallback OAuth connection if a step uses {{ access_token }} / {{ auth.access_token }})
+    // 1c. Prefetch tokens for static step connections (skip oauth_token steps since they run
+    // inside the pipeline with dynamic {{ variable }} overrides, and skip auth_step consumers).
     const executionSteps = sortStepsTopologically(steps || []);
     const stepAuthConnIds = Array.from(
       new Set(
         executionSteps
-          .filter((s: any) => !(s.dryRun && isExternalStepType(s.type)))
+          .filter(
+            (s: any) =>
+              !(s.dryRun && isExternalStepType(s.type)) &&
+              s.type !== "oauth_token" &&
+              s.authType !== "auth_step"
+          )
           .flatMap((s: any) => [
             s.authConnectionId,
-            s.type === "oauth_token" ? s.connectionId : undefined,
             s.authType === "oauth" ? s.connectionId : undefined,
           ])
           .filter((id: any): id is string => typeof id === "string" && id.trim().length > 0)
@@ -1756,7 +2037,9 @@ async function _runWorkflowBackground(
         async (): Promise<"continue" | "abort" | "pause"> => {
           const isStepDryRun = Boolean(step.dryRun && isExternalStepType(step.type));
           let stepAuthHeader: string | undefined;
-          if (!isStepDryRun) {
+          if (step.type === "oauth_token") {
+            stepAuthHeader = undefined;
+          } else if (!isStepDryRun) {
             stepAuthHeader = await getStepAuthHeader(step, db, context, tokenCache, resolveRunConnection);
             if (!stepAuthHeader && authToken) {
               stepAuthHeader = `Bearer ${authToken}`;
@@ -3077,7 +3360,11 @@ async function _runWorkflowBackground(
 
         emitWorkflowEvent(runId, workflow.id || "", "step_complete", {
           stepId: step.id,
-          response: responsePayload,
+          response: {
+            access_token: maskedToken,
+            token_type: responsePayload?.token_type || "Bearer",
+            ...(cleanOutputVar ? { output_var: cleanOutputVar } : {}),
+          },
           latencyMs: finalResult.latencyMs,
           timestamp: new Date().toISOString(),
         });
@@ -3102,24 +3389,41 @@ async function _runWorkflowBackground(
           }
         }
 
-        const tokenUrl = interpolateTemplate(step.tokenUrl || targetConn?.tokenUrl || targetConn?.url || "", context).trim();
+        const resolveAuthField = (stepVal: unknown, connVal: unknown): string => {
+          if (typeof stepVal === "string" && stepVal.trim() !== "") {
+            return interpolateTemplate(stepVal, context);
+          }
+          if (typeof connVal === "string") {
+            return connVal.includes("{{") ? interpolateTemplate(connVal, context) : connVal;
+          }
+          return "";
+        };
+
+        const tokenUrl = resolveAuthField(step.tokenUrl, targetConn?.tokenUrl || targetConn?.url).trim();
         const tokenMethod = step.tokenMethod || targetConn?.tokenMethod || "POST";
         const tokenAuthScheme = step.tokenAuthScheme || targetConn?.tokenAuthScheme || "none";
-        const tokenUsername = interpolateTemplate(step.tokenUsername || targetConn?.tokenUsername || "", context);
-        const tokenPassword = interpolateTemplate(step.tokenPassword || targetConn?.tokenPassword || "", context);
-        const tokenBearerToken = interpolateTemplate(step.tokenBearerToken || targetConn?.tokenBearerToken || "", context);
+        const tokenUsername = resolveAuthField(step.tokenUsername, targetConn?.tokenUsername);
+        const tokenPassword = resolveAuthField(step.tokenPassword, targetConn?.tokenPassword);
+        const tokenBearerToken = resolveAuthField(step.tokenBearerToken, targetConn?.tokenBearerToken);
         const tokenGrantType = step.tokenGrantType || targetConn?.tokenGrantType;
-        const tokenClientId = interpolateTemplate(step.tokenClientId || targetConn?.tokenClientId || "", context);
-        const tokenClientSecret = interpolateTemplate(step.tokenClientSecret || targetConn?.tokenClientSecret || "", context);
-        const tokenScope = interpolateTemplate(step.tokenScope || targetConn?.tokenScope || "", context);
+        const tokenClientId = resolveAuthField(step.tokenClientId, targetConn?.tokenClientId);
+        const tokenClientSecret = resolveAuthField(step.tokenClientSecret, targetConn?.tokenClientSecret);
+        const tokenScope = resolveAuthField(step.tokenScope, targetConn?.tokenScope);
         const tokenContentType = step.tokenContentType || targetConn?.tokenContentType;
-        const tokenBody = step.tokenBody !== undefined
+        const tokenBody = step.tokenBody !== undefined && String(step.tokenBody).trim() !== ""
           ? (typeof step.tokenBody === "string" ? interpolateTemplate(step.tokenBody, context) : JSON.stringify(step.tokenBody))
           : targetConn?.tokenBody;
-        const tokenHeaders = step.tokenHeaders !== undefined
+        const tokenHeaders = step.tokenHeaders !== undefined && String(step.tokenHeaders).trim() !== ""
           ? (typeof step.tokenHeaders === "string" ? interpolateTemplate(step.tokenHeaders, context) : JSON.stringify(step.tokenHeaders))
           : targetConn?.tokenHeaders;
-        const tokenPath = step.tokenPath || targetConn?.tokenPath || "access_token";
+        const tokenPath = (step.tokenPath && step.tokenPath.trim()) || targetConn?.tokenPath || "access_token";
+        const tokenHeaderPrefix =
+          step.tokenHeaderPrefix !== undefined
+            ? step.tokenHeaderPrefix
+            : targetConn?.tokenHeaderPrefix !== undefined
+              ? targetConn.tokenHeaderPrefix
+              : "Bearer ";
+        const cleanOutputVar = sanitizeAuthVarName(step.tokenOutputVar);
         const caId = step.caId ?? targetConn?.caId ?? defaultCaId;
         const acceptInvalidCert = step.acceptInvalidCert ?? targetConn?.acceptInvalidCert ?? (caId === ACCEPT_ALL_CA);
 
@@ -3128,9 +3432,14 @@ async function _runWorkflowBackground(
             url: tokenUrl,
             method: tokenMethod,
             authScheme: tokenAuthScheme,
-            grantType: tokenGrantType || "client_credentials",
+            grantType: tokenGrantType || "password",
+            clientId: tokenClientId || "(empty)",
+            clientSecretProvided: Boolean(tokenClientSecret),
+            username: tokenUsername || "(empty)",
+            passwordProvided: Boolean(tokenPassword),
             scope: tokenScope || "",
             tokenPath,
+            outputVar: cleanOutputVar || "access_token",
           };
           return recordDryRunResult("oauth_token", oauthPreview, {
             protocol: "oauth_token",
@@ -3143,7 +3452,7 @@ async function _runWorkflowBackground(
         let latencyMs = 0;
         try {
           if (!tokenUrl) {
-            throw new Error(`Token Endpoint URL is empty for step ${step.id}`);
+            throw new Error(`Token Endpoint URL is empty for authentication step ${step.id}`);
           }
           const res = await fetchPreRequestToken({
             tokenUrl,
@@ -3177,17 +3486,19 @@ async function _runWorkflowBackground(
         const responsePayload = finalResult.success ? {
           access_token: tokenVal,
           token: tokenVal,
-          token_type: "Bearer",
+          token_type: (finalResult.response && typeof finalResult.response === "object" && finalResult.response.token_type) || "Bearer",
+          ...(cleanOutputVar ? { output_var: cleanOutputVar } : {}),
           raw: finalResult.response,
         } : undefined;
 
         context.steps[step.id] = {
-          request: { url: tokenUrl, method: tokenMethod },
+          request: { url: tokenUrl, method: tokenMethod, grantType: tokenGrantType, outputVar: cleanOutputVar || undefined },
           response: responsePayload,
           error: finalResult.error,
         };
 
         if (finalResult.success && tokenVal) {
+          const authHeader = `${tokenHeaderPrefix}${tokenVal}`;
           context.access_token = tokenVal;
           context.token = tokenVal;
           context.auth = {
@@ -3195,14 +3506,34 @@ async function _runWorkflowBackground(
             token: tokenVal,
             access_token: tokenVal,
             response: finalResult.response,
+            ...(cleanOutputVar ? { [cleanOutputVar]: tokenVal } : {}),
+          };
+          context.authSteps = {
+            ...(context.authSteps || {}),
+            [step.id]: {
+              token: tokenVal,
+              prefix: tokenHeaderPrefix,
+              header: authHeader,
+              ...(cleanOutputVar ? { varName: cleanOutputVar } : {}),
+            },
           };
           runContext.access_token = tokenVal;
           runContext.token = tokenVal;
           runContext.auth = context.auth;
+          runContext.authSteps = context.authSteps;
+
+          if (cleanOutputVar) {
+            context.vars = { ...(context.vars || {}), [cleanOutputVar]: tokenVal };
+            context[cleanOutputVar] = tokenVal;
+            runContext.vars = context.vars;
+            runContext[cleanOutputVar] = tokenVal;
+          }
+
           if (targetConn?.name) {
             const nameSlug = targetConn.name.toLowerCase().replace(/[^a-z0-9_]/g, "_");
             context.oauth = context.oauth || {};
             context.oauth[nameSlug] = { token: tokenVal, access_token: tokenVal, response: finalResult.response };
+            runContext.oauth = context.oauth;
           }
         }
 
@@ -3211,8 +3542,20 @@ async function _runWorkflowBackground(
           stepId: step.id,
           stepType: "oauth_token" as any,
           status: finalResult.success ? "success" : "error",
-          request: { url: tokenUrl, method: tokenMethod },
-          response: finalResult.success ? { access_token: maskedToken, token_type: "Bearer" } : undefined,
+          request: {
+            url: tokenUrl,
+            method: tokenMethod,
+            grantType: tokenGrantType || undefined,
+            username: tokenUsername || undefined,
+            outputVar: cleanOutputVar || undefined,
+          },
+          response: finalResult.success
+            ? {
+                access_token: maskedToken,
+                token_type: "Bearer",
+                ...(cleanOutputVar ? { output_var: cleanOutputVar } : {}),
+              }
+            : undefined,
           error: finalResult.error,
           latencyMs: finalResult.latencyMs,
         });
@@ -3228,7 +3571,11 @@ async function _runWorkflowBackground(
 
         emitWorkflowEvent(runId, workflow.id || "", "step_complete", {
           stepId: step.id,
-          response: responsePayload,
+          response: {
+            access_token: maskedToken,
+            token_type: responsePayload?.token_type || "Bearer",
+            ...(cleanOutputVar ? { output_var: cleanOutputVar } : {}),
+          },
           latencyMs: finalResult.latencyMs,
           timestamp: new Date().toISOString(),
         });

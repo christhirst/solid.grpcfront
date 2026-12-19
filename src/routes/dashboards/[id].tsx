@@ -1527,6 +1527,7 @@ export default function DashboardBuilder() {
                                         <select class="w-full bg-[#0a0a0f] border border-[#2a2a3a] rounded px-1 py-1 text-xs text-white focus:outline-none focus:border-purple-500" value={field.type || "string"}
                                           onChange={(e) => { updateButton(index(),"formConfig", fIdx(), (f: any) => ({ ...f, type: e.currentTarget.value })); }}>
                                           <option value="string">String</option>
+                                          <option value="password">Password (Masked)</option>
                                           <option value="number">Number</option>
                                           <option value="boolean">Boolean</option>
                                           <option value="select">Select</option>

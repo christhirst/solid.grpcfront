@@ -25,6 +25,7 @@ export interface SurveyBuilderEditorProps {
 
 const FIELD_TYPE_OPTIONS: Array<{ value: FormFieldType; label: string }> = [
   { value: "string", label: "Short text" },
+  { value: "password", label: "Password (Masked)" },
   { value: "textarea", label: "Long text" },
   { value: "number", label: "Number" },
   { value: "boolean", label: "Yes / No" },

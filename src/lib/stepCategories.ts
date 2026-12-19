@@ -28,9 +28,10 @@ export type StepCategory = "source" | "transform" | "target";
  */
 export function isOAuthProvider(conn: any): boolean {
   if (!conn) return false;
+  if (conn.type === "oauth") return true;
   if (conn.oauthProvider === true) return true;
   if (conn.oauthProvider === false) return false;
-  return (conn.authType === "oauth" || conn.type === "oauth") && Boolean(conn.tokenUrl);
+  return conn.authType === "oauth" && Boolean(conn.tokenUrl);
 }
 
 const EXTERNAL_STEP_TYPES = new Set([
@@ -108,7 +109,7 @@ export interface StepVariable {
   alias?: string; // Human-friendly alias, e.g. "has_incidents" or "target_table"
   direction: "up" | "down"; // "up" = green (upload/output), "down" = input variable
   isLiteral?: boolean; // When true: excluded from dashboard form requirements, sent literally as {{ name }}
-  type?: "string" | "number" | "boolean" | "select" | "list" | "textarea" | "query" | "any";
+  type?: "string" | "password" | "number" | "boolean" | "select" | "list" | "textarea" | "query" | "any";
   options?: string; // Comma-separated options when type === "select"
   required?: boolean;
   /** Default/test value used when running the workflow directly (overridden by Dashboard form inputs). */
@@ -210,12 +211,36 @@ export interface WorkflowStep {
   yKey?: string;
   chartType?: "bar" | "line";
   columns?: string[];
-  authType?: "none" | "basic" | "bearer" | "oauth";
+  authType?: "none" | "basic" | "bearer" | "oauth" | "auth_step";
   authUsername?: string;
   authPassword?: string;
   bearerToken?: string;
   /** Specific connection to use strictly for authentication / tokens (leaving endpoint URL intact). */
   authConnectionId?: string;
+  /** Step ID of an upstream Authentication (oauth_token) step whose extracted token this step reuses. */
+  authStepId?: string;
+  /** Optional explicit variable name (produced by an Authentication step) whose token this step reuses. */
+  authTokenVar?: string;
+  /** Output variable name where an oauth_token step stores its extracted access token (e.g. "rrm_token"). */
+  tokenOutputVar?: string;
+  /** Authentication step (oauth_token) overridable fields — all support {{ variable }} templates. */
+  tokenUrl?: string;
+  tokenMethod?: string;
+  tokenAuthScheme?: "none" | "basic" | "bearer";
+  tokenGrantType?: "password" | "client_credentials" | "custom";
+  tokenContentType?: "application/x-www-form-urlencoded" | "application/json";
+  tokenClientId?: string;
+  tokenClientSecret?: string;
+  tokenUsername?: string;
+  tokenPassword?: string;
+  tokenBearerToken?: string;
+  tokenScope?: string;
+  tokenBody?: string;
+  tokenHeaders?: string;
+  tokenPath?: string;
+  tokenHeaderName?: string;
+  tokenHeaderPrefix?: string;
+  tokenMetadataKey?: string;
   connectionId?: string;
   connectionMode?: "saved" | "custom";
   // S3 storage step overrides & file selector fields (outputs filenames/URIs only, never binary file content)

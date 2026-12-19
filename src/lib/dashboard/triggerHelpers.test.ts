@@ -108,6 +108,27 @@ describe("buildUpdatedButtons", () => {
     expect(updated[0].formConfig?.[0].value).toBe("test@example.com");
     expect(updated[1]).toEqual(buttons[1]);
   });
+
+  it("never persists password-type field values in lastFormPayload or formConfig.value", () => {
+    const authButtons = [
+      {
+        id: "btn_login",
+        workflowId: "workflow:wf_login",
+        formConfig: [
+          { name: "username", label: "Username", type: "string" as const },
+          { name: "password", label: "Password", type: "password" as const },
+        ],
+      },
+    ];
+    const updated = buildUpdatedButtons(authButtons, "btn_login", {
+      username: "nsuser",
+      password: "TopSecretPassword!1",
+    });
+    expect(updated[0].lastFormPayload).toEqual({ username: "nsuser" });
+    expect(updated[0].formConfig?.[0].value).toBe("nsuser");
+    expect(updated[0].formConfig?.[1].value).toBeUndefined();
+    expect(JSON.stringify(updated)).not.toContain("TopSecretPassword!1");
+  });
 });
 
 describe("allowedWorkflowIds", () => {

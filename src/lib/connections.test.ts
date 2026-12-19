@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import * as grpc from "@grpc/grpc-js";
 import protobuf from "protobufjs";
-import { fetchPreRequestToken, inspectJwtToken, testConnectionAuth } from "./connections";
+import { fetchPreRequestToken, inspectJwtToken, normalizeConnection, testConnectionAuth } from "./connections";
 
 function makeJwt(claims: Record<string, any>): string {
   const header = Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" })).toString("base64url");
@@ -740,5 +740,75 @@ describe("fetchPreRequestToken - RFC 6749 client_secret_basic / post & diagnosti
     });
     expect(tempPwErr.success).toBe(false);
     expect(tempPwErr.error).toContain("temporary=false");
+  });
+});
+
+describe("standalone Auth Connection (type: 'oauth')", () => {
+  test("preserves type='oauth' (and normalizes 'auth' alias) even with empty credentials", () => {
+    const emptyTemplate = normalizeConnection({
+      id: "connection:auth-tpl-1",
+      name: "FerrisKey Login Template",
+      type: "oauth",
+      tokenUrl: "https://auth.example.com/api/realms/master/protocol/openid-connect/token",
+      tokenGrantType: "password",
+      tokenAuthScheme: "basic",
+      tokenClientId: "external-admin-api",
+    });
+    expect(emptyTemplate.type).toBe("oauth");
+    expect((emptyTemplate as any).authType).toBe("oauth");
+    expect(emptyTemplate.oauthProvider).toBe(true);
+    expect((emptyTemplate as any).tokenUsername).toBeUndefined();
+    expect((emptyTemplate as any).tokenPassword).toBeUndefined();
+
+    const aliasNorm = normalizeConnection({
+      id: "connection:auth-alias-1",
+      name: "Alias Auth",
+      type: "auth",
+      tokenUrl: "https://auth.example.com/token",
+    });
+    expect(aliasNorm.type).toBe("oauth");
+    expect(aliasNorm.oauthProvider).toBe(true);
+  });
+
+  test("handles empty-credential template Auth Connections gracefully and authenticates populated ones", async () => {
+    const templateRes = await testConnectionAuth({
+      type: "oauth",
+      name: "Login Template",
+      tokenUrl: "http://127.0.0.1:1/token",
+      tokenGrantType: "password",
+      tokenClientId: "external-admin-api",
+    });
+    expect(templateRes.success).toBe(false);
+    expect(templateRes.warning).toBe(true);
+    expect(templateRes.type).toBe("oauth");
+    expect(templateRes.authDetails?.templateMode).toBe(true);
+    expect(templateRes.error).toContain("{{ variables }}");
+
+    const issuedJwt = makeJwt({
+      iss: "https://auth.example.com/api/realms/master",
+      sub: "u-nsuser",
+      preferred_username: "nsuser",
+      resource_access: { "solid-grpcfront": { roles: ["testns"] } },
+      exp: Math.floor(Date.now() / 1000) + 300,
+    });
+    const baseUrl = await startHttpServer(() =>
+      Response.json({ access_token: issuedJwt, token_type: "Bearer" })
+    );
+
+    const okRes = await testConnectionAuth({
+      type: "oauth",
+      name: "FerrisKey Saved",
+      tokenUrl: `${baseUrl}/token`,
+      tokenGrantType: "password",
+      tokenAuthScheme: "basic",
+      tokenClientId: "external-admin-api",
+      tokenClientSecret: "sec",
+      tokenUsername: "nsuser",
+      tokenPassword: "pw!",
+    });
+    expect(okRes.success).toBe(true);
+    expect(okRes.type).toBe("oauth");
+    expect(okRes.authDetails?.jwt?.preferred_username).toBe("nsuser");
+    expect(okRes.authDetails?.jwt?.client_roles).toEqual({ "solid-grpcfront": ["testns"] });
   });
 });

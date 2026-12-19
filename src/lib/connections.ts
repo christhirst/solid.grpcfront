@@ -55,7 +55,7 @@ export interface ConnectionBase {
 }
 
 export interface HttpConnection extends ConnectionBase, OAuthConfig {
-  type: "http" | "oauth";
+  type: "http";
   url: string;
   method?: string;
   headers?: string;
@@ -68,6 +68,14 @@ export interface HttpConnection extends ConnectionBase, OAuthConfig {
   // Legacy fields for backward compatibility
   authScheme?: "none" | "basic" | "bearer";
   body?: string;
+}
+
+export interface AuthConnection extends ConnectionBase, OAuthConfig {
+  type: "oauth";
+  authType?: "oauth";
+  url?: string;
+  caId?: string;
+  acceptInvalidCert?: boolean;
 }
 
 export interface GrpcConnection extends ConnectionBase, OAuthConfig {
@@ -111,7 +119,7 @@ export interface S3Connection extends ConnectionBase {
   acceptInvalidCert?: boolean;
 }
 
-export type Connection = HttpConnection | GrpcConnection | SurrealDbConnection | S3Connection;
+export type Connection = HttpConnection | AuthConnection | GrpcConnection | SurrealDbConnection | S3Connection;
 
 /**
  * Normalizes connection objects from the database or API requests.
@@ -120,7 +128,7 @@ export function normalizeConnection(raw: any): Connection {
   if (!raw) return raw;
 
   const rawId = raw.id ? raw.id.toString().replace(/[⟨⟩]/g, "") : "";
-  let type: ConnectionType = raw.type;
+  let type: ConnectionType = raw.type === "auth" ? "oauth" : raw.type;
 
   if (!type) {
     if (raw.bucket || raw.accessKeyId) {
@@ -210,9 +218,11 @@ export function normalizeConnection(raw: any): Connection {
   }
 
   const oauthProvider =
-    raw.oauthProvider !== undefined
-      ? Boolean(raw.oauthProvider)
-      : Boolean((authType === "oauth" || type === "oauth") && tokenUrl);
+    type === "oauth"
+      ? true
+      : raw.oauthProvider !== undefined
+        ? Boolean(raw.oauthProvider)
+        : Boolean(authType === "oauth" && tokenUrl);
 
   const rawAuthLevel = String(raw.authLevel || raw.userLevel || "").trim().toLowerCase();
   const normalizedAuthLevel: SurrealAuthLevel | undefined =
@@ -229,8 +239,8 @@ export function normalizeConnection(raw: any): Connection {
   const normalizedObj = {
     ...raw,
     id: rawId,
-    type: type === "oauth" ? "http" : type,
-    authType,
+    type,
+    authType: type === "oauth" ? "oauth" : authType,
     ...(normalizedAuthLevel ? { authLevel: normalizedAuthLevel } : {}),
     oauthProvider,
     oauthVerifiedAt: raw.oauthVerifiedAt || undefined,
@@ -1688,10 +1698,158 @@ export async function testS3Auth(rawConfig: any): Promise<AuthTestResult> {
 }
 
 /**
+ * Test standalone Auth Connection (type: "oauth").
+ * Gracefully identifies template Auth Connections whose credentials were left empty
+ * to be filled via workflow variables / dashboard forms.
+ */
+export async function testOAuthAuth(rawConfig: any): Promise<AuthTestResult> {
+  const { resolveObjectSecrets } = await import("~/lib/openbao");
+  let config: any;
+  try {
+    config = await resolveObjectSecrets(rawConfig);
+  } catch (err: any) {
+    return {
+      success: false,
+      authTest: true,
+      type: "oauth",
+      authType: "oauth",
+      error: err?.message || "Failed to resolve Auth Connection secrets.",
+    };
+  }
+
+  const tokenUrl = (config.tokenUrl || config.url || "").trim();
+  if (!tokenUrl) {
+    return {
+      success: false,
+      authTest: true,
+      type: "oauth",
+      authType: "oauth",
+      error: "Token Endpoint URL is required to test this Auth Connection.",
+    };
+  }
+
+  const grantType = config.tokenGrantType || "password";
+  const bodyStr = typeof config.tokenBody === "string" ? config.tokenBody.trim() : "";
+  const bodyParams =
+    bodyStr && !bodyStr.startsWith("{") && bodyStr.includes("=")
+      ? new URLSearchParams(bodyStr)
+      : null;
+  const effUser = (config.tokenUsername || bodyParams?.get("username") || "").trim();
+  const effPass = (config.tokenPassword || bodyParams?.get("password") || "").trim();
+  const effClientId = (config.tokenClientId || bodyParams?.get("client_id") || "").trim();
+  const effClientSecret = (config.tokenClientSecret || bodyParams?.get("client_secret") || "").trim();
+
+  if (
+    config.tokenContentType !== "application/json" &&
+    grantType === "password" &&
+    (!effUser || !effPass)
+  ) {
+    const missing = [!effUser ? "username" : null, !effPass ? "password" : null].filter(Boolean).join(" and ");
+    return {
+      success: false,
+      warning: true,
+      authTest: true,
+      type: "oauth",
+      authType: "oauth",
+      authDetails: {
+        method: "Auth Connection (Template Mode)",
+        tokenUrl,
+        grantType,
+        ...(effClientId ? { clientId: effClientId } : {}),
+        templateMode: true,
+      },
+      error: `Missing ${missing} on this Auth Connection. If you intentionally left credentials empty as a reusable login template, fill them with {{ variables }} in a Workflow Authentication step (or enter test credentials above to verify login now).`,
+    };
+  }
+
+  if (
+    config.tokenContentType !== "application/json" &&
+    grantType === "client_credentials" &&
+    (!effClientId || !effClientSecret)
+  ) {
+    const missing = [!effClientId ? "client_id" : null, !effClientSecret ? "client_secret" : null]
+      .filter(Boolean)
+      .join(" and ");
+    return {
+      success: false,
+      warning: true,
+      authTest: true,
+      type: "oauth",
+      authType: "oauth",
+      authDetails: {
+        method: "Auth Connection (Template Mode)",
+        tokenUrl,
+        grantType,
+        ...(effClientId ? { clientId: effClientId } : {}),
+        templateMode: true,
+      },
+      error: `Missing ${missing} on this Auth Connection. If you intentionally left credentials empty as a reusable template, fill them with {{ variables }} in a Workflow Authentication step.`,
+    };
+  }
+
+  const tokenResult = await fetchPreRequestToken({
+    tokenUrl,
+    tokenMethod: config.tokenMethod || "POST",
+    tokenAuthScheme: config.tokenAuthScheme || "none",
+    tokenUsername: config.tokenUsername,
+    tokenPassword: config.tokenPassword,
+    tokenBearerToken: config.tokenBearerToken,
+    tokenGrantType: config.tokenGrantType,
+    tokenClientId: config.tokenClientId,
+    tokenClientSecret: config.tokenClientSecret,
+    tokenScope: config.tokenScope,
+    tokenContentType: config.tokenContentType,
+    tokenBody: config.tokenBody,
+    tokenHeaders: config.tokenHeaders,
+    tokenPath: config.tokenPath || "access_token",
+    caId: config.caId,
+    acceptInvalidCert: config.acceptInvalidCert,
+  });
+
+  if (!tokenResult.success) {
+    return {
+      success: false,
+      authTest: true,
+      type: "oauth",
+      authType: "oauth",
+      latencyMs: tokenResult.latencyMs,
+      tokenResult,
+      response: tokenResult.response,
+      error: tokenResult.error || "OAuth token retrieval failed.",
+    };
+  }
+
+  const jwt = tokenResult.token ? inspectJwtToken(tokenResult.token) : null;
+  return {
+    success: true,
+    authTest: true,
+    type: "oauth",
+    authType: "oauth",
+    latencyMs: tokenResult.latencyMs,
+    token: tokenResult.token,
+    tokenResult,
+    authDetails: {
+      method: "Auth Connection (OAuth2 / OIDC)",
+      tokenUrl,
+      headerName: config.tokenHeaderName || "Authorization",
+      headerPrefix: config.tokenHeaderPrefix !== undefined ? config.tokenHeaderPrefix : "Bearer ",
+      metadataKey: config.tokenMetadataKey || "authorization",
+      tokenPath: config.tokenPath || "access_token",
+      ...(jwt ? { jwt } : {}),
+    },
+    response: tokenResult.response,
+    message: `Auth Connection login succeeded (${tokenResult.latencyMs ?? 0}ms). Access token retrieved from ${tokenUrl}.`,
+  };
+}
+
+/**
  * Dispatcher for testing authentication across all connection protocols.
  */
 export async function testConnectionAuth(rawConfig: any): Promise<AuthTestResult> {
   const normalized = normalizeConnection(rawConfig);
+  if (normalized.type === "oauth") {
+    return testOAuthAuth(normalized);
+  }
   if (normalized.type === "grpc") {
     return testGrpcAuth(normalized);
   }

@@ -7,6 +7,7 @@ import {
   testGrpcConnection,
   testSurrealDbConnection,
   testS3Connection,
+  testOAuthAuth,
 } from "~/lib/connections";
 import { getEffectiveAccessContext } from "~/lib/auth";
 import { canAccessResource } from "~/lib/groupAuth";
@@ -50,7 +51,9 @@ export async function POST(event: APIEvent) {
     const normalized = normalizeConnection(config);
     let result: any;
 
-    if (normalized.type === "grpc") {
+    if (normalized.type === "oauth") {
+      result = await testOAuthAuth(normalized);
+    } else if (normalized.type === "grpc") {
       result = await testGrpcConnection(normalized);
     } else if (normalized.type === "surrealdb") {
       result = await testSurrealDbConnection(normalized);
@@ -61,7 +64,11 @@ export async function POST(event: APIEvent) {
       result = await testHttpConnection(normalized);
     }
 
-    if (result.success && body.connectionId && (normalized.authType === "oauth" || normalized.oauthProvider)) {
+    if (
+      result.success &&
+      body.connectionId &&
+      (normalized.type === "oauth" || (normalized as any).authType === "oauth" || normalized.oauthProvider)
+    ) {
       try {
         const db = await getDb();
         const rawId = String(body.connectionId);

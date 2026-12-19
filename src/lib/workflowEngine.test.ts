@@ -13,10 +13,14 @@ import {
   type WorkflowStep,
 } from "./workflowEngine";
 
-function createMockDb(initialWorkflows: Record<string, any> = {}) {
+function createMockDb(
+  initialWorkflows: Record<string, any> = {},
+  initialConnections: Record<string, any> = {}
+) {
   const queries: Array<{ sql: string; vars?: Record<string, any> }> = [];
   const runs = new Map<string, any>();
   const workflows = new Map<string, any>(Object.entries(initialWorkflows));
+  const connections = new Map<string, any>(Object.entries(initialConnections));
   const normalizeKey = (raw: any): string => {
     const str = typeof raw === "object" && raw !== null ? String(raw) : String(raw || "");
     const stripped = str.includes(":") ? str.split(":").slice(1).join(":") : str;
@@ -53,6 +57,10 @@ function createMockDb(initialWorkflows: Record<string, any> = {}) {
       if (str.startsWith("workflow_run:") || (!str.startsWith("workflow:") && runs.has(key))) {
         const rec = runs.get(key);
         return rec ? structuredClone(rec) : null;
+      }
+      if (str.startsWith("connection:") || connections.has(key)) {
+        const conn = connections.get(key);
+        return conn ? structuredClone(conn) : null;
       }
       if (str.startsWith("workflow:") || workflows.has(key)) {
         const wf = workflows.get(key);
@@ -2043,5 +2051,128 @@ describe("Fork & Join parallel execution, Windmill skip_failure, and Timer step"
 
     const afterLog = run.logs.find((l: any) => l.stepId === "after_wait");
     expect(afterLog.request).toEqual({ space_id: "temp_space" });
+  });
+});
+
+describe("Auth Connection + Authentication step (one login → many steps & secret redaction)", () => {
+  it("logs in once using an empty-credential Auth Connection + dashboard form vars, reuses token across multiple downstream steps, and redacts persisted secrets", async () => {
+    const originalFetch = globalThis.fetch;
+    const issuedToken = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJuc3VzZXIiLCJ0b2tlbiI6ImxpdmUifQ.signature1234567890";
+    let tokenEndpointCalls = 0;
+    let capturedTokenAuth = "";
+    let capturedTokenBody = "";
+    const downstreamAuthHeaders: Record<string, string | null> = {};
+
+    try {
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const hdrs = new Headers(init?.headers || {});
+        if (url === "http://idp.local/realms/master/protocol/openid-connect/token") {
+          tokenEndpointCalls++;
+          capturedTokenAuth = hdrs.get("authorization") || "";
+          capturedTokenBody = String(init?.body || "");
+          return Response.json({ access_token: issuedToken, token_type: "Bearer" });
+        }
+        if (url === "http://api.local/step-a" || url === "http://api.local/step-b") {
+          downstreamAuthHeaders[url] = hdrs.get("authorization");
+          return Response.json({ ok: true, endpoint: url });
+        }
+        return new Response("Not Found", { status: 404 });
+      }) as typeof fetch;
+
+      // Saved Auth Connection: has endpoint + client creds, but leaves username & password EMPTY
+      const authConn = {
+        id: "connection:auth-ferriskey",
+        name: "FerrisKey Auth",
+        type: "oauth",
+        authType: "oauth",
+        oauthProvider: true,
+        tokenUrl: "http://idp.local/realms/master/protocol/openid-connect/token",
+        tokenMethod: "POST",
+        tokenAuthScheme: "basic",
+        tokenContentType: "application/x-www-form-urlencoded",
+        tokenGrantType: "password",
+        tokenClientId: "external-admin-api",
+        tokenClientSecret: "client-secret-xyz",
+        tokenScope: "openid",
+        tokenPath: "access_token",
+        tokenHeaderPrefix: "Bearer ",
+      };
+
+      // Note: intentionally place step_use_auth_step BEFORE step_login to verify automatic topological ordering!
+      const wf: WorkflowDefinition = {
+        id: "workflow:one-login-many-steps",
+        name: "One Login Many Steps",
+        direction: "read",
+        protoContent: "",
+        serverAddress: "",
+        useTls: false,
+        steps: [
+          {
+            id: "step_use_auth_step",
+            type: "rest",
+            restMethod: "GET",
+            restUrl: "http://api.local/step-a",
+            authType: "auth_step",
+            authStepId: "step_login",
+            authTokenVar: "rrm_token",
+          },
+          {
+            id: "step_login",
+            type: "oauth_token",
+            authConnectionId: "connection:auth-ferriskey",
+            tokenUsername: "{{ login_user }}",
+            tokenPassword: "{{ login_pass }}",
+            tokenOutputVar: "rrm_token",
+          },
+          {
+            id: "step_use_bearer_var",
+            type: "rest",
+            restMethod: "POST",
+            restUrl: "http://api.local/step-b",
+            authType: "bearer",
+            bearerToken: "{{ rrm_token }}",
+            requestBodyTemplate: '{"actor": "{{ login_user }}"}',
+          },
+        ],
+      };
+
+      const db = createMockDb(
+        { "one-login-many-steps": wf },
+        { "auth-ferriskey": authConn }
+      );
+
+      await runWorkflowBackground(
+        wf,
+        "workflow_run:run-one-login",
+        { form: { login_user: "nsuser", login_pass: "EndUserSecret!9" }, login_user: "nsuser", login_pass: "EndUserSecret!9" },
+        db
+      );
+
+      const run = db.runs.get("run-one-login");
+      expect(run.status).toBe("completed");
+      // Exactly ONE login call to the IdP (no premature prefetch!)
+      expect(tokenEndpointCalls).toBe(1);
+      expect(capturedTokenAuth).toBe(
+        `Basic ${Buffer.from("external-admin-api:client-secret-xyz").toString("base64")}`
+      );
+      const tokenParams = new URLSearchParams(capturedTokenBody);
+      expect(tokenParams.get("grant_type")).toBe("password");
+      expect(tokenParams.get("username")).toBe("nsuser");
+      expect(tokenParams.get("password")).toBe("EndUserSecret!9");
+
+      // Both downstream steps received the exact single extracted Bearer token
+      expect(downstreamAuthHeaders["http://api.local/step-a"]).toBe(`Bearer ${issuedToken}`);
+      expect(downstreamAuthHeaders["http://api.local/step-b"]).toBe(`Bearer ${issuedToken}`);
+
+      // Persisted workflow_run context & logs MUST redact end-user password & mask raw token
+      const serializedRun = JSON.stringify(run);
+      expect(serializedRun).not.toContain("EndUserSecret!9");
+      expect(serializedRun).not.toContain(issuedToken);
+      expect(run.context.form.login_pass).toBe("[redacted]");
+      expect(run.context.form.login_user).toBe("nsuser");
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 });

@@ -606,12 +606,18 @@ export function summarizeStepForNode(
         : "Saved / workflow host";
     if (step.direction === "write") pills.push("📤 Write");
     else if (step.direction === "read") pills.push("📥 Read");
+    if (step.authType === "auth_step") {
+      pills.push(`🔐 ${step.authTokenVar || step.authStepId || "auth"}`);
+    }
     return { headline: truncateText(headline, 32), subtitle, pills };
   }
 
   if (type === "rest" || type === "rest_stream") {
     const method = (step.restMethod || (step.direction === "write" ? "POST" : "GET")).toUpperCase();
     pills.push(method);
+    if (step.authType === "auth_step") {
+      pills.push(`🔐 ${step.authTokenVar || step.authStepId || "auth"}`);
+    }
     const headline = step.restUrl ? truncateText(step.restUrl, 30) : "Unconfigured HTTP URL";
     const subtitle = connectionName
       ? `Conn: ${truncateText(connectionName, 26)}`
@@ -659,10 +665,15 @@ export function summarizeStepForNode(
   }
 
   if (type === "oauth_token") {
+    const outVar = typeof step.tokenOutputVar === "string" && step.tokenOutputVar.trim()
+      ? step.tokenOutputVar.trim()
+      : "auth_token";
+    const authPills = [`→ {{ ${outVar} }}`];
+    if (step.tokenGrantType) authPills.push(step.tokenGrantType);
     return {
-      headline: connectionName ? truncateText(connectionName, 30) : "OAuth2 Token",
-      subtitle: "Fetches access token",
-      pills: ["OAuth2"],
+      headline: connectionName ? truncateText(connectionName, 28) : "Authentication / Login",
+      subtitle: `Extracts token → ${outVar}`,
+      pills: authPills,
     };
   }
 

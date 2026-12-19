@@ -395,6 +395,7 @@ const FORM_FIELD_TYPES = new Set([
   "date",
   "list",
   "textarea",
+  "password",
 ]);
 
 function normalizeFieldType(rawType?: string): string {

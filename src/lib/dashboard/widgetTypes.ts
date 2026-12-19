@@ -76,6 +76,7 @@ export interface ConditionRule {
 
 export type FormFieldType =
   | "string"
+  | "password"
   | "number"
   | "boolean"
   | "select"

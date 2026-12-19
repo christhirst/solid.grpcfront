@@ -63,6 +63,7 @@ export function parseBracketTokens(text?: string): StepVariable[] {
     const isStepRef =
       raw.startsWith("steps.") ||
       raw.startsWith("auth.") ||
+      raw.startsWith("vars.") ||
       raw.startsWith("oauth.") ||
       raw.startsWith("oauth_token.") ||
       raw.startsWith("connections.") ||
@@ -224,7 +225,32 @@ export function detectStepVariables(step: any): StepVariable[] {
     step.approvalTitle,
     step.approvalMessage,
     typeof step.timerDuration === "string" ? step.timerDuration : undefined,
+    step.tokenUrl,
+    step.tokenUsername,
+    step.tokenPassword,
+    step.tokenClientId,
+    step.tokenClientSecret,
+    step.tokenScope,
+    typeof step.tokenBody === "string" ? step.tokenBody : undefined,
+    typeof step.tokenHeaders === "string" ? step.tokenHeaders : undefined,
+    step.bearerToken,
+    step.authUsername,
+    step.authPassword,
   ].filter(Boolean) as string[];
+
+  const secretTemplateFields = [
+    step.tokenPassword,
+    step.tokenClientSecret,
+    step.authPassword,
+  ].filter((t): t is string => typeof t === "string" && t.includes("{{"));
+  const inferredPasswordTokens = new Set<string>();
+  for (const sText of secretTemplateFields) {
+    for (const tok of parseBracketTokens(sText)) {
+      if (tok.direction === "down") {
+        inferredPasswordTokens.add(tok.name);
+      }
+    }
+  }
 
   const detectedTokens: StepVariable[] = [];
   const seen = new Set<string>();
@@ -235,15 +261,20 @@ export function detectStepVariables(step: any): StepVariable[] {
       if (!seen.has(tok.name)) {
         seen.add(tok.name);
         const existing = existingMap.get(tok.name);
+        const inferredType =
+          tok.direction === "down" && inferredPasswordTokens.has(tok.name)
+            ? "password"
+            : tok.type;
         if (existing) {
           detectedTokens.push({
             ...tok,
             ...existing,
+            type: existing.type || inferredType,
             name: tok.name, // ensure name is preserved
             isLiteral: existing.isLiteral !== undefined ? existing.isLiteral : tok.isLiteral,
           });
         } else {
-          detectedTokens.push(tok);
+          detectedTokens.push({ ...tok, type: inferredType });
         }
       }
     }
@@ -332,15 +363,27 @@ export function collectWorkflowDownstreamVariables(workflow: any): WorkflowDowns
   if (!workflow) return [];
 
   const customLoopVars = new Set<string>();
+  const producedAuthVars = new Set<string>();
   for (const step of workflow.steps || []) {
     if (step?.type === "loop") {
       const v = typeof step.loopItemVar === "string" ? step.loopItemVar.trim() : "";
       if (v) customLoopVars.add(v);
     }
+    if (step?.type === "oauth_token") {
+      const rawOut = typeof step.tokenOutputVar === "string" ? step.tokenOutputVar.trim() : "";
+      const cleanOut = rawOut
+        .replace(/^\{\{\s*|\s*\}\}$/g, "")
+        .replace(/^(vars|auth)\./, "")
+        .replace(/[^a-zA-Z0-9_]/g, "");
+      if (cleanOut) producedAuthVars.add(cleanOut);
+    }
   }
 
   const isCustomLoopToken = (cleanName: string) =>
     Array.from(customLoopVars).some((lv) => cleanName === lv || cleanName.startsWith(`${lv}.`));
+  const isProducedAuthVar = (cleanName: string) =>
+    producedAuthVars.has(cleanName) ||
+    Array.from(producedAuthVars).some((av) => cleanName.startsWith(`${av}.`));
 
   const mergedByName = new Map<string, StepVariable>();
   const usedInStepsByName = new Map<string, Array<{ stepId: string; stepName: string }>>();
@@ -348,7 +391,7 @@ export function collectWorkflowDownstreamVariables(workflow: any): WorkflowDowns
   const order: string[] = [];
 
   const ensureEntry = (cleanName: string, incoming: StepVariable, fromWorkflow: boolean) => {
-    if (!cleanName || isCustomLoopToken(cleanName)) return;
+    if (!cleanName || isCustomLoopToken(cleanName) || isProducedAuthVar(cleanName)) return;
     if (!mergedByName.has(cleanName)) {
       order.push(cleanName);
       mergedByName.set(cleanName, { ...incoming, name: cleanName, direction: "down" });
@@ -552,6 +595,7 @@ export interface VariableConfigStatus {
 
 const VALID_FORM_FIELD_TYPES = new Set<FormField["type"]>([
   "string",
+  "password",
   "number",
   "boolean",
   "select",

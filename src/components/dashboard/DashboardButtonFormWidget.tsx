@@ -84,6 +84,34 @@ function FormFieldInput(props: {
         />
       }
     >
+      <Match when={props.field.type === "password"}>
+        {(() => {
+          const [revealed, setRevealed] = createSignal(false);
+          return (
+            <div class="relative flex items-center">
+              <input
+                type={revealed() ? "text" : "password"}
+                required={props.field.required}
+                autocomplete="current-password"
+                class={`w-full rounded-lg border bg-[#1e1e2e] p-2.5 pr-10 text-sm text-white focus:outline-none focus:ring-1 transition-all ${inputBorderClass()}`}
+                value={String(props.value ?? "")}
+                onInput={(e) => props.onChange(e.currentTarget.value)}
+                onBlur={() => props.onBlur?.()}
+                placeholder={`Enter ${props.field.label}...`}
+              />
+              <button
+                type="button"
+                onClick={() => setRevealed(!revealed())}
+                class="absolute right-2.5 text-xs text-[#8b8b9e] hover:text-white px-1 py-0.5 rounded transition-colors"
+                title={revealed() ? "Hide password" : "Show password"}
+                aria-label={revealed() ? "Hide password" : "Show password"}
+              >
+                {revealed() ? "🙈" : "👁️"}
+              </button>
+            </div>
+          );
+        })()}
+      </Match>
       <Match when={props.field.type === "boolean"}>
         <label class="flex items-center gap-3 cursor-pointer py-1.5">
           <input

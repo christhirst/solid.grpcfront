@@ -25,6 +25,7 @@ export interface DashboardButton {
   conditionWorkflowId?: string;
   conditionRules?: Array<{ action?: string; targetValue?: string; elseAction?: string; elseTargetValue?: string }>;
   chartSeries?: Array<{ workflowId?: string }>;
+  lastFormPayload?: Record<string, unknown>;
   formConfig?: Array<{
     name: string;
     label?: string;
@@ -120,7 +121,7 @@ export function mergeFormPayload(
   return merged;
 }
 
-/** Build the updated button list after a trigger, persisting submitted form values. */
+/** Build the updated button list after a trigger, persisting non-secret submitted form values. */
 export function buildUpdatedButtons(
   buttons: DashboardButton[],
   buttonId: string,
@@ -128,13 +129,26 @@ export function buildUpdatedButtons(
 ): DashboardButton[] {
   return buttons.map((candidate) => {
     if (candidate.id !== buttonId) return candidate;
+    const passwordFieldNames = new Set(
+      (Array.isArray(candidate.formConfig) ? candidate.formConfig : [])
+        .filter((f) => f?.type === "password" && f.name)
+        .map((f) => f.name)
+    );
+    const safePayload: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(formPayload || {})) {
+      if (!passwordFieldNames.has(k)) {
+        safePayload[k] = v;
+      }
+    }
     return {
       ...candidate,
-      lastFormPayload: formPayload,
+      lastFormPayload: safePayload,
       formConfig: Array.isArray(candidate.formConfig)
         ? candidate.formConfig.map((field) =>
-            field.name && Object.prototype.hasOwnProperty.call(formPayload, field.name)
-              ? { ...field, value: formPayload[field.name] }
+            field.name &&
+            field.type !== "password" &&
+            Object.prototype.hasOwnProperty.call(safePayload, field.name)
+              ? { ...field, value: safePayload[field.name] }
               : field
           )
         : candidate.formConfig,

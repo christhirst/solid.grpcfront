@@ -108,7 +108,7 @@ export default function Connections() {
   });
 
   // Filters & Search
-  const [activeTab, setActiveTab] = createSignal<"all" | "http" | "grpc" | "surrealdb" | "s3">("all");
+  const [activeTab, setActiveTab] = createSignal<"all" | "oauth" | "http" | "grpc" | "surrealdb" | "s3">("all");
   const [searchQuery, setSearchQuery] = createSignal("");
 
   // Form / Editor state
@@ -236,12 +236,12 @@ export default function Connections() {
 
     return list.filter((conn: any) => {
       const type = conn.type || (conn.bucket ? "s3" : conn.serverAddress ? "grpc" : (conn.namespace || conn.database ? "surrealdb" : "http"));
-      const matchesTab = tab === "all" || type === tab || (tab === "http" && type === "oauth");
+      const matchesTab = tab === "all" || type === tab;
       if (!matchesTab) return false;
 
       if (!q) return true;
       const matchName = conn.name?.toLowerCase().includes(q);
-      const matchUrl = conn.url?.toLowerCase().includes(q) || conn.endpoint?.toLowerCase().includes(q);
+      const matchUrl = conn.url?.toLowerCase().includes(q) || conn.endpoint?.toLowerCase().includes(q) || conn.tokenUrl?.toLowerCase().includes(q);
       const matchAddr = conn.serverAddress?.toLowerCase().includes(q);
       const matchDb = conn.database?.toLowerCase().includes(q) || conn.namespace?.toLowerCase().includes(q);
       const matchBucket = conn.bucket?.toLowerCase().includes(q);
@@ -251,6 +251,7 @@ export default function Connections() {
 
   const connectionCounts = createMemo(() => {
     const list = connections() || [];
+    let oauthCount = 0;
     let httpCount = 0;
     let grpcCount = 0;
     let surrealCount = 0;
@@ -258,13 +259,14 @@ export default function Connections() {
 
     for (const c of list) {
       const type = c.type || (c.bucket ? "s3" : c.serverAddress ? "grpc" : (c.namespace || c.database ? "surrealdb" : "http"));
-      if (type === "grpc") grpcCount++;
+      if (type === "oauth") oauthCount++;
+      else if (type === "grpc") grpcCount++;
       else if (type === "surrealdb") surrealCount++;
       else if (type === "s3") s3Count++;
       else httpCount++;
     }
 
-    return { all: list.length, http: httpCount, grpc: grpcCount, surrealdb: surrealCount, s3: s3Count };
+    return { all: list.length, oauth: oauthCount, http: httpCount, grpc: grpcCount, surrealdb: surrealCount, s3: s3Count };
   });
 
   const resetForm = () => {
@@ -400,7 +402,26 @@ export default function Connections() {
     resetForm();
     setConnType(type);
 
-    if (type === "http") {
+    if (type === "oauth") {
+      setName("New Auth Connection");
+      setAuthType("oauth");
+      setOauthProvider(true);
+      setTokenMethod("POST");
+      setTokenContentType("application/x-www-form-urlencoded");
+      setTokenGrantType("password");
+      setTokenAuthScheme("basic");
+      setTokenClientId("");
+      setTokenClientSecret("");
+      setTokenUsername("");
+      setTokenPassword("");
+      setTokenScope("openid");
+      setTokenBody("grant_type=password&scope=openid");
+      setTokenHeaders(JSON.stringify({ "Content-Type": "application/x-www-form-urlencoded" }, null, 2));
+      setTokenPath("access_token");
+      setTokenHeaderName("Authorization");
+      setTokenHeaderPrefix("Bearer ");
+      setTokenMetadataKey("authorization");
+    } else if (type === "http") {
       setName("New HTTP Connection");
       setUrl("https://api.example.com");
       setMethod("GET");
@@ -533,9 +554,34 @@ export default function Connections() {
       secretStorage: secretStorage(),
     };
 
-    const isFormOAuth = authType() === "oauth" && tokenContentType() === "application/x-www-form-urlencoded";
+    const isFormOAuth = (type === "oauth" || authType() === "oauth") && tokenContentType() === "application/x-www-form-urlencoded";
 
-    if (type === "http") {
+    if (type === "oauth") {
+      return {
+        ...base,
+        authType: "oauth" as const,
+        oauthProvider: true,
+        caId: caId() || undefined,
+        acceptInvalidCert: caId() === "accept_all" || acceptInvalidCert() || undefined,
+        tokenUrl: tokenUrl().trim(),
+        tokenMethod: tokenMethod(),
+        tokenAuthScheme: tokenAuthScheme(),
+        tokenUsername: tokenUsername().trim() || undefined,
+        tokenPassword: tokenPassword() || undefined,
+        tokenBearerToken: tokenAuthScheme() === "bearer" ? (tokenBearerToken() || undefined) : undefined,
+        tokenContentType: tokenContentType(),
+        tokenGrantType: isFormOAuth ? tokenGrantType() : undefined,
+        tokenClientId: isFormOAuth ? (tokenClientId().trim() || undefined) : undefined,
+        tokenClientSecret: isFormOAuth && tokenClientSecret() ? tokenClientSecret() : undefined,
+        tokenScope: isFormOAuth && tokenScope().trim() ? tokenScope().trim() : undefined,
+        tokenBody: tokenBody(),
+        tokenHeaders: tokenHeaders(),
+        tokenPath: tokenPath() || "access_token",
+        tokenHeaderName: tokenHeaderName() || "Authorization",
+        tokenHeaderPrefix: tokenHeaderPrefix(),
+        tokenMetadataKey: tokenMetadataKey() || "authorization",
+      };
+    } else if (type === "http") {
       return {
         ...base,
         url: url().trim() || (authType() === "oauth" ? tokenUrl().trim() : ""),
@@ -874,6 +920,11 @@ export default function Connections() {
       return;
     }
 
+    if (connType() === "oauth" && !tokenUrl().trim()) {
+      alert("Token Endpoint URL is required for an Auth Connection.");
+      return;
+    }
+
     if (connType() === "http" && !url().trim() && !(authType() === "oauth" && tokenUrl().trim())) {
       alert("URL (or Token Endpoint URL when using Pre-request OAuth) is required for HTTP connection.");
       return;
@@ -1172,7 +1223,7 @@ export default function Connections() {
       <div class="mb-8 flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
         <div>
           <h1 class="text-5xl font-extrabold tracking-tight text-white mb-2">Connections</h1>
-          <p class="text-[15px] text-[#8b8b9e]">Manage HTTP, gRPC, SurrealDB, and S3 storage connections</p>
+          <p class="text-[15px] text-[#8b8b9e]">Manage Auth (OAuth/OIDC), HTTP, gRPC, SurrealDB, and S3 storage connections</p>
         </div>
 
         <Show when={!isEditing()}>
@@ -1223,6 +1274,14 @@ export default function Connections() {
               </Show>
             </button>
             <button
+              onClick={() => startNew("oauth")}
+              class="rounded-xl border border-rose-500/35 bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 font-semibold px-4 py-2.5 text-sm flex items-center gap-2 transition-all shadow-lg shadow-rose-500/5 hover:-translate-y-0.5"
+              title="Create a dedicated Auth / OAuth2 connection (saved credentials or empty login template for workflows)"
+            >
+              <span>🔐</span>
+              + Auth
+            </button>
+            <button
               onClick={() => startNew("http")}
               class="rounded-xl border border-blue-500/30 bg-blue-500/10 hover:bg-blue-500/20 text-blue-400 font-semibold px-4 py-2.5 text-sm flex items-center gap-2 transition-all shadow-lg shadow-blue-500/5 hover:-translate-y-0.5"
             >
@@ -1267,6 +1326,18 @@ export default function Connections() {
               All
               <span class={`px-1.5 py-0.2 text-[10px] rounded-full ${activeTab() === "all" ? "bg-white/20 text-white" : "bg-[#1e1e2e] text-[#8b8b9e]"}`}>
                 {connectionCounts().all}
+              </span>
+            </button>
+            <button
+              onClick={() => setActiveTab("oauth")}
+              class={`px-4 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-2 ${
+                activeTab() === "oauth" ? "bg-rose-600 text-white shadow-lg shadow-rose-500/20" : "text-[#8b8b9e] hover:text-white"
+              }`}
+            >
+              <span>🔐</span>
+              Auth
+              <span class={`px-1.5 py-0.2 text-[10px] rounded-full ${activeTab() === "oauth" ? "bg-white/20 text-white" : "bg-[#1e1e2e] text-[#8b8b9e]"}`}>
+                {connectionCounts().oauth}
               </span>
             </button>
             <button
@@ -1361,6 +1432,7 @@ export default function Connections() {
                       {searchQuery() ? `No connections match "${searchQuery()}".` : "Configure HTTP, gRPC, SurrealDB, or S3 storage connections to use across workflows."}
                     </p>
                     <div class="flex flex-wrap items-center justify-center gap-3">
+                      <button onClick={() => startNew("oauth")} class="btn-primary bg-rose-600 hover:bg-rose-700">Add Auth</button>
                       <button onClick={() => startNew("http")} class="btn-primary">Add HTTP</button>
                       <button onClick={() => startNew("grpc")} class="btn-secondary">Add gRPC</button>
                       <button onClick={() => startNew("surrealdb")} class="btn-secondary">Add SurrealDB</button>
@@ -1390,7 +1462,14 @@ export default function Connections() {
                           {/* Card Header: Type Badge + Actions */}
                           <div class="flex items-start justify-between mb-3">
                             <div class="flex items-center gap-2">
-                              <Show when={type === "http" || type === "oauth"}>
+                              <Show when={type === "oauth"}>
+                                <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-rose-500/15 text-rose-300 ring-1 ring-rose-500/30">
+                                  <span class="text-sm">🔐</span>
+                                </div>
+                                <span class="text-[10px] font-bold px-2 py-0.5 rounded uppercase tracking-wider bg-rose-500/15 text-rose-300 border border-rose-500/30">Auth / OAuth</span>
+                              </Show>
+
+                              <Show when={type === "http"}>
                                 <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-500/10 text-blue-400 ring-1 ring-blue-500/20">
                                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><line x1="2" y1="12" x2="22" y2="12"></line><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path></svg>
                                 </div>
@@ -1487,7 +1566,41 @@ export default function Connections() {
                             </div>
                           </Show>
                           
-                          <Show when={type === "http" || type === "oauth"}>
+                          <Show when={type === "oauth"}>
+                            <p class="text-xs font-mono text-[#8b8b9e] break-all line-clamp-1 mb-2">{conn.tokenUrl || conn.url || "(No token endpoint)"}</p>
+                            <div class="flex items-center gap-1.5 flex-wrap">
+                              <span class="text-[9px] font-bold px-1.5 py-0.5 bg-rose-500/15 text-rose-300 rounded border border-rose-500/30 font-mono">
+                                {conn.tokenGrantType || "oauth2"}
+                              </span>
+                              <Show when={conn.tokenClientId}>
+                                <span class="text-[9px] font-mono px-1.5 py-0.5 bg-[#1e1e2e] text-[#c4c4d4] rounded border border-[#2a2a3a]">
+                                  client: {conn.tokenClientId}
+                                </span>
+                              </Show>
+                              <Show
+                                when={Boolean(conn.tokenUsername && conn.tokenPassword) || conn.tokenGrantType === "client_credentials"}
+                                fallback={
+                                  <span
+                                    class="text-[9px] font-semibold px-1.5 py-0.5 bg-indigo-500/15 text-indigo-300 rounded border border-indigo-500/30"
+                                    title="Credentials are left empty — fill via {{ variables }} in Workflow Authentication steps or Dashboard forms"
+                                  >
+                                    🧩 Workflow Template (Vars)
+                                  </span>
+                                }
+                              >
+                                <span class="text-[9px] font-medium px-1.5 py-0.5 bg-emerald-500/10 text-emerald-300 rounded border border-emerald-500/20">
+                                  Creds Saved
+                                </span>
+                              </Show>
+                              <Show when={conn.oauthVerifiedAt}>
+                                <span class="text-[9px] font-medium px-1.5 py-0.5 bg-emerald-500/15 text-emerald-300 rounded border border-emerald-500/30 flex items-center gap-1" title={`Token verified at ${conn.oauthVerifiedAt}`}>
+                                  <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span> Verified
+                                </span>
+                              </Show>
+                            </div>
+                          </Show>
+
+                          <Show when={type === "http"}>
                             <p class="text-xs font-mono text-[#8b8b9e] break-all line-clamp-1 mb-2">{conn.url}</p>
                             <div class="flex items-center gap-1.5 flex-wrap">
                               <span class="text-[9px] font-bold px-1.5 py-0.5 bg-[#1e1e2e] text-[#8b8b9e] rounded border border-[#2a2a3a] uppercase">{conn.method || "GET"}</span>
@@ -1651,14 +1764,26 @@ export default function Connections() {
             <div class="flex items-start justify-between border-b border-[#2a2a3a]/60 pb-4">
               <div>
                 <h2 class="text-xl font-bold text-white mb-1">
-                  {isNew() ? `New ${connType().toUpperCase()} Connection` : `Edit Connection: ${name() || "Untitled"}`}
+                  {isNew()
+                    ? `New ${connType() === "oauth" ? "Auth (OAuth)" : connType().toUpperCase()} Connection`
+                    : `Edit Connection: ${name() || "Untitled"}`}
                 </h2>
                 <p class="text-xs text-[#8b8b9e]">Configure protocol settings, credentials, and authentication</p>
               </div>
 
               {/* Type Switcher (only when creating new) */}
               <Show when={isNew()}>
-                <div class="flex p-1 bg-[#151520] border border-[#2a2a3a] rounded-lg">
+                <div class="flex flex-wrap p-1 bg-[#151520] border border-[#2a2a3a] rounded-lg">
+                  <button
+                    onClick={() => {
+                      setConnType("oauth");
+                      setAuthType("oauth");
+                      setOauthProvider(true);
+                    }}
+                    class={`px-3 py-1 text-xs font-bold rounded transition-all ${connType() === "oauth" ? "bg-rose-600 text-white" : "text-rose-300/80 hover:text-white"}`}
+                  >
+                    🔐 Auth
+                  </button>
                   <button
                     onClick={() => setConnType("http")}
                     class={`px-3 py-1 text-xs font-bold rounded transition-all ${connType() === "http" ? "bg-blue-600 text-white" : "text-[#8b8b9e] hover:text-white"}`}
@@ -2314,42 +2439,88 @@ export default function Connections() {
                 </div>
               </Show>
 
-              {/* ---------------- AUTHENTICATION / PRE-REQUEST TOKEN (HTTP & gRPC) ---------------- */}
-              <Show when={connType() === "http" || connType() === "grpc"}>
-                <div class="p-4 rounded-xl bg-[#111118] border border-[#2a2a3a] space-y-4">
-                  <div class="flex items-center justify-between">
-                    <div>
-                      <h4 class="text-xs font-bold text-white uppercase tracking-wider">Authentication Strategy</h4>
-                      <p class="text-[11px] text-[#8b8b9e]">Select static credentials or dynamic pre-request OAuth token fetching</p>
-                    </div>
+              {/* ---------------- AUTHENTICATION / PRE-REQUEST TOKEN (AUTH, HTTP & gRPC) ---------------- */}
+              <Show when={connType() === "oauth" || connType() === "http" || connType() === "grpc"}>
+                <div class={`p-4 rounded-xl bg-[#111118] border space-y-4 ${connType() === "oauth" ? "border-rose-500/30" : "border-[#2a2a3a]"}`}>
+                  <Show
+                    when={connType() !== "oauth"}
+                    fallback={
+                      <div class="space-y-3">
+                        <div class="flex flex-wrap items-start justify-between gap-3">
+                          <div>
+                            <h4 class="text-xs font-bold text-rose-300 uppercase tracking-wider flex items-center gap-1.5">
+                              <span>🔐</span> Standalone Auth Connection (OAuth2 / OIDC)
+                            </h4>
+                            <p class="text-[11px] text-[#8b8b9e] mt-0.5">
+                              Save full OAuth credentials for 1-click login, or leave <code class="font-mono text-[10px] text-rose-200">username</code>, <code class="font-mono text-[10px] text-rose-200">password</code>, or <code class="font-mono text-[10px] text-rose-200">client_id</code> empty to supply them dynamically via <code class="font-mono text-[10px] text-indigo-300">{`{{ variables }}`}</code> in a Workflow Authentication step or Dashboard form.
+                            </p>
+                          </div>
+                        </div>
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                          <div>
+                            <label class="mb-1 block text-[11px] font-medium text-[#8b8b9e]">Trusted CA Certificate (Optional)</label>
+                            <select
+                              class="w-full rounded-lg border border-[#2a2a3a] bg-[#1e1e2e] p-2 text-xs text-white focus:border-rose-500 focus:outline-none"
+                              value={caId()}
+                              onChange={(e) => setCaId(e.currentTarget.value)}
+                            >
+                              <option value="">System Default Root CAs</option>
+                              <option value="accept_all">Accept All / Insecure (Dev)</option>
+                              <For each={cas() || []}>
+                                {(c: any) => (
+                                  <option value={c.id}>{c.name} ({c.id})</option>
+                                )}
+                              </For>
+                            </select>
+                          </div>
+                          <div>
+                            <label class="mb-1 block text-[11px] font-medium text-[#8b8b9e]">Token Header Prefix</label>
+                            <input
+                              type="text"
+                              class="w-full rounded-lg border border-[#2a2a3a] bg-[#1e1e2e] p-2 text-xs text-white font-mono focus:border-rose-500 focus:outline-none"
+                              value={tokenHeaderPrefix()}
+                              onInput={(e) => setTokenHeaderPrefix(e.currentTarget.value)}
+                              placeholder="Bearer "
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    }
+                  >
+                    <div class="flex items-center justify-between">
+                      <div>
+                        <h4 class="text-xs font-bold text-white uppercase tracking-wider">Authentication Strategy</h4>
+                        <p class="text-[11px] text-[#8b8b9e]">Select static credentials or dynamic pre-request OAuth token fetching</p>
+                      </div>
 
-                    <div class="flex p-1 bg-[#151520] border border-[#2a2a3a] rounded-lg">
-                      <button
-                        onClick={() => setAuthType("none")}
-                        class={`px-2.5 py-1 text-xs font-bold rounded transition-all ${authType() === "none" ? "bg-blue-600 text-white" : "text-[#8b8b9e] hover:text-white"}`}
-                      >
-                        None
-                      </button>
-                      <button
-                        onClick={() => setAuthType("basic")}
-                        class={`px-2.5 py-1 text-xs font-bold rounded transition-all ${authType() === "basic" ? "bg-blue-600 text-white" : "text-[#8b8b9e] hover:text-white"}`}
-                      >
-                        Basic
-                      </button>
-                      <button
-                        onClick={() => setAuthType("bearer")}
-                        class={`px-2.5 py-1 text-xs font-bold rounded transition-all ${authType() === "bearer" ? "bg-blue-600 text-white" : "text-[#8b8b9e] hover:text-white"}`}
-                      >
-                        Bearer
-                      </button>
-                      <button
-                        onClick={() => setAuthType("oauth")}
-                        class={`px-2.5 py-1 text-xs font-bold rounded transition-all ${authType() === "oauth" ? "bg-amber-600 text-white shadow" : "text-amber-400 hover:text-white"}`}
-                      >
-                        Pre-request OAuth
-                      </button>
+                      <div class="flex p-1 bg-[#151520] border border-[#2a2a3a] rounded-lg">
+                        <button
+                          onClick={() => setAuthType("none")}
+                          class={`px-2.5 py-1 text-xs font-bold rounded transition-all ${authType() === "none" ? "bg-blue-600 text-white" : "text-[#8b8b9e] hover:text-white"}`}
+                        >
+                          None
+                        </button>
+                        <button
+                          onClick={() => setAuthType("basic")}
+                          class={`px-2.5 py-1 text-xs font-bold rounded transition-all ${authType() === "basic" ? "bg-blue-600 text-white" : "text-[#8b8b9e] hover:text-white"}`}
+                        >
+                          Basic
+                        </button>
+                        <button
+                          onClick={() => setAuthType("bearer")}
+                          class={`px-2.5 py-1 text-xs font-bold rounded transition-all ${authType() === "bearer" ? "bg-blue-600 text-white" : "text-[#8b8b9e] hover:text-white"}`}
+                        >
+                          Bearer
+                        </button>
+                        <button
+                          onClick={() => setAuthType("oauth")}
+                          class={`px-2.5 py-1 text-xs font-bold rounded transition-all ${authType() === "oauth" ? "bg-amber-600 text-white shadow" : "text-amber-400 hover:text-white"}`}
+                        >
+                          Pre-request OAuth
+                        </button>
+                      </div>
                     </div>
-                  </div>
+                  </Show>
 
                   {/* Basic Auth Form */}
                   <Show when={authType() === "basic"}>
@@ -2397,7 +2568,7 @@ export default function Connections() {
                   </Show>
 
                   {/* Dynamic Pre-request OAuth Token Form */}
-                  <Show when={authType() === "oauth"}>
+                  <Show when={connType() === "oauth" || authType() === "oauth"}>
                     <div class="space-y-3 pt-2 border-t border-amber-500/20">
                       <div class="flex flex-wrap items-center justify-between gap-2">
                         <div class="flex items-center gap-2 text-amber-400 text-xs font-bold">
@@ -2732,7 +2903,7 @@ export default function Connections() {
               {/* ---------------- LIVE TEST RESULTS PANEL ---------------- */}
               <Show when={testResult()}>
                 <div class={`p-4 rounded-xl border text-xs space-y-2 ${
-                  testResult().success && testResult().warning
+                  testResult().warning
                     ? "bg-amber-500/10 border-amber-500/30 text-amber-300"
                     : testResult().success
                       ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-300"
