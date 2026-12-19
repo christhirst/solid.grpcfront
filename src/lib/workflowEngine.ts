@@ -5,6 +5,7 @@ import { getDb } from "~/lib/db";
 import { installConsoleTimestamps } from "~/lib/logger";
 import { executeGrpcCall, executeGrpcStreamCall } from "~/lib/grpcExecutor";
 import { reflectGrpcServices } from "~/lib/grpcReflection";
+import { inspectDescriptorRequestCompatibility } from "~/lib/grpcSchemaCodec";
 import { executeHttpStreamCall } from "~/lib/httpExecutor";
 import { parseProtoContent } from "~/lib/protoParser";
 import { parseListFieldValue } from "~/lib/dashboard/widgetTypes";
@@ -779,7 +780,11 @@ const REPEATED_LIST_KEYS = new Set([
  * Recursively evaluate templates in an object or string.
  * Resolves exact-match placeholders to raw data structures and mixed strings via interpolateTemplate.
  */
-export function evaluatePayload(templateObj: any, context: Record<string, any>): any {
+export function evaluatePayload(
+  templateObj: any,
+  context: Record<string, any>,
+  parentKey?: string
+): any {
   if (typeof templateObj === "string") {
     // Check if the entire string is an escaped template e.g. "\{{ steps.foo.response }}"
     const escapedMatch = templateObj.match(/^\\\{\{\s*([^{}]+?)\s*\}\}$/);
@@ -813,18 +818,34 @@ export function evaluatePayload(templateObj: any, context: Record<string, any>):
     const result: any[] = [];
     for (const item of templateObj) {
       const evaluatedItem = evaluatePayload(item, context);
-      if (typeof item === "string" && /^\{\{\s*[^{}]+?\s*\}\}$/.test(item.trim())) {
+      const exactPlaceholder =
+        typeof item === "string" ? item.trim().match(/^\{\{\s*([^{}]+?)\s*\}\}$/) : null;
+      if (exactPlaceholder) {
         if (Array.isArray(evaluatedItem)) {
           result.push(...evaluatedItem);
           continue;
         }
-        if (
-          typeof evaluatedItem === "string" &&
-          evaluatedItem !== item &&
-          (/[\r\n,]/.test(evaluatedItem) || /^\[.*\]$/s.test(evaluatedItem.trim()))
-        ) {
-          result.push(...parseListFieldValue(evaluatedItem));
-          continue;
+        if (typeof evaluatedItem === "string" && evaluatedItem !== item) {
+          const trimmed = evaluatedItem.trim();
+          if (/^\[.*\]$/s.test(trimmed)) {
+            try {
+              const parsedArr = JSON.parse(trimmed);
+              if (Array.isArray(parsedArr)) {
+                result.push(...parsedArr);
+                continue;
+              }
+            } catch {}
+          }
+          const rawVarPath = exactPlaceholder[1].trim();
+          const bareVarName = rawVarPath.replace(/^(?:form|dashboard_form|vars)\./, "");
+          const listVarNames: Set<string> | undefined = context?.__listVarNames;
+          const isExplicitList =
+            Boolean(parentKey && REPEATED_LIST_KEYS.has(parentKey)) ||
+            Boolean(listVarNames && (listVarNames.has(rawVarPath) || listVarNames.has(bareVarName)));
+          if (isExplicitList && /[\r\n,]/.test(evaluatedItem)) {
+            result.push(...parseListFieldValue(evaluatedItem));
+            continue;
+          }
         }
       }
       result.push(evaluatedItem);
@@ -835,7 +856,7 @@ export function evaluatePayload(templateObj: any, context: Record<string, any>):
   if (templateObj !== null && typeof templateObj === "object") {
     const result: any = {};
     for (const key of Object.keys(templateObj)) {
-      const evaluated = evaluatePayload(templateObj[key], context);
+      const evaluated = evaluatePayload(templateObj[key], context, key);
       if (
         REPEATED_LIST_KEYS.has(key) &&
         typeof evaluated === "string" &&
@@ -1310,6 +1331,7 @@ async function _runWorkflowBackground(
   // Collect secret/password input variable names and auth-step output token variable names
   // so persisted workflow_run records never store cleartext end-user passwords or raw JWTs.
   const secretInputVarNames = new Set<string>();
+  const listVarNames = new Set<string>();
   const authOutputVarNames = new Set<string>();
   const oauthStepIds = new Set<string>();
   const collectSecretTokensFromTemplate = (tpl?: unknown) => {
@@ -1323,6 +1345,10 @@ async function _runWorkflowBackground(
   for (const wv of Array.isArray(workflow.variables) ? workflow.variables : []) {
     if (wv?.type === "password" && wv.name) {
       secretInputVarNames.add(wv.name.trim().replace(/^(form|dashboard_form)\./, ""));
+    }
+    if (wv?.type === "list") {
+      if (wv.name) listVarNames.add(wv.name.trim().replace(/^(form|dashboard_form)\./, ""));
+      if (wv.alias) listVarNames.add(wv.alias.trim());
     }
   }
   for (const st of Array.isArray(workflow.steps) ? workflow.steps : []) {
@@ -1338,7 +1364,14 @@ async function _runWorkflowBackground(
       if (sv?.type === "password" && sv.name) {
         secretInputVarNames.add(sv.name.trim().replace(/^(form|dashboard_form)\./, ""));
       }
+      if (sv?.type === "list") {
+        if (sv.name) listVarNames.add(sv.name.trim().replace(/^(form|dashboard_form)\./, ""));
+        if (sv.alias) listVarNames.add(sv.alias.trim());
+      }
     }
+  }
+  if (listVarNames.size > 0) {
+    context.__listVarNames = listVarNames;
   }
 
   const maskTokenForStorage = (val: unknown): unknown => {
@@ -1360,7 +1393,7 @@ async function _runWorkflowBackground(
   };
 
   const sanitizeContextForStorage = (ctx: Record<string, any>) => {
-    const { __vaultRefs, __stepLiteralVars, __triggerOrigin, ...rest } = ctx || {};
+    const { __vaultRefs, __stepLiteralVars, __triggerOrigin, __listVarNames, ...rest } = ctx || {};
     const out: Record<string, any> = { ...rest };
 
     if (secretInputVarNames.size > 0) {
@@ -2287,19 +2320,32 @@ async function _runWorkflowBackground(
         }
         const stepCaCert = await resolveCaCert(stepCaId);
         let effectiveStreamDescriptorSet = streamDescriptorSet;
-        if (!stepProtoContent && !effectiveStreamDescriptorSet && resolvedStreamAddr) {
-          const reflected = await resolveRunGrpcReflection({
-            serverAddress: resolvedStreamAddr,
-            useTls: streamUseTls,
-            caId: stepCaId,
-            caCert: stepCaCert,
-            acceptInvalidCert: stepCaId === ACCEPT_ALL_CA || step.acceptInvalidCert,
-            metadata,
-          });
-          if (reflected.descriptorSet) {
-            effectiveStreamDescriptorSet = reflected.descriptorSet;
-          } else if (reflected.error) {
-            streamError = `No .proto schema provided and live gRPC reflection on '${resolvedStreamAddr}' failed: ${reflected.error}`;
+        if (!stepProtoContent && resolvedStreamAddr) {
+          const needsRefresh =
+            !effectiveStreamDescriptorSet ||
+            (() => {
+              const compat = inspectDescriptorRequestCompatibility(
+                effectiveStreamDescriptorSet,
+                step.serviceName || "",
+                step.methodName || "",
+                requestPayload
+              );
+              return compat.methodMissing || compat.unknownKeys.length > 0;
+            })();
+          if (needsRefresh) {
+            const reflected = await resolveRunGrpcReflection({
+              serverAddress: resolvedStreamAddr,
+              useTls: streamUseTls,
+              caId: stepCaId,
+              caCert: stepCaCert,
+              acceptInvalidCert: stepCaId === ACCEPT_ALL_CA || step.acceptInvalidCert,
+              metadata,
+            });
+            if (reflected.descriptorSet) {
+              effectiveStreamDescriptorSet = reflected.descriptorSet;
+            } else if (!effectiveStreamDescriptorSet && reflected.error) {
+              streamError = `No .proto schema provided and live gRPC reflection on '${resolvedStreamAddr}' failed: ${reflected.error}`;
+            }
           }
         }
         const grpcStreamTimeoutMs = Number((step as any).timeoutMs) > 0 ? Number((step as any).timeoutMs) : connTimeoutMs;
@@ -4350,19 +4396,32 @@ async function _runWorkflowBackground(
       const resolvedCaCert = await resolveCaCert(stepCaId);
       let effectiveDescriptorSet = descriptorSet;
       let reflectionFallbackError: string | undefined;
-      if (!stepProtoContent && !effectiveDescriptorSet && resolvedGrpcAddr) {
-        const reflected = await resolveRunGrpcReflection({
-          serverAddress: resolvedGrpcAddr,
-          useTls: grpcUseTls,
-          caId: stepCaId,
-          caCert: resolvedCaCert,
-          acceptInvalidCert: stepCaId === ACCEPT_ALL_CA || step.acceptInvalidCert,
-          metadata,
-        });
-        if (reflected.descriptorSet) {
-          effectiveDescriptorSet = reflected.descriptorSet;
-        } else if (reflected.error) {
-          reflectionFallbackError = `No .proto schema provided and live gRPC reflection on '${resolvedGrpcAddr}' failed: ${reflected.error}`;
+      if (!stepProtoContent && resolvedGrpcAddr) {
+        const needsRefresh =
+          !effectiveDescriptorSet ||
+          (() => {
+            const compat = inspectDescriptorRequestCompatibility(
+              effectiveDescriptorSet,
+              step.serviceName || "",
+              step.methodName || "",
+              requestPayload
+            );
+            return compat.methodMissing || compat.unknownKeys.length > 0;
+          })();
+        if (needsRefresh) {
+          const reflected = await resolveRunGrpcReflection({
+            serverAddress: resolvedGrpcAddr,
+            useTls: grpcUseTls,
+            caId: stepCaId,
+            caCert: resolvedCaCert,
+            acceptInvalidCert: stepCaId === ACCEPT_ALL_CA || step.acceptInvalidCert,
+            metadata,
+          });
+          if (reflected.descriptorSet) {
+            effectiveDescriptorSet = reflected.descriptorSet;
+          } else if (!effectiveDescriptorSet && reflected.error) {
+            reflectionFallbackError = `No .proto schema provided and live gRPC reflection on '${resolvedGrpcAddr}' failed: ${reflected.error}`;
+          }
         }
       }
       const execResult = reflectionFallbackError

@@ -1,4 +1,5 @@
 import protobuf from "protobufjs";
+import descriptor from "protobufjs/ext/descriptor/index.js";
 import {
   isProtoStructFormat,
   protoStructToJson,
@@ -734,20 +735,97 @@ function coerceWellKnownType(
   }
 }
 
-function coerceFieldValue(field: protobuf.Field, val: unknown): any {
+function describeExpectedMessageShape(type: protobuf.Type): string {
+  const names = type.fieldsArray.map((f) => f.name);
+  if (names.length === 0) return "{}";
+  const preview = names.slice(0, 8).join(", ");
+  return `{ ${preview}${names.length > 8 ? ", ..." : ""} }`;
+}
+
+function coerceFieldValue(
+  field: protobuf.Field,
+  val: unknown,
+  fieldPath?: string
+): any {
   const resolved = field.resolvedType;
   if (resolved instanceof protobuf.Type) {
     const fullName = normalizeTypeFullName(resolved);
     if (isWellKnownType(fullName)) {
       return coerceWellKnownType(fullName, resolved, val);
     }
-    if (!isPlainRecord(val)) return undefined;
-    return coerceGrpcRequest(resolved, val);
+    if (!isPlainRecord(val)) {
+      if (val === null || val === undefined || val === "") {
+        return undefined;
+      }
+      const actualType = Array.isArray(val) ? "array" : typeof val;
+      const loc = fieldPath || field.name;
+      const err: any = new Error(
+        `Invalid value for gRPC field '${loc}': expected JSON object matching '${fullName || resolved.name}' (${describeExpectedMessageShape(resolved)}), got ${actualType}.`
+      );
+      err.errorSource = "client_schema";
+      throw err;
+    }
+    return coerceGrpcRequest(resolved, val, fieldPath);
   }
   if (resolved instanceof protobuf.Enum) {
     return coerceEnumValue(resolved, val);
   }
   return coerceScalar(field.type, val);
+}
+
+/**
+ * Inspect whether a cached base64 FileDescriptorSet is compatible with a gRPC request
+ * (i.e., contains the service/method and recognizes all top-level payload keys).
+ * Used to detect stale cached reflection schemas when a remote gRPC server adds new fields.
+ */
+export function inspectDescriptorRequestCompatibility(
+  descriptorSetBase64: string,
+  serviceName: string,
+  methodName: string,
+  payload: unknown
+): { methodMissing: boolean; unknownKeys: string[] } {
+  if (!descriptorSetBase64 || !serviceName || !methodName) {
+    return { methodMissing: false, unknownKeys: [] };
+  }
+  try {
+    const fds = descriptor.FileDescriptorSet.decode(
+      Buffer.from(descriptorSetBase64, "base64")
+    );
+    const root = (
+      protobuf.Root as typeof protobuf.Root & {
+        fromDescriptor(value: protobuf.Message): protobuf.Root;
+      }
+    ).fromDescriptor(fds);
+    root.resolveAll();
+
+    const cleanSvc = serviceName.replace(/^\./, "").trim();
+    const svc = root.lookupService(cleanSvc);
+    const method =
+      svc?.methods?.[methodName] ||
+      Object.values(svc?.methods || {}).find(
+        (m) => m.name.toLowerCase() === methodName.toLowerCase()
+      );
+    if (!method || !method.resolvedRequestType) {
+      return { methodMissing: true, unknownKeys: [] };
+    }
+    if (!isPlainRecord(payload)) {
+      return { methodMissing: false, unknownKeys: [] };
+    }
+    const reqType = method.resolvedRequestType;
+    if (isWellKnownType(normalizeTypeFullName(reqType))) {
+      return { methodMissing: false, unknownKeys: [] };
+    }
+    const known = new Set<string>();
+    for (const f of reqType.fieldsArray) {
+      known.add(f.name);
+      known.add(toCamelCase(f.name));
+      known.add(toSnakeCase(f.name));
+    }
+    const unknownKeys = Object.keys(payload).filter((k) => !known.has(k));
+    return { methodMissing: false, unknownKeys };
+  } catch {
+    return { methodMissing: true, unknownKeys: [] };
+  }
 }
 
 /**
@@ -758,7 +836,8 @@ function coerceFieldValue(field: protobuf.Field, val: unknown): any {
  */
 export function coerceGrpcRequest(
   type: protobuf.Type,
-  input: unknown
+  input: unknown,
+  pathPrefix = ""
 ): Record<string, any> {
   const rootFullName = normalizeTypeFullName(type);
   if (isWellKnownType(rootFullName)) {
@@ -775,6 +854,7 @@ export function coerceGrpcRequest(
   for (const field of type.fieldsArray) {
     const { found, value } = lookupInputValue(input, field.name);
     if (!found) continue;
+    const currentFieldPath = pathPrefix ? `${pathPrefix}.${field.name}` : field.name;
 
     const isNativeMap = field.map || field instanceof protobuf.MapField;
     const isDescMap = !isNativeMap && isDescriptorMapField(field);
@@ -815,7 +895,11 @@ export function coerceGrpcRequest(
         const coercedKey = coerceScalar(keyType, rawKey);
         if (coercedKey === undefined) continue;
 
-        const coercedEntry = coerceFieldValue(valueResolver, entryVal);
+        const coercedEntry = coerceFieldValue(
+          valueResolver,
+          entryVal,
+          `${currentFieldPath}.${String(coercedKey)}`
+        );
         if (coercedEntry !== undefined) {
           coercedEntries.push([
             isNativeMap ? String(coercedKey) : coercedKey,
@@ -845,10 +929,11 @@ export function coerceGrpcRequest(
       const isValueWkt = elemFullName === "google.protobuf.Value";
       const items = Array.isArray(value) ? value : [value];
       const listOut: any[] = [];
-      for (const item of items) {
+      for (let i = 0; i < items.length; i++) {
+        const item = items[i];
         if (item === undefined) continue;
         if (item === null && !isValueWkt) continue;
-        const coercedItem = coerceFieldValue(field, item);
+        const coercedItem = coerceFieldValue(field, item, `${currentFieldPath}[${i}]`);
         if (coercedItem !== undefined) {
           listOut.push(coercedItem);
         }
@@ -871,7 +956,7 @@ export function coerceGrpcRequest(
       continue;
     }
 
-    const coerced = coerceFieldValue(field, value);
+    const coerced = coerceFieldValue(field, value, currentFieldPath);
     if (coerced !== undefined) {
       out[field.name] = coerced;
       if (realOneof) {

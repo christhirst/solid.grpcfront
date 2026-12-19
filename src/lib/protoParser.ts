@@ -258,9 +258,12 @@ export function generateSkeleton(
   typeName: string,
   ancestors: Set<string> = new Set()
 ): Record<string, any> {
-  const fields = messageTypes[typeName] || messageTypes[stripLeadingDot(typeName)];
-  if (!fields || ancestors.has(typeName)) return {};
-  const visited = new Set(ancestors).add(typeName);
+  const normalizedRoot = stripLeadingDot(typeName);
+  const fields = messageTypes[typeName] || messageTypes[normalizedRoot];
+  if (!fields || ancestors.has(typeName) || ancestors.has(normalizedRoot)) return {};
+  const visited = new Set(ancestors);
+  visited.add(typeName);
+  visited.add(normalizedRoot);
 
   const obj: Record<string, any> = {};
 
@@ -268,7 +271,17 @@ export function generateSkeleton(
     if (field.mapKey) {
       obj[field.name] = {};
     } else if (field.repeated) {
-      obj[field.name] = [];
+      const normalizedType = stripLeadingDot(field.type);
+      const isMessageField =
+        !field.enumValues &&
+        Boolean(messageTypes[field.type] || messageTypes[normalizedType]) &&
+        !normalizedType.startsWith("google.protobuf.");
+      if (isMessageField && !visited.has(field.type) && !visited.has(normalizedType)) {
+        const targetType = messageTypes[field.type] ? field.type : normalizedType;
+        obj[field.name] = [generateSkeleton(messageTypes, targetType, visited)];
+      } else {
+        obj[field.name] = [];
+      }
     } else {
       obj[field.name] = defaultValueForField(field, messageTypes, visited);
     }

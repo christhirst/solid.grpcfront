@@ -2,7 +2,11 @@ import { describe, expect, it } from "bun:test";
 import "@grpc/proto-loader";
 import protobuf from "protobufjs";
 import descriptor from "protobufjs/ext/descriptor/index.js";
-import { coerceGrpcRequest, normalizeGrpcResponse } from "./grpcSchemaCodec";
+import {
+  coerceGrpcRequest,
+  inspectDescriptorRequestCompatibility,
+  normalizeGrpcResponse,
+} from "./grpcSchemaCodec";
 
 const COMPLEX_PROTO = `
 syntax = "proto3";
@@ -243,5 +247,72 @@ describe("grpcSchemaCodec", () => {
     const normalized = normalizeGrpcResponse(protoMsgType, coerced);
     expect(normalized.ttl_duration).toBe("-0.25s");
     expect(normalized.created_at).toBe("2026-01-01T00:00:00.0000005Z");
+  });
+
+  it("throws a clear client_schema error when non-object primitives are passed for message fields and detects stale descriptors", () => {
+    const policyProto = protobuf.parse(`
+      syntax = "proto3";
+      package rrm.v1;
+      message PolicyInput {
+        string policy_id = 1;
+        string description = 2;
+        string cedar_text = 3;
+      }
+      message CreateSpaceRequest {
+        string space_id = 1;
+        repeated PolicyInput ns_policies = 2;
+      }
+      service AdminService {
+        rpc CreateSpace (CreateSpaceRequest) returns (CreateSpaceRequest);
+      }
+    `, { keepCase: true }).root;
+    policyProto.resolveAll();
+
+    const createReqType = policyProto.lookupType("rrm.v1.CreateSpaceRequest");
+    expect(() =>
+      coerceGrpcRequest(createReqType, {
+        space_id: "test3",
+        ns_policies: ["permit(principal, action, resource);"],
+      })
+    ).toThrow(
+      "Invalid value for gRPC field 'ns_policies[0]': expected JSON object matching 'rrm.v1.PolicyInput' ({ policy_id, description, cedar_text }), got string."
+    );
+
+    // Valid PolicyInput objects coerce cleanly
+    expect(
+      coerceGrpcRequest(createReqType, {
+        space_id: "test3",
+        ns_policies: [
+          { policy_id: "ns-default", description: "default", cedar_text: "permit(principal, action, resource);" },
+        ],
+      })
+    ).toEqual({
+      space_id: "test3",
+      ns_policies: [
+        { policy_id: "ns-default", description: "default", cedar_text: "permit(principal, action, resource);" },
+      ],
+    });
+
+    // Empty string on an optional singular message field stays omitted without throwing
+    expect(coerceGrpcRequest(protoMsgType, { nested_meta: "" })).toEqual({});
+
+    // Descriptor compatibility check detects unknown keys (e.g., new server field missing from cached descriptor)
+    const dsBase64 = Buffer.from(
+      descriptor.FileDescriptorSet.encode(
+        (policyProto as protobuf.Root & { toDescriptor(syntax: string): protobuf.Message }).toDescriptor("proto3")
+      ).finish()
+    ).toString("base64");
+    expect(
+      inspectDescriptorRequestCompatibility(dsBase64, "rrm.v1.AdminService", "CreateSpace", {
+        space_id: "test3",
+        ns_policies: [],
+      })
+    ).toEqual({ methodMissing: false, unknownKeys: [] });
+    expect(
+      inspectDescriptorRequestCompatibility(dsBase64, "rrm.v1.AdminService", "CreateSpace", {
+        space_id: "test3",
+        kind: "POLICY_KIND_APP",
+      })
+    ).toEqual({ methodMissing: false, unknownKeys: ["kind"] });
   });
 });

@@ -2382,4 +2382,178 @@ describe("Runtime gRPC server reflection fallback", () => {
       server.forceShutdown();
     }
   });
+
+  it("preserves comma-containing string variables inside JSON arrays while still expanding list variables, and auto-refreshes stale cached gRPC descriptors", async () => {
+    // 1. Comma-containing Cedar policy string inside array MUST NOT be split on commas
+    const cedar = "permit(   principal,   action,   resource );";
+    expect(
+      evaluatePayload(
+        { ns_policies: ["{{ pol }}"] },
+        { form: { pol: cedar } }
+      )
+    ).toEqual({
+      ns_policies: [cedar],
+    });
+
+    // Explicit list-typed variables and JSON array strings still expand cleanly
+    expect(
+      evaluatePayload(
+        { custom_tags: ["{{ my_list }}"], json_tags: ["{{ my_json_arr }}"] },
+        {
+          form: { my_list: "alpha, beta, gamma", my_json_arr: '["x", "y"]' },
+          __listVarNames: new Set(["my_list"]),
+        }
+      )
+    ).toEqual({
+      custom_tags: ["alpha", "beta", "gamma"],
+      json_tags: ["x", "y"],
+    });
+
+    // 2. Stale cached descriptor (missing new 'kind' field) auto-refreshes via live reflection
+    const oldFile = {
+      name: "policy.proto",
+      package: "demo.v1",
+      syntax: "proto3",
+      service: [
+        {
+          name: "PolicyService",
+          method: [{ name: "Upsert", inputType: ".demo.v1.UpsertReq", outputType: ".demo.v1.UpsertRes" }],
+        },
+      ],
+      messageType: [
+        {
+          name: "UpsertReq",
+          field: [{ name: "policy_id", number: 1, label: 1, type: 9 }],
+        },
+        {
+          name: "UpsertRes",
+          field: [{ name: "saved_kind", number: 1, label: 1, type: 9 }],
+        },
+      ],
+    };
+
+    const newFile = {
+      name: "policy.proto",
+      package: "demo.v1",
+      syntax: "proto3",
+      service: [
+        {
+          name: "PolicyService",
+          method: [{ name: "Upsert", inputType: ".demo.v1.UpsertReq", outputType: ".demo.v1.UpsertRes" }],
+        },
+      ],
+      messageType: [
+        {
+          name: "UpsertReq",
+          field: [
+            { name: "policy_id", number: 1, label: 1, type: 9 },
+            { name: "kind", number: 2, label: 1, type: 9 },
+          ],
+        },
+        {
+          name: "UpsertRes",
+          field: [{ name: "saved_kind", number: 1, label: 1, type: 9 }],
+        },
+      ],
+    };
+
+    const staleDescriptorSet = Buffer.from(
+      descriptor.FileDescriptorSet.encode({ file: [oldFile] }).finish()
+    ).toString("base64");
+
+    const wire = protobuf.parse(
+      `syntax = "proto3";
+       message Request { string file_by_filename = 3; string file_containing_symbol = 4; optional string list_services = 7; }
+       message Response { Files file_descriptor_response = 4; Services list_services_response = 6; Error error_response = 7; }
+       message Files { repeated bytes file_descriptor_proto = 1; }
+       message Services { repeated Service service = 1; }
+       message Service { string name = 1; }
+       message Error { int32 error_code = 1; string error_message = 2; }`,
+      { keepCase: true }
+    ).root;
+    const reqType = wire.lookupType("Request");
+    const resType = wire.lookupType("Response");
+
+    let receivedKind = "";
+    const server = new grpc.Server();
+    const liveDef = loader.loadFileDescriptorSetFromBuffer(
+      Buffer.from(descriptor.FileDescriptorSet.encode({ file: [newFile] }).finish())
+    );
+    server.addService(liveDef["demo.v1.PolicyService"] as grpc.ServiceDefinition, {
+      Upsert: (call: any, callback: any) => {
+        receivedKind = String(call.request.kind || "");
+        callback(null, { saved_kind: receivedKind });
+      },
+    });
+    server.addService(
+      {
+        ServerReflectionInfo: {
+          path: "/grpc.reflection.v1.ServerReflection/ServerReflectionInfo",
+          requestStream: true,
+          responseStream: true,
+          requestSerialize: (value: any) => Buffer.from(reqType.encode(value).finish()),
+          requestDeserialize: (bytes: Buffer) => reqType.toObject(reqType.decode(bytes)),
+          responseSerialize: (value: any) => Buffer.from(resType.encode(value).finish()),
+          responseDeserialize: (bytes: Buffer) => resType.toObject(resType.decode(bytes)),
+        },
+      },
+      {
+        ServerReflectionInfo: (call: any) => {
+          call.on("error", () => {});
+          call.on("data", (request: any) => {
+            if ("list_services" in request) {
+              call.write({
+                list_services_response: { service: [{ name: "demo.v1.PolicyService" }] },
+              });
+            } else {
+              call.write({
+                file_descriptor_response: {
+                  file_descriptor_proto: [descriptor.FileDescriptorProto.encode(newFile).finish()],
+                },
+              });
+            }
+          });
+        },
+      }
+    );
+
+    const port = await new Promise<number>((resolve, reject) =>
+      server.bindAsync("127.0.0.1:0", grpc.ServerCredentials.createInsecure(), (err, boundPort) =>
+        err ? reject(err) : resolve(boundPort)
+      )
+    );
+
+    try {
+      const wf: WorkflowDefinition = {
+        id: "workflow:stale-desc-refresh",
+        name: "Stale Descriptor Refresh",
+        direction: "write",
+        protoContent: "",
+        serverAddress: "",
+        useTls: false,
+        steps: [
+          {
+            id: "step_upsert",
+            type: "grpc",
+            connectionMode: "custom",
+            serverAddress: `127.0.0.1:${port}`,
+            serviceName: "demo.v1.PolicyService",
+            methodName: "Upsert",
+            grpcDescriptorSet: staleDescriptorSet,
+            grpcSchemaConnectionId: "custom",
+            requestBodyTemplate: '{"policy_id": "1", "kind": "POLICY_KIND_APP"}',
+          },
+        ],
+      };
+      const db = createMockDb({ "stale-desc-refresh": wf });
+      await runWorkflowBackground(wf, "workflow_run:run-stale-refresh", {}, db);
+      const run = db.runs.get("run-stale-refresh");
+      expect(run.status).toBe("completed");
+      expect(receivedKind).toBe("POLICY_KIND_APP");
+      const log = run.logs.find((l: any) => l.stepId === "step_upsert");
+      expect(log.response).toEqual({ saved_kind: "POLICY_KIND_APP" });
+    } finally {
+      server.forceShutdown();
+    }
+  });
 });

@@ -167,6 +167,58 @@ export default function GrpcMethodPicker(props: {
 
   const methods = () => schema().parsedProto?.services.find((s: any) => s.fullName === props.step.serviceName)?.methods || [];
 
+  const [showRequestSchema, setShowRequestSchema] = createSignal(true);
+
+  const selectedMethod = createMemo(() =>
+    methods().find((m: any) => m.name === props.step.methodName)
+  );
+
+  const requestSchemaInfo = createMemo(() => {
+    const method = selectedMethod();
+    const pp = schema().parsedProto;
+    if (!method || !pp?.messageTypes) return null;
+    const reqType = String(method.requestType || "");
+    const cleanType = reqType.replace(/^\./, "");
+    const rawFields = pp.messageTypes[reqType] || pp.messageTypes[cleanType];
+    if (!Array.isArray(rawFields)) return null;
+
+    const fields = rawFields.map((f: any) => {
+      const fType = String(f.type || "").replace(/^\./, "");
+      const nestedDef = !f.enumValues && !f.mapKey
+        ? (pp.messageTypes[f.type] || pp.messageTypes[fType])
+        : undefined;
+      const nestedFields = Array.isArray(nestedDef) && !fType.startsWith("google.protobuf.")
+        ? nestedDef.map((nf: any) => String(nf.name))
+        : undefined;
+      const enumValues = Array.isArray(f.enumValues) ? (f.enumValues as string[]) : undefined;
+      const mapLabel = f.mapKey ? `map<${f.mapKey}, ${f.mapValue || "any"}>` : undefined;
+      const typeLabel = mapLabel
+        ? mapLabel
+        : `${fType}${f.repeated ? "[]" : ""}`;
+      return {
+        name: String(f.name),
+        typeLabel,
+        repeated: Boolean(f.repeated),
+        optional: Boolean(f.optional),
+        nestedFields,
+        enumValues,
+      };
+    });
+
+    return {
+      requestType: cleanType,
+      fields,
+    };
+  });
+
+  const resetPayloadToSkeleton = () => {
+    const method = selectedMethod();
+    const pp = schema().parsedProto;
+    if (!method || !pp) return;
+    const skeleton = generateSkeleton(pp.messageTypes, method.requestType);
+    props.update("requestBodyTemplate", JSON.stringify(skeleton, null, 2));
+  };
+
   const getStreamingBadge = (m: any) => {
     if (m.clientStreaming && m.serverStreaming) return "bg-purple-500/10 text-purple-400 border-purple-500/20";
     if (m.clientStreaming) return "bg-amber-500/10 text-amber-400 border-amber-500/20";
@@ -374,6 +426,64 @@ export default function GrpcMethodPicker(props: {
           </select>
         </div>
       </div>
+
+      {/* Inline Request Schema Reference & Reset Skeleton */}
+      <Show when={requestSchemaInfo()}>
+        {(info) => (
+          <div class="rounded-xl border border-[#2a2a3a] bg-[#12121d] px-3 py-2.5 space-y-2">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => setShowRequestSchema(!showRequestSchema())}
+                class="flex items-center gap-1.5 text-[11px] font-semibold text-[#b4b4c8] hover:text-white transition-colors"
+              >
+                <span class="text-[9px] text-purple-400">{showRequestSchema() ? "▼" : "▶"}</span>
+                <span>Request Schema:</span>
+                <code class="font-mono text-[10px] text-purple-300">{info().requestType}</code>
+                <span class="text-[10px] text-[#6e6e85] font-normal">
+                  ({info().fields.length} {info().fields.length === 1 ? "field" : "fields"})
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={resetPayloadToSkeleton}
+                class="px-2 py-0.5 rounded-md bg-purple-600/20 hover:bg-purple-600/35 border border-purple-500/35 text-purple-200 text-[10px] font-semibold transition-colors"
+                title="Replace Request Payload Template with a freshly generated JSON skeleton from the current schema"
+              >
+                ↻ Reset Payload to Schema Skeleton
+              </button>
+            </div>
+            <Show when={showRequestSchema() && info().fields.length > 0}>
+              <div class="flex flex-wrap gap-1.5 pt-1 border-t border-[#2a2a3a]/60">
+                <For each={info().fields}>
+                  {(f) => (
+                    <div class="inline-flex flex-wrap items-center gap-1 rounded-md border border-[#2a2a3a] bg-[#181826] px-2 py-1 text-[10px] font-mono">
+                      <span class="text-emerald-300 font-semibold">{f.name}</span>
+                      <span class="text-[#6e6e85]">:</span>
+                      <span class={f.nestedFields ? "text-amber-300" : f.enumValues ? "text-cyan-300" : "text-blue-300"}>
+                        {f.typeLabel}
+                      </span>
+                      <Show when={f.nestedFields && f.nestedFields.length > 0}>
+                        <span class="text-[#9a9ab0]">
+                          {"{ "}
+                          {f.nestedFields!.slice(0, 6).join(", ")}
+                          {f.nestedFields!.length > 6 ? ", ..." : ""}
+                          {" }"}
+                        </span>
+                      </Show>
+                      <Show when={f.enumValues && f.enumValues.length > 0}>
+                        <span class="text-cyan-200/80">
+                          ({f.enumValues!.filter((v) => !v.endsWith("_UNSPECIFIED")).join(" | ") || f.enumValues!.join(" | ")})
+                        </span>
+                      </Show>
+                    </div>
+                  )}
+                </For>
+              </div>
+            </Show>
+          </div>
+        )}
+      </Show>
     </div>
   );
 }

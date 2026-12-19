@@ -455,10 +455,34 @@ describe("protoParser schema extraction and skeletons", () => {
     const withRepeated = parseProtoContent(`
       syntax = "proto3";
       package rep.v1;
-      message ListReq { repeated string tags = 1; }
+      message PolicyInput {
+        string policy_id = 1;
+        string description = 2;
+        string cedar_text = 3;
+      }
+      message TreeNode {
+        string label = 1;
+        repeated TreeNode children = 2;
+      }
+      message ListReq {
+        repeated string tags = 1;
+        repeated PolicyInput ns_policies = 2;
+        TreeNode root = 3;
+      }
     `);
     expect(generateSkeleton(withRepeated.messageTypes, "rep.v1.ListReq")).toEqual({
       tags: [],
+      ns_policies: [
+        {
+          policy_id: "",
+          description: "",
+          cedar_text: "",
+        },
+      ],
+      root: {
+        label: "",
+        children: [],
+      },
     });
   });
 });
