@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import * as grpc from "@grpc/grpc-js";
 import protobuf from "protobufjs";
-import { inspectJwtToken, testConnectionAuth } from "./connections";
+import { fetchPreRequestToken, inspectJwtToken, testConnectionAuth } from "./connections";
 
 function makeJwt(claims: Record<string, any>): string {
   const header = Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" })).toString("base64url");
@@ -573,5 +573,172 @@ describe("testConnectionAuth - SurrealDB & S3", () => {
     expect(badSig.status).toBe(403);
     expect(badSig.error).toContain("SignatureDoesNotMatch");
     expect(JSON.stringify(badSig)).not.toContain("wrongsecret");
+  });
+});
+
+describe("fetchPreRequestToken - RFC 6749 client_secret_basic / post & diagnostics", () => {
+  test("sends client_id:client_secret in Basic Auth and username/password in form body for grant_type=password", async () => {
+    const captured = { authHeader: null as string | null, body: "" };
+    const issuedJwt = makeJwt({
+      iss: "https://auth.example.com/api/realms/master",
+      sub: "user-nsuser",
+      preferred_username: "nsuser",
+      azp: "external-admin-api",
+      realm_access: { roles: ["viewer"] },
+      resource_access: { "solid-grpcfront": { roles: ["testns"] } },
+      groups: ["testns"],
+      exp: Math.floor(Date.now() / 1000) + 300,
+    });
+
+    const baseUrl = await startHttpServer(async (req) => {
+      captured.authHeader = req.headers.get("authorization");
+      captured.body = await req.text();
+      return Response.json({ access_token: issuedJwt, token_type: "Bearer" });
+    });
+
+    const res = await testConnectionAuth({
+      type: "grpc",
+      serverAddress: "rrm:50051",
+      authType: "oauth",
+      tokenUrl: `${baseUrl}/api/realms/master/protocol/openid-connect/token`,
+      tokenMethod: "POST",
+      tokenAuthScheme: "basic",
+      tokenContentType: "application/x-www-form-urlencoded",
+      tokenGrantType: "password",
+      tokenClientId: "external-admin-api",
+      tokenClientSecret: "super-client-secret",
+      tokenUsername: "nsuser",
+      tokenPassword: "UserPass!1",
+      tokenScope: "openid",
+      // Simulate stale tokenBody that previously contained client_id or masked placeholders
+      tokenBody: "grant_type=password&client_id=external-admin-api&password=********&username=nsuser",
+    });
+
+    expect(res.success).toBe(true);
+    expect(captured.authHeader).toBe(
+      `Basic ${Buffer.from("external-admin-api:super-client-secret").toString("base64")}`
+    );
+    const bodyParams = new URLSearchParams(captured.body);
+    expect(bodyParams.get("grant_type")).toBe("password");
+    expect(bodyParams.get("username")).toBe("nsuser");
+    expect(bodyParams.get("password")).toBe("UserPass!1");
+    expect(bodyParams.get("scope")).toBe("openid");
+    // RFC 6749 §2.3: client_id and client_secret must not be duplicated in body when sent via Basic Auth
+    expect(bodyParams.get("client_id")).toBeNull();
+    expect(bodyParams.get("client_secret")).toBeNull();
+
+    // Enriched JWT inspection surfaces user & client roles cleanly
+    expect(res.authDetails?.jwt?.preferred_username).toBe("nsuser");
+    expect(res.authDetails?.jwt?.azp).toBe("external-admin-api");
+    expect(res.authDetails?.jwt?.roles).toEqual(["viewer"]);
+    expect(res.authDetails?.jwt?.client_roles).toEqual({ "solid-grpcfront": ["testns"] });
+    expect(res.authDetails?.jwt?.groups).toEqual(["testns"]);
+  });
+
+  test("sends client_id, client_secret, username, password in form body for client_secret_post (authScheme=none)", async () => {
+    let capturedAuthHeader: string | null = null;
+    let capturedBody = "";
+    const baseUrl = await startHttpServer(async (req) => {
+      capturedAuthHeader = req.headers.get("authorization");
+      capturedBody = await req.text();
+      return Response.json({ access_token: "post-token" });
+    });
+
+    const res = await fetchPreRequestToken({
+      tokenUrl: `${baseUrl}/token`,
+      tokenAuthScheme: "none",
+      tokenContentType: "application/x-www-form-urlencoded",
+      tokenGrantType: "password",
+      tokenClientId: "external-admin-api",
+      tokenClientSecret: "sec-123",
+      tokenUsername: "nsuser",
+      tokenPassword: "pw!",
+      tokenScope: "openid",
+    });
+
+    expect(res.success).toBe(true);
+    expect(capturedAuthHeader).toBeNull();
+    const params = new URLSearchParams(capturedBody);
+    expect(params.get("grant_type")).toBe("password");
+    expect(params.get("client_id")).toBe("external-admin-api");
+    expect(params.get("client_secret")).toBe("sec-123");
+    expect(params.get("username")).toBe("nsuser");
+    expect(params.get("password")).toBe("pw!");
+    expect(params.get("scope")).toBe("openid");
+  });
+
+  test("preserves legacy Basic-only token endpoints without client_id/client_secret and avoids leaking Basic credentials into client_credentials", async () => {
+    const requests: Array<{ auth: string | null; body: string }> = [];
+    const baseUrl = await startHttpServer(async (req) => {
+      requests.push({ auth: req.headers.get("authorization"), body: await req.text() });
+      return Response.json({ access_token: "tok" });
+    });
+
+    // Legacy Basic JSON token endpoint (no client_id/client_secret)
+    const legacy = await fetchPreRequestToken({
+      tokenUrl: `${baseUrl}/legacy`,
+      tokenAuthScheme: "basic",
+      tokenContentType: "application/json",
+      tokenUsername: "legacy-user",
+      tokenPassword: "legacy-pass",
+      tokenBody: '{"scope":"read"}',
+    });
+    expect(legacy.success).toBe(true);
+    expect(requests[0].auth).toBe(`Basic ${Buffer.from("legacy-user:legacy-pass").toString("base64")}`);
+    expect(requests[0].body).toBe('{"scope":"read"}');
+
+    // HTTP connection switched from Basic Auth (admin/admin) to OAuth client_credentials must not leak admin/admin
+    const ccRes = await testConnectionAuth({
+      type: "http",
+      url: `${baseUrl}/api`,
+      authType: "oauth",
+      username: "admin",
+      password: "admin-basic-password",
+      tokenUrl: `${baseUrl}/cc`,
+      tokenAuthScheme: "basic",
+      tokenContentType: "application/x-www-form-urlencoded",
+      tokenGrantType: "client_credentials",
+      tokenClientId: "svc-client",
+      tokenClientSecret: "svc-secret",
+    });
+    expect(ccRes.success).toBe(true);
+    expect(requests[1].auth).toBe(`Basic ${Buffer.from("svc-client:svc-secret").toString("base64")}`);
+    expect(requests[1].body).toBe("grant_type=client_credentials");
+    expect(requests[1].body).not.toContain("admin");
+  });
+
+  test("returns actionable hints for bare /realms/<name> 401 and temporary update_password 400 errors", async () => {
+    const baseUrl = await startHttpServer(async (req) => {
+      const path = new URL(req.url).pathname;
+      if (path === "/api/realms/master") {
+        return Response.json(
+          { code: "E_UNAUTHORIZED", status: 401, reason: "token_not_found" },
+          { status: 401 }
+        );
+      }
+      return Response.json(
+        {
+          error: "invalid_grant",
+          error_description: "Tokens cannot be issued because required action(s) update_password are still owed.",
+        },
+        { status: 400 }
+      );
+    });
+
+    const realmErr = await fetchPreRequestToken({
+      tokenUrl: `${baseUrl}/api/realms/master`,
+      tokenGrantType: "password",
+      tokenClientId: "external-admin-api",
+    });
+    expect(realmErr.success).toBe(false);
+    expect(realmErr.error).toContain("/protocol/openid-connect/token");
+
+    const tempPwErr = await fetchPreRequestToken({
+      tokenUrl: `${baseUrl}/api/realms/master/protocol/openid-connect/token`,
+      tokenGrantType: "password",
+      tokenClientId: "external-admin-api",
+    });
+    expect(tempPwErr.success).toBe(false);
+    expect(tempPwErr.error).toContain("temporary=false");
   });
 });

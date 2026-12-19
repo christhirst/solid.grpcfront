@@ -72,9 +72,12 @@ export async function POST(event: APIEvent) {
     const tokenUrl = config.tokenUrl || config.url;
     const tokenMethod = config.tokenMethod || config.method || "POST";
     const tokenAuthScheme = config.tokenAuthScheme || config.authScheme || "none";
-    const tokenUsername = config.tokenUsername ?? config.username;
-    const tokenPassword = config.tokenPassword ?? config.password;
-    const tokenBearerToken = config.tokenBearerToken ?? config.bearerToken;
+    const allowLegacyCredFallback = Boolean(
+      config.type === "oauth" || (!config.tokenClientId && !config.tokenGrantType)
+    );
+    const tokenUsername = config.tokenUsername ?? (allowLegacyCredFallback ? config.username : undefined);
+    const tokenPassword = config.tokenPassword ?? (allowLegacyCredFallback ? config.password : undefined);
+    const tokenBearerToken = config.tokenBearerToken ?? (allowLegacyCredFallback ? config.bearerToken : undefined);
     const tokenBody = config.tokenBody ?? config.body;
     const tokenHeaders = config.tokenHeaders ?? config.headers;
     const tokenPath = config.tokenPath || "access_token";

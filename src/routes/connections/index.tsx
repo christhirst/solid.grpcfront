@@ -3,7 +3,7 @@ import { isServer } from "solid-js/web";
 import { createClientResource } from "~/lib/clientResource";
 import { type ConnectionType, type AuthType, type SurrealAuthLevel } from "~/lib/connections";
 import { isOAuthProvider } from "~/lib/stepCategories";
-import { isVaultSecretRef } from "~/lib/vaultRef";
+import { isVaultSecretRef, MASKED_SECRET_PLACEHOLDER } from "~/lib/vaultRef";
 import { ResourceTagEditor } from "~/components/ResourceTagEditor";
 
 const fetchVaultStatus = async () => {
@@ -331,6 +331,7 @@ export default function Connections() {
     grantType?: "password" | "client_credentials" | "custom";
     clientId?: string;
     clientSecret?: string;
+    authScheme?: "none" | "basic" | "bearer";
     user?: string;
     pass?: string;
     scope?: string;
@@ -339,17 +340,22 @@ export default function Connections() {
     if (gt === "custom") return;
     const cid = opts?.clientId ?? tokenClientId();
     const csec = opts?.clientSecret ?? tokenClientSecret();
+    const scheme = opts?.authScheme ?? tokenAuthScheme();
     const usr = opts?.user ?? tokenUsername();
     const pwd = opts?.pass ?? tokenPassword();
     const scp = opts?.scope ?? tokenScope();
 
     const params = new URLSearchParams();
     params.set("grant_type", gt);
-    if (cid) params.set("client_id", cid);
-    if (csec && tokenAuthScheme() !== "basic") params.set("client_secret", csec);
+    const hasSecret = Boolean(csec && csec.trim().length > 0);
+    const sendClientInBasicHeader = scheme === "basic" && Boolean(cid) && hasSecret;
+    if (!sendClientInBasicHeader) {
+      if (cid) params.set("client_id", cid);
+      if (hasSecret && csec !== MASKED_SECRET_PLACEHOLDER) params.set("client_secret", csec);
+    }
     if (gt === "password") {
       if (usr) params.set("username", usr);
-      if (pwd) params.set("password", pwd);
+      if (pwd && pwd !== MASKED_SECRET_PLACEHOLDER) params.set("password", pwd);
     }
     if (scp) params.set("scope", scp);
     setTokenBody(params.toString());
@@ -365,7 +371,7 @@ export default function Connections() {
     }
     setMethod("GET");
     if (!tokenUrl().trim()) {
-      setTokenUrl("https://ferriskey-host/realms/master/protocol/openid-connect/token");
+      setTokenUrl("https://auth.ux-ti.com/api/realms/master/protocol/openid-connect/token");
     }
     setTokenMethod("POST");
     setTokenAuthScheme("none");
@@ -2453,8 +2459,24 @@ export default function Connections() {
                             class="w-full rounded-lg border border-[#2a2a3a] bg-[#1e1e2e] p-2 text-xs text-white font-mono focus:border-amber-500 focus:outline-none"
                             value={tokenUrl()}
                             onInput={(e) => setTokenUrl(e.currentTarget.value)}
-                            placeholder="https://ferriskey-host/realms/master/protocol/openid-connect/token"
+                            placeholder="https://auth.ux-ti.com/api/realms/master/protocol/openid-connect/token"
                           />
+                          <Show when={/\/realms\/[^/]+\/?$/i.test(tokenUrl().trim().split("?")[0])}>
+                            <div class="mt-1.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/35 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-200">
+                              <span>
+                                ⚠️ Looks like an OIDC realm base URL (missing <code class="font-mono text-[10px]">/protocol/openid-connect/token</code>).
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setTokenUrl(`${tokenUrl().trim().replace(/\/+$/, "")}/protocol/openid-connect/token`)
+                                }
+                                class="rounded bg-amber-500/20 px-2 py-0.5 text-[10px] font-bold text-amber-100 hover:bg-amber-500/35 transition-colors"
+                              >
+                                Append /protocol/openid-connect/token
+                              </button>
+                            </div>
+                          </Show>
                         </div>
                         <div>
                           <label class="mb-1 block text-[11px] font-medium text-[#8b8b9e]">Method</label>
@@ -2497,7 +2519,13 @@ export default function Connections() {
                           <select
                             class="w-full rounded-lg border border-[#2a2a3a] bg-[#1e1e2e] p-2 text-xs text-white focus:border-amber-500 focus:outline-none"
                             value={tokenAuthScheme()}
-                            onChange={(e) => setTokenAuthScheme(e.currentTarget.value as any)}
+                            onChange={(e) => {
+                              const nextScheme = e.currentTarget.value as "none" | "basic" | "bearer";
+                              setTokenAuthScheme(nextScheme);
+                              if (tokenContentType() === "application/x-www-form-urlencoded") {
+                                syncFormEncodedBody({ authScheme: nextScheme });
+                              }
+                            }}
                           >
                             <option value="none">None (Credentials in Form/Body)</option>
                             <option value="basic">Basic Auth Header (Client ID : Secret)</option>
@@ -2557,9 +2585,12 @@ export default function Connections() {
                               />
                             </div>
                             <div>
-                              <label class="mb-1 block text-[11px] font-medium text-[#8b8b9e]">client_secret (optional)</label>
+                              <div class="mb-1 flex items-center justify-between">
+                                <label class="text-[11px] font-medium text-[#8b8b9e]">client_secret (optional)</label>
+                                <SecretFieldBadge value={tokenClientSecret()} compact={true} />
+                              </div>
                               <input
-                                type="password"
+                                type={isVaultSecretRef(tokenClientSecret()) ? "text" : "password"}
                                 class="w-full rounded-lg border border-[#2a2a3a] bg-[#1e1e2e] p-2 text-xs text-white font-mono focus:border-amber-500 focus:outline-none"
                                 value={tokenClientSecret()}
                                 onInput={(e) => {
@@ -2567,7 +2598,7 @@ export default function Connections() {
                                   setTokenClientSecret(cs);
                                   syncFormEncodedBody({ clientSecret: cs });
                                 }}
-                                placeholder="Optional client secret"
+                                placeholder="Optional client secret or bao:..."
                               />
                             </div>
                           </div>
@@ -2624,7 +2655,16 @@ export default function Connections() {
                         </div>
                       </Show>
 
-                      <Show when={tokenAuthScheme() === "basic"}>
+                      <Show when={tokenAuthScheme() === "basic" && tokenContentType() === "application/x-www-form-urlencoded"}>
+                        <div class="rounded-lg border border-blue-500/25 bg-blue-500/10 px-3 py-2 text-[11px] text-blue-200">
+                          🔐 <span class="font-semibold">RFC 6749 <code class="font-mono text-[10px]">client_secret_basic</code>:</span>{" "}
+                          The <code class="font-mono text-[10px]">Authorization: Basic</code> header will automatically encode{" "}
+                          <code class="font-mono text-[10px]">client_id : client_secret</code> from the fields above, while{" "}
+                          <code class="font-mono text-[10px]">username</code> and <code class="font-mono text-[10px]">password</code> are sent in the form body.
+                        </div>
+                      </Show>
+
+                      <Show when={tokenAuthScheme() === "basic" && tokenContentType() !== "application/x-www-form-urlencoded"}>
                         <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
                           <div>
                             <label class="mb-1 block text-[11px] font-medium text-[#8b8b9e]">Basic Auth Username / Client ID</label>
@@ -2636,9 +2676,12 @@ export default function Connections() {
                             />
                           </div>
                           <div>
-                            <label class="mb-1 block text-[11px] font-medium text-[#8b8b9e]">Basic Auth Password / Client Secret</label>
+                            <div class="mb-1 flex items-center justify-between">
+                              <label class="text-[11px] font-medium text-[#8b8b9e]">Basic Auth Password / Client Secret</label>
+                              <SecretFieldBadge value={tokenPassword()} compact={true} />
+                            </div>
                             <input
-                              type="password"
+                              type={isVaultSecretRef(tokenPassword()) ? "text" : "password"}
                               class="w-full rounded-lg border border-[#2a2a3a] bg-[#1e1e2e] p-2 text-xs text-white focus:border-amber-500 focus:outline-none"
                               value={tokenPassword()}
                               onInput={(e) => setTokenPassword(e.currentTarget.value)}
@@ -2816,6 +2859,16 @@ export default function Connections() {
                       <Show when={testResult().authDetails.jwt}>
                         <div class="pt-1 border-t border-[#2a2a3a]/60 flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-[10px]">
                           <span class="text-amber-300 font-bold">JWT Claims:</span>
+                          <Show when={testResult().authDetails.jwt.preferred_username}>
+                            <span>
+                              <span class="text-[#8b8b9e]">user:</span> {testResult().authDetails.jwt.preferred_username}
+                            </span>
+                          </Show>
+                          <Show when={testResult().authDetails.jwt.azp}>
+                            <span>
+                              <span class="text-[#8b8b9e]">azp:</span> {testResult().authDetails.jwt.azp}
+                            </span>
+                          </Show>
                           <Show when={testResult().authDetails.jwt.sub}>
                             <span>
                               <span class="text-[#8b8b9e]">sub:</span> {testResult().authDetails.jwt.sub}
@@ -2824,6 +2877,24 @@ export default function Connections() {
                           <Show when={testResult().authDetails.jwt.iss}>
                             <span>
                               <span class="text-[#8b8b9e]">iss:</span> {testResult().authDetails.jwt.iss}
+                            </span>
+                          </Show>
+                          <Show when={Array.isArray(testResult().authDetails.jwt.roles) && testResult().authDetails.jwt.roles.length > 0}>
+                            <span>
+                              <span class="text-[#8b8b9e]">roles:</span> {testResult().authDetails.jwt.roles.join(", ")}
+                            </span>
+                          </Show>
+                          <Show when={testResult().authDetails.jwt.client_roles && Object.keys(testResult().authDetails.jwt.client_roles).length > 0}>
+                            <span>
+                              <span class="text-[#8b8b9e]">client_roles:</span>{" "}
+                              {Object.entries(testResult().authDetails.jwt.client_roles as Record<string, string[]>)
+                                .map(([c, rs]) => `${c}=[${rs.join(",")}]`)
+                                .join("; ")}
+                            </span>
+                          </Show>
+                          <Show when={Array.isArray(testResult().authDetails.jwt.groups) && testResult().authDetails.jwt.groups.length > 0}>
+                            <span>
+                              <span class="text-[#8b8b9e]">groups:</span> {testResult().authDetails.jwt.groups.join(", ")}
                             </span>
                           </Show>
                           <Show when={testResult().authDetails.jwt.exp}>

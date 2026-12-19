@@ -5,6 +5,7 @@ import { listS3Objects, signS3RequestV4 } from "~/lib/s3Executor";
 import {
   getCredentialSecuritySummary,
   CONNECTION_SECRET_FIELDS,
+  MASKED_SECRET_PLACEHOLDER,
   type CredentialSecurityStatus,
 } from "~/lib/vaultRef";
 
@@ -395,27 +396,41 @@ export async function fetchPreRequestToken(rawConfig: {
       headers["Content-Type"] = "application/json";
     }
 
-    if (tokenAuthScheme === "basic" && (tokenUsername || tokenPassword || tokenClientId || tokenClientSecret)) {
-      const basicUser = tokenUsername || tokenClientId || "";
-      const basicPass = tokenPassword || tokenClientSecret || "";
-      const auth = Buffer.from(`${basicUser}:${basicPass}`).toString("base64");
-      headers["Authorization"] = `Basic ${auth}`;
-    } else if (tokenAuthScheme === "bearer" && tokenBearerToken) {
-      headers["Authorization"] = `Bearer ${tokenBearerToken}`;
+    const cleanSecret = (val?: string): string | undefined =>
+      typeof val === "string" && val.length > 0 && val !== MASKED_SECRET_PLACEHOLDER
+        ? val
+        : undefined;
+    const effClientSecret = cleanSecret(tokenClientSecret);
+    const effTokenPassword = cleanSecret(tokenPassword);
+    const effTokenBearer = cleanSecret(tokenBearerToken);
+    const hasClientCreds = Boolean(tokenClientId || effClientSecret);
+
+    if (tokenAuthScheme === "basic") {
+      // RFC 6749 §2.3.1 (client_secret_basic): authenticate the OAuth client via Basic Auth
+      // when client_id/client_secret are configured; fall back to tokenUsername/tokenPassword
+      // only for legacy non-OIDC Basic-authenticated token endpoints.
+      const basicUser = hasClientCreds ? (tokenClientId || "") : (tokenUsername || "");
+      const basicPass = hasClientCreds ? (effClientSecret || "") : (effTokenPassword || "");
+      if (basicUser || basicPass) {
+        const auth = Buffer.from(`${basicUser}:${basicPass}`).toString("base64");
+        headers["Authorization"] = `Basic ${auth}`;
+      }
+    } else if (tokenAuthScheme === "bearer" && effTokenBearer) {
+      headers["Authorization"] = `Bearer ${effTokenBearer}`;
     }
 
     let finalBody: string | undefined = undefined;
     if (tokenMethod !== "GET") {
       if (isFormUrlEncoded) {
         const params = new URLSearchParams();
-        // First parse existing body if any
+        // First parse existing body if any (ignoring masked placeholders)
         if (trimmedBody && trimmedBody !== "{}") {
           if (trimmedBody.startsWith("{")) {
             try {
               const parsedObj = JSON.parse(trimmedBody);
               if (parsedObj && typeof parsedObj === "object") {
                 for (const [k, v] of Object.entries(parsedObj)) {
-                  if (v !== undefined && v !== null && v !== "") {
+                  if (v !== undefined && v !== null && v !== "" && v !== MASKED_SECRET_PLACEHOLDER) {
                     params.set(k, String(v));
                   }
                 }
@@ -423,22 +438,34 @@ export async function fetchPreRequestToken(rawConfig: {
             } catch {}
           } else {
             const existingParams = new URLSearchParams(trimmedBody);
-            existingParams.forEach((v, k) => params.set(k, v));
+            existingParams.forEach((v, k) => {
+              if (v !== MASKED_SECRET_PLACEHOLDER) params.set(k, v);
+            });
           }
         }
         // Apply structured OIDC / FerrisKey fields if provided
         if (tokenGrantType && tokenGrantType !== "custom") {
           params.set("grant_type", tokenGrantType);
         }
-        if (tokenClientId) {
-          params.set("client_id", tokenClientId);
+        const usedBasicForClientAuth = Boolean(
+          tokenAuthScheme === "basic" && tokenClientId && effClientSecret
+        );
+        if (usedBasicForClientAuth) {
+          // RFC 6749 §2.3: avoid duplicating client credentials in the body when sent via Basic Auth header
+          params.delete("client_id");
+          params.delete("client_secret");
+        } else {
+          if (tokenClientId) {
+            params.set("client_id", tokenClientId);
+          }
+          if (effClientSecret) {
+            params.set("client_secret", effClientSecret);
+          }
         }
-        if (tokenClientSecret && tokenAuthScheme !== "basic") {
-          params.set("client_secret", tokenClientSecret);
-        }
-        if (tokenAuthScheme !== "basic" && (!tokenGrantType || tokenGrantType === "password")) {
+        const usedBasicForUserCreds = tokenAuthScheme === "basic" && !hasClientCreds;
+        if (!usedBasicForUserCreds && (!tokenGrantType || tokenGrantType === "password")) {
           if (tokenUsername) params.set("username", tokenUsername);
-          if (tokenPassword) params.set("password", tokenPassword);
+          if (effTokenPassword) params.set("password", effTokenPassword);
         }
         if (tokenScope) {
           params.set("scope", tokenScope);
@@ -488,11 +515,18 @@ export async function fetchPreRequestToken(rawConfig: {
     }
 
     if (!res.ok) {
+      const rawErrText = typeof resData === "object" ? JSON.stringify(resData) : String(resData);
+      let hint = "";
+      if (res.status === 401 && /\/realms\/[^/]+\/?$/i.test(targetUrl.split("?")[0])) {
+        hint = ` Hint: '${targetUrl}' looks like an OIDC realm base URL — append '/protocol/openid-connect/token'.`;
+      } else if (res.status === 400 && /update_password/i.test(rawErrText)) {
+        hint = " Hint: The user's password in the IdP is still marked temporary (required action 'update_password'). Re-set the password with temporary=false or complete a browser sign-in once.";
+      }
       return {
         success: false,
         latencyMs,
         response: resData,
-        error: `Token endpoint returned HTTP ${res.status}: ${typeof resData === "object" ? JSON.stringify(resData) : resData}`,
+        error: `Token endpoint returned HTTP ${res.status}: ${rawErrText}${hint}`,
       };
     }
 
@@ -527,8 +561,13 @@ export async function fetchPreRequestToken(rawConfig: {
 export interface JwtInspection {
   iss?: string;
   sub?: string;
+  preferred_username?: string;
+  azp?: string;
   aud?: string | string[];
   scope?: string;
+  roles?: string[];
+  client_roles?: Record<string, string[]>;
+  groups?: string[];
   iat?: string;
   exp?: string;
   expired?: boolean;
@@ -574,10 +613,44 @@ export function inspectJwtToken(token: string): JwtInspection | null {
     const result: JwtInspection = {};
     if (typeof claims.iss === "string") result.iss = claims.iss;
     if (typeof claims.sub === "string") result.sub = claims.sub;
+    if (typeof claims.preferred_username === "string") {
+      result.preferred_username = claims.preferred_username;
+    }
+    if (typeof claims.azp === "string") result.azp = claims.azp;
     if (typeof claims.aud === "string" || Array.isArray(claims.aud)) {
       result.aud = claims.aud;
     }
     if (typeof claims.scope === "string") result.scope = claims.scope;
+
+    const topRoles = Array.isArray(claims.roles)
+      ? claims.roles.filter((r: unknown): r is string => typeof r === "string")
+      : [];
+    const realmRoles = Array.isArray(claims.realm_access?.roles)
+      ? claims.realm_access.roles.filter((r: unknown): r is string => typeof r === "string")
+      : [];
+    const mergedRoles = Array.from(new Set([...topRoles, ...realmRoles]));
+    if (mergedRoles.length > 0) {
+      result.roles = mergedRoles;
+    }
+
+    if (claims.resource_access && typeof claims.resource_access === "object" && !Array.isArray(claims.resource_access)) {
+      const clientRoles: Record<string, string[]> = {};
+      for (const [clientKey, entry] of Object.entries(claims.resource_access as Record<string, any>)) {
+        if (Array.isArray(entry?.roles)) {
+          const valid = entry.roles.filter((r: unknown): r is string => typeof r === "string");
+          if (valid.length > 0) clientRoles[clientKey] = valid;
+        }
+      }
+      if (Object.keys(clientRoles).length > 0) {
+        result.client_roles = clientRoles;
+      }
+    }
+
+    if (Array.isArray(claims.groups)) {
+      const validGroups = claims.groups.filter((g: unknown): g is string => typeof g === "string");
+      if (validGroups.length > 0) result.groups = validGroups;
+    }
+
     if (typeof claims.iat === "number" && Number.isFinite(claims.iat)) {
       result.iat = new Date(claims.iat * 1000).toISOString();
     }
@@ -690,13 +763,16 @@ export async function testHttpAuth(rawConfig: any): Promise<AuthTestResult> {
       };
     }
 
+    const allowLegacyCredFallback = Boolean(
+      config.type === "oauth" || (!config.tokenClientId && !config.tokenGrantType)
+    );
     const tokenResult = await fetchPreRequestToken({
       tokenUrl: config.tokenUrl,
       tokenMethod: config.tokenMethod || config.method || "POST",
       tokenAuthScheme: config.tokenAuthScheme || config.authScheme,
-      tokenUsername: config.tokenUsername ?? config.username,
-      tokenPassword: config.tokenPassword ?? config.password,
-      tokenBearerToken: config.tokenBearerToken ?? config.bearerToken,
+      tokenUsername: config.tokenUsername ?? (allowLegacyCredFallback ? config.username : undefined),
+      tokenPassword: config.tokenPassword ?? (allowLegacyCredFallback ? config.password : undefined),
+      tokenBearerToken: config.tokenBearerToken ?? (allowLegacyCredFallback ? config.bearerToken : undefined),
       tokenGrantType: config.tokenGrantType,
       tokenClientId: config.tokenClientId,
       tokenClientSecret: config.tokenClientSecret,
@@ -1641,13 +1717,16 @@ export async function testHttpConnection(rawConfig: any): Promise<any> {
 
   // 1. Fetch token if OAuth pre-request is configured
   if (authType === "oauth") {
+    const allowLegacyCredFallback = Boolean(
+      config.type === "oauth" || (!config.tokenClientId && !config.tokenGrantType)
+    );
     tokenResult = await fetchPreRequestToken({
       tokenUrl: config.tokenUrl || config.url,
       tokenMethod: config.tokenMethod || config.method || "POST",
       tokenAuthScheme: config.tokenAuthScheme || config.authScheme,
-      tokenUsername: config.tokenUsername || config.username,
-      tokenPassword: config.tokenPassword || config.password,
-      tokenBearerToken: config.tokenBearerToken || config.bearerToken,
+      tokenUsername: config.tokenUsername || (allowLegacyCredFallback ? config.username : undefined),
+      tokenPassword: config.tokenPassword || (allowLegacyCredFallback ? config.password : undefined),
+      tokenBearerToken: config.tokenBearerToken || (allowLegacyCredFallback ? config.bearerToken : undefined),
       tokenGrantType: config.tokenGrantType,
       tokenClientId: config.tokenClientId,
       tokenClientSecret: config.tokenClientSecret,
