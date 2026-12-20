@@ -757,6 +757,26 @@ function coerceFieldValue(
       if (val === null || val === undefined || val === "") {
         return undefined;
       }
+      if (typeof val === "string") {
+        const trimmed = val.trim();
+        if (!trimmed) return undefined;
+        if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+          let parsed: unknown;
+          try {
+            parsed = JSON.parse(trimmed);
+          } catch (parseErr: any) {
+            const loc = fieldPath || field.name;
+            const err: any = new Error(
+              `Invalid JSON object string for gRPC field '${loc}' ('${fullName || resolved.name}'): ${parseErr?.message || String(parseErr)}`
+            );
+            err.errorSource = "client_schema";
+            throw err;
+          }
+          if (isPlainRecord(parsed)) {
+            return coerceGrpcRequest(resolved, parsed, fieldPath);
+          }
+        }
+      }
       const actualType = Array.isArray(val) ? "array" : typeof val;
       const loc = fieldPath || field.name;
       const err: any = new Error(
@@ -927,7 +947,31 @@ export function coerceGrpcRequest(
       if (value === undefined || value === null) continue;
       const elemFullName = normalizeTypeFullName(field.resolvedType);
       const isValueWkt = elemFullName === "google.protobuf.Value";
-      const items = Array.isArray(value) ? value : [value];
+      let items: unknown[];
+      if (Array.isArray(value)) {
+        items = value;
+      } else if (typeof value === "string") {
+        const trimmed = value.trim();
+        if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+          try {
+            const parsed = JSON.parse(trimmed);
+            items = Array.isArray(parsed) ? parsed : [value];
+          } catch (parseErr: any) {
+            if (field.resolvedType instanceof protobuf.Type && !isWellKnownType(elemFullName)) {
+              const err: any = new Error(
+                `Invalid JSON array string for gRPC field '${currentFieldPath}' ('${elemFullName || field.resolvedType.name}[]'): ${parseErr?.message || String(parseErr)}`
+              );
+              err.errorSource = "client_schema";
+              throw err;
+            }
+            items = [value];
+          }
+        } else {
+          items = [value];
+        }
+      } else {
+        items = [value];
+      }
       const listOut: any[] = [];
       for (let i = 0; i < items.length; i++) {
         const item = items[i];

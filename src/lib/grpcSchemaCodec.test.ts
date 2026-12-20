@@ -293,6 +293,77 @@ describe("grpcSchemaCodec", () => {
       ],
     });
 
+    // Valid JSON object string inside repeated message array coerces cleanly
+    expect(
+      coerceGrpcRequest(createReqType, {
+        space_id: "test3",
+        ns_policies: [
+          JSON.stringify({
+            policy_id: "my-policy-001",
+            description: "Grant view access",
+            cedar_text: "permit(principal, action, resource);",
+            extra_ignored_field: 123,
+          }),
+        ],
+      })
+    ).toEqual({
+      space_id: "test3",
+      ns_policies: [
+        {
+          policy_id: "my-policy-001",
+          description: "Grant view access",
+          cedar_text: "permit(principal, action, resource);",
+        },
+      ],
+    });
+
+    // Valid JSON array string passed directly to a repeated message field coerces cleanly
+    expect(
+      coerceGrpcRequest(createReqType, {
+        space_id: "test3",
+        ns_policies: JSON.stringify([
+          { policy_id: "p1", description: "d1", cedar_text: "permit(principal, action, resource);" },
+        ]),
+      })
+    ).toEqual({
+      space_id: "test3",
+      ns_policies: [
+        { policy_id: "p1", description: "d1", cedar_text: "permit(principal, action, resource);" },
+      ],
+    });
+
+    // Malformed JSON object string throws a clear JSON syntax client_schema error
+    expect(() =>
+      coerceGrpcRequest(createReqType, {
+        space_id: "test3",
+        ns_policies: ['{"policy_id": "broken"'],
+      })
+    ).toThrow(/expected JSON object matching 'rrm\.v1\.PolicyInput'/);
+
+    expect(() =>
+      coerceGrpcRequest(createReqType, {
+        space_id: "test3",
+        ns_policies: ['{"policy_id": broken}'],
+      })
+    ).toThrow(/Invalid JSON object string for gRPC field 'ns_policies\[0\]'/);
+
+    // Malformed JSON array string passed to repeated message field throws clear parse error
+    expect(() =>
+      coerceGrpcRequest(createReqType, {
+        space_id: "test3",
+        ns_policies: '[{"policy_id": broken}]',
+      })
+    ).toThrow(/Invalid JSON array string for gRPC field 'ns_policies'/);
+
+    // Scalar string field containing JSON stays a verbatim string (not parsed into object)
+    expect(
+      coerceGrpcRequest(protoMsgType, {
+        display_name: '{"keep":"as-string"}',
+      })
+    ).toEqual({
+      display_name: '{"keep":"as-string"}',
+    });
+
     // Empty string on an optional singular message field stays omitted without throwing
     expect(coerceGrpcRequest(protoMsgType, { nested_meta: "" })).toEqual({});
 
