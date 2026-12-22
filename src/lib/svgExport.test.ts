@@ -216,4 +216,21 @@ describe("buildWorkflowGraphSvg", () => {
     expect(svg).toContain("#86efac");
     expect(svg).toContain("#7dd3fc");
   });
+
+  it("connects bottom-center to top-center anchors when orientation is vertical", () => {
+    const svg = buildWorkflowGraphSvg(
+      [
+        { id: "n1", stepId: "step_1", type: "rest", category: "source", x: 100, y: 100, width: 280, height: 180 },
+        { id: "n2", stepId: "step_2", type: "table", category: "target", x: 100, y: 380, width: 280, height: 180 },
+      ],
+      [{ fromNodeId: "n1", toNodeId: "n2", color: "#86efac" }],
+      { title: "Vertical Flow", orientation: "vertical" }
+    );
+    // Expected offX = 60 - 100 = -40 -> x_center = 100 - 40 + 140 = 200
+    // Expected offY = 60 - 100 + 32 = -8 -> y1 = 100 - 8 + 180 = 272, y2 = 380 - 8 = 372
+    expect(svg).toContain("M 200 272 C 200 ");
+    expect(svg).toContain(", 200 372");
+    expect(svg).toContain('<circle cx="200" cy="272"');
+    expect(svg).toContain('<circle cx="200" cy="372"');
+  });
 });

@@ -1032,11 +1032,12 @@ const WF_CAT_COLORS: Record<"source" | "transform" | "target", { border: string;
 export function buildWorkflowGraphSvg(
   nodes: WorkflowSvgNode[],
   connections: WorkflowSvgConnection[],
-  options?: { title?: string }
+  options?: { title?: string; orientation?: "vertical" | "horizontal" }
 ): string {
   const defaultW = 290;
   const defaultH = 160;
   const pad = 60;
+  const isVertical = options?.orientation === "vertical";
 
   if (!Array.isArray(nodes) || nodes.length === 0) {
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 450" width="800" height="450"><rect width="800" height="450" rx="12" fill="#09090f" /><text x="400" y="225" text-anchor="middle" fill="#8b8b9e" font-family="sans-serif" font-size="14">Empty Workflow Graph</text></svg>`;
@@ -1066,11 +1067,19 @@ export function buildWorkflowGraphSvg(
       const src = nodeMap.get(conn.fromNodeId);
       const dst = nodeMap.get(conn.toNodeId);
       if (!src || !dst) return "";
-      const x1 = src.x + offX + src.w;
-      const y1 = src.y + offY + src.h / 2;
-      const x2 = dst.x + offX;
-      const y2 = dst.y + offY + dst.h / 2;
-      const dx = Math.max(60, Math.abs(x2 - x1) * 0.5);
+      const x1 = isVertical ? src.x + offX + src.w / 2 : src.x + offX + src.w;
+      const y1 = isVertical ? src.y + offY + src.h : src.y + offY + src.h / 2;
+      const x2 = isVertical ? dst.x + offX + dst.w / 2 : dst.x + offX;
+      const y2 = isVertical ? dst.y + offY : dst.y + offY + dst.h / 2;
+      const curveD = isVertical
+        ? (() => {
+            const dy = Math.max(48, Math.abs(y2 - y1) * 0.48);
+            return `M ${n(x1)} ${n(y1)} C ${n(x1)} ${n(y1 + dy)}, ${n(x2)} ${n(y2 - dy)}, ${n(x2)} ${n(y2)}`;
+          })()
+        : (() => {
+            const dx = Math.max(60, Math.abs(x2 - x1) * 0.5);
+            return `M ${n(x1)} ${n(y1)} C ${n(x1 + dx)} ${n(y1)}, ${n(x2 - dx)} ${n(y2)}, ${n(x2)} ${n(y2)}`;
+          })();
       const stroke = conn.color || "#8b5cf6";
       const dashAttr = conn.dashed ? ' stroke-dasharray="8 5"' : "";
       const mx = (x1 + x2) / 2;
@@ -1082,7 +1091,7 @@ export function buildWorkflowGraphSvg(
           `<text x="${n(mx)}" y="${n(my + 3.5)}" text-anchor="middle" fill="#f8fafc" font-family="sans-serif" font-size="9.5" font-weight="700">${escapeXml(labelTxt)}</text>`
         : "";
       return (
-        `<path d="M ${n(x1)} ${n(y1)} C ${n(x1 + dx)} ${n(y1)}, ${n(x2 - dx)} ${n(y2)}, ${n(x2)} ${n(y2)}" fill="none" stroke="${escapeXml(stroke)}" stroke-width="2.5"${dashAttr} stroke-opacity="0.9" />` +
+        `<path d="${curveD}" fill="none" stroke="${escapeXml(stroke)}" stroke-width="2.5"${dashAttr} stroke-opacity="0.9" />` +
         `<circle cx="${n(x1)}" cy="${n(y1)}" r="4.5" fill="${escapeXml(stroke)}" stroke="#09090f" stroke-width="1.5" />` +
         `<circle cx="${n(x2)}" cy="${n(y2)}" r="4.5" fill="${escapeXml(stroke)}" stroke="#09090f" stroke-width="1.5" />` +
         labelXml

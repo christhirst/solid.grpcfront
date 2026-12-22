@@ -382,7 +382,86 @@ body {
 }
 
 .wf-graph-node.selected {
-  box-shadow: 0 0 0 2.5px var(--wf-accent, #a855f7), 0 16px 44px rgba(0, 0, 0, 0.72);
+  border-color: var(--wf-accent, #a855f7) !important;
+  box-shadow:
+    0 0 0 2.5px var(--wf-accent, #a855f7),
+    0 0 28px color-mix(in srgb, var(--wf-accent, #a855f7) 35%, transparent),
+    0 16px 44px rgba(0, 0, 0, 0.72);
+}
+
+.wf-graph-node--error:not(.selected) {
+  border-color: rgba(244, 63, 94, 0.85) !important;
+  box-shadow: 0 0 0 2px rgba(244, 63, 94, 0.22), 0 12px 32px rgba(0, 0, 0, 0.6);
+}
+
+.wf-graph-node--vertical {
+  border-radius: 14px;
+}
+
+.wf-graph-ports-top {
+  position: absolute;
+  top: -8px;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  z-index: 5;
+  pointer-events: none;
+}
+
+.wf-graph-ports-bottom {
+  position: absolute;
+  bottom: -8px;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  z-index: 5;
+  pointer-events: none;
+}
+
+.wf-graph-ports-top .wf-graph-port,
+.wf-graph-ports-bottom .wf-graph-port {
+  pointer-events: auto;
+  margin: 0;
+}
+
+.wf-split-resizer {
+  position: relative;
+  width: 6px;
+  flex-shrink: 0;
+  cursor: col-resize;
+  background: #161622;
+  border-left: 1px solid #242436;
+  border-right: 1px solid #242436;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.wf-split-resizer:hover,
+.wf-split-resizer[data-dragging="true"] {
+  background: rgba(139, 92, 246, 0.35);
+  border-color: rgba(139, 92, 246, 0.7);
+}
+
+.wf-split-resizer::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 2px;
+  height: 36px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.45);
+}
+
+.wf-split-resizer:hover::after,
+.wf-split-resizer[data-dragging="true"]::after {
+  background: #c084fc;
 }
 
 .wf-graph-node--loop {
@@ -754,6 +833,29 @@ svg.connection:not(.wf-graph-connection) path,
   background: rgba(255, 255, 255, 0.94);
   color: var(--theme-text-primary);
   box-shadow: 0 10px 28px rgba(51, 65, 85, 0.14);
+}
+
+:root[data-theme="light"] .wf-graph-node.selected {
+  border-color: var(--wf-accent, #7c3aed) !important;
+  box-shadow:
+    0 0 0 2.5px var(--wf-accent, #7c3aed),
+    0 0 24px color-mix(in srgb, var(--wf-accent, #7c3aed) 28%, transparent),
+    0 12px 32px rgba(51, 65, 85, 0.22);
+}
+
+:root[data-theme="light"] .wf-split-resizer {
+  background: rgba(226, 232, 240, 0.9);
+  border-color: var(--theme-border);
+}
+
+:root[data-theme="light"] .wf-split-resizer:hover,
+:root[data-theme="light"] .wf-split-resizer[data-dragging="true"] {
+  background: rgba(139, 92, 246, 0.22);
+  border-color: rgba(124, 58, 237, 0.65);
+}
+
+:root[data-theme="light"] .wf-split-resizer::after {
+  background: rgba(100, 116, 139, 0.55);
 }
 
 :root[data-theme="light"] .wf-graph-node .text-white {

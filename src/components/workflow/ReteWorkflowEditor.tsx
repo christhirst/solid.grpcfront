@@ -15,6 +15,15 @@ import {
   type WorkflowGraphTopology,
 } from "~/lib/workflowGraphVisuals";
 import { buildWorkflowGraphSvg, downloadSvgString, type WorkflowSvgConnection, type WorkflowSvgNode } from "~/lib/svgExport";
+import {
+  computeWorkflowAutoLayout,
+  computeWorkflowEdgePath,
+  HORIZONTAL_NODE_HEIGHT,
+  HORIZONTAL_NODE_WIDTH,
+  VERTICAL_NODE_HEIGHT,
+  VERTICAL_NODE_WIDTH,
+  type GraphOrientation,
+} from "~/lib/workflowGraphLayout";
 
 const dataSocket = new ClassicPreset.Socket("data");
 
@@ -293,288 +302,371 @@ function WorkflowSocket() {
   return <div class="wf-graph-socket" title="Drag to connect steps" />;
 }
 
-function WorkflowStepNodeCard(props: { data: StepNode; emit: any }) {
-  const theme = createMemo<StepVisualTheme>(() =>
-    getStepVisualTheme(props.data.stepType, props.data.category)
-  );
-  const summary = createMemo(() =>
-    summarizeStepForNode(props.data.step, props.data.connectionName)
-  );
-  const isDryRun = () => Boolean(props.data.step?.dryRun && isExternalStepType(props.data.stepType));
-  const isLoop = () => props.data.stepType === "loop";
-  const isJoinStep = () => props.data.stepType === "join";
-  const isTimer = () => props.data.stepType === "timer";
-  const isTransform = () => props.data.stepType === "transform" || props.data.stepType === "text_transform";
-  const inputEntries = createMemo(() => Object.entries(props.data.inputs || {}).filter(([, v]) => Boolean(v)));
-  const outputEntries = createMemo(() => Object.entries(props.data.outputs || {}).filter(([, v]) => Boolean(v)));
+function createWorkflowStepNodeCard(opts: {
+  getSelectedStepId: () => string | null;
+  getOrientation: () => GraphOrientation;
+  getStepIndex: (stepId: string) => number;
+}) {
+  return function WorkflowStepNodeCard(props: { data: StepNode; emit: any }) {
+    const theme = createMemo<StepVisualTheme>(() =>
+      getStepVisualTheme(props.data.stepType, props.data.category)
+    );
+    const summary = createMemo(() =>
+      summarizeStepForNode(props.data.step, props.data.connectionName)
+    );
+    const isDryRun = () => Boolean(props.data.step?.dryRun && isExternalStepType(props.data.stepType));
+    const isLoop = () => props.data.stepType === "loop";
+    const isJoinStep = () => props.data.stepType === "join";
+    const isTimer = () => props.data.stepType === "timer";
+    const isTransform = () => props.data.stepType === "transform" || props.data.stepType === "text_transform";
+    const isSelected = () => opts.getSelectedStepId() === props.data.stepId || Boolean(props.data.selected);
+    const isVertical = () => opts.getOrientation() === "vertical";
+    const stepNumber = () => {
+      const idx = opts.getStepIndex(props.data.stepId);
+      return idx >= 0 ? idx + 1 : 0;
+    };
+    const cardWidth = () => (isVertical() ? VERTICAL_NODE_WIDTH : HORIZONTAL_NODE_WIDTH);
+    const inputEntries = createMemo(() => Object.entries(props.data.inputs || {}).filter(([, v]) => Boolean(v)));
+    const outputEntries = createMemo(() => Object.entries(props.data.outputs || {}).filter(([, v]) => Boolean(v)));
 
-  const roleChip = () => {
-    if (props.data.category === "target") return "TARGET";
-    if (isLoop()) return "ITERATOR";
-    if (isJoinStep()) return "JOIN";
-    if (isTimer()) return "DELAY";
-    if (isTransform()) return "LOGIC";
-    return props.data.category === "source" ? "SOURCE" : "STEP";
-  };
+    const roleChip = () => {
+      if (props.data.category === "target") return "TARGET";
+      if (isLoop()) return "ITERATOR";
+      if (isJoinStep()) return "JOIN";
+      if (isTimer()) return "DELAY";
+      if (isTransform()) return "LOGIC";
+      return props.data.category === "source" ? "SOURCE" : "STEP";
+    };
 
-  return (
-    <div
-      data-testid="node"
-      data-archetype={theme().archetype}
-      data-dry-run={isDryRun() ? "true" : "false"}
-      class={`wf-graph-node ${props.data.selected ? "selected" : ""} ${isLoop() ? "wf-graph-node--loop" : ""} ${isJoinStep() || props.data.isJoin ? "wf-graph-node--join" : ""} ${isTimer() ? "wf-graph-node--timer" : ""} ${isDryRun() ? "wf-graph-node--dryrun" : ""}`}
-      style={{
-        width: `${props.data.width || 310}px`,
-        "border-color": isDryRun() ? "#f59e0b" : theme().borderColor,
-        "--wf-accent": theme().accentHex,
-        "--wf-socket-color": isDryRun() ? "#f59e0b" : theme().socketColor,
-      }}
-    >
-      {/* Top Color Accent Bar */}
+    return (
       <div
-        class="wf-graph-node__bar"
-        style={{ background: isDryRun() ? "repeating-linear-gradient(90deg, #f59e0b 0 8px, #06b6d4 8px 16px)" : theme().accentHex }}
-      />
+        data-testid="node"
+        data-archetype={theme().archetype}
+        data-dry-run={isDryRun() ? "true" : "false"}
+        data-selected={isSelected() ? "true" : "false"}
+        class={`wf-graph-node ${isSelected() ? "selected" : ""} ${isVertical() ? "wf-graph-node--vertical" : ""} ${props.data.lastRunStatus === "error" ? "wf-graph-node--error" : ""} ${isLoop() ? "wf-graph-node--loop" : ""} ${isJoinStep() || props.data.isJoin ? "wf-graph-node--join" : ""} ${isTimer() ? "wf-graph-node--timer" : ""} ${isDryRun() ? "wf-graph-node--dryrun" : ""}`}
+        style={{
+          width: `${cardWidth()}px`,
+          "border-color": isDryRun() ? "#f59e0b" : theme().borderColor,
+          "--wf-accent": theme().accentHex,
+          "--wf-socket-color": isDryRun() ? "#f59e0b" : theme().socketColor,
+        }}
+      >
+        {/* Vertical Mode: Top Input Sockets */}
+        <Show when={isVertical() && inputEntries().length > 0}>
+          <div class="wf-graph-ports-top">
+            <For each={inputEntries()}>
+              {([key, input], idx) => {
+                const branchMeta = () => props.data.incomingBranches?.[idx()];
+                return (
+                  <div
+                    class="wf-graph-port wf-graph-port--top"
+                    data-testid={`input-${key}`}
+                    title={branchMeta() ? `From ${branchMeta()!.sourceId} (${branchMeta()!.label})` : input!.label || "Input"}
+                    style={branchMeta() ? { "--wf-port-color": branchMeta()!.color } : undefined}
+                  >
+                    <SolidPresets.classic.RefSocket
+                      name="input-socket"
+                      side="input"
+                      socketKey={key}
+                      nodeId={props.data.id}
+                      emit={props.emit}
+                      payload={input!.socket}
+                    />
+                  </div>
+                );
+              }}
+            </For>
+          </div>
+        </Show>
 
-      {/* Header Band */}
-      <div class="wf-graph-node__header" style={{ background: theme().headerBg }}>
-        <div class="flex items-center gap-1.5 min-w-0">
-          <span class="text-sm leading-none shrink-0">{theme().icon}</span>
-          <span
-            class="px-1.5 py-0.5 rounded text-[9px] font-extrabold tracking-wider uppercase shrink-0"
-            style={{ background: theme().badgeBg, color: theme().badgeText }}
-          >
-            {theme().protocolLabel}
-          </span>
-        </div>
-        <div class="flex items-center gap-1 shrink-0">
-          <Show when={props.data.isFork}>
+        {/* Top Color Accent Bar */}
+        <div
+          class="wf-graph-node__bar"
+          style={{ background: isDryRun() ? "repeating-linear-gradient(90deg, #f59e0b 0 8px, #06b6d4 8px 16px)" : theme().accentHex }}
+        />
+
+        {/* Header Band */}
+        <div class="wf-graph-node__header" style={{ background: theme().headerBg }}>
+          <div class="flex items-center gap-1.5 min-w-0">
+            <Show when={stepNumber() > 0}>
+              <span class="px-1.5 py-0.5 rounded bg-black/35 text-[9px] font-mono font-bold text-[#e2e8f0] border border-white/10 shrink-0">
+                #{stepNumber()}
+              </span>
+            </Show>
+            <span class="text-sm leading-none shrink-0">{theme().icon}</span>
             <span
-              class="px-1.5 py-0.5 rounded text-[9px] font-extrabold uppercase tracking-wider bg-emerald-500/20 text-emerald-200 border border-emerald-400/45"
-              title={`Splits into ${props.data.forkCount} parallel branches`}
+              class="px-1.5 py-0.5 rounded text-[9px] font-extrabold tracking-wider uppercase shrink-0"
+              style={{ background: theme().badgeBg, color: theme().badgeText }}
             >
-              ⑂ FORK ×{props.data.forkCount}
+              {theme().protocolLabel}
             </span>
-          </Show>
-          <Show when={props.data.isJoin && props.data.joinCount >= 2}>
-            <span
-              class="px-1.5 py-0.5 rounded text-[9px] font-extrabold uppercase tracking-wider bg-teal-500/20 text-teal-200 border border-teal-400/45"
-              title={`Joins ${props.data.joinCount} incoming branches`}
-            >
-              ⑃ JOIN ×{props.data.joinCount}
-            </span>
-          </Show>
-          <Show when={props.data.step?.skipFailure || props.data.step?.joinSkipFailure}>
-            <span
-              class="px-1.5 py-0.5 rounded text-[8.5px] font-bold uppercase bg-amber-500/15 text-amber-200 border border-amber-400/35"
-              title="Skip failure enabled (Windmill-style): errors are skipped without failing sibling branches"
-            >
-              skip err
-            </span>
-          </Show>
-          <Show when={isDryRun()}>
-            <span class="px-1.5 py-0.5 rounded text-[9px] font-extrabold uppercase tracking-wider bg-amber-500/25 text-amber-200 border border-amber-400/50">
-              🧪 DRY RUN
-            </span>
-          </Show>
-          <Show when={!isDryRun() && props.data.lastRunStatus}>
-            <span
-              class={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
-                props.data.lastRunStatus === "dry_run"
-                  ? "bg-amber-500/20 text-amber-200"
+          </div>
+          <div class="flex items-center gap-1 shrink-0">
+            <Show when={props.data.isFork}>
+              <span
+                class="px-1.5 py-0.5 rounded text-[9px] font-extrabold uppercase tracking-wider bg-emerald-500/20 text-emerald-200 border border-emerald-400/45"
+                title={`Splits into ${props.data.forkCount} parallel branches`}
+              >
+                ⑂ ×{props.data.forkCount}
+              </span>
+            </Show>
+            <Show when={props.data.isJoin && props.data.joinCount >= 2}>
+              <span
+                class="px-1.5 py-0.5 rounded text-[9px] font-extrabold uppercase tracking-wider bg-teal-500/20 text-teal-200 border border-teal-400/45"
+                title={`Joins ${props.data.joinCount} incoming branches`}
+              >
+                ⑃ ×{props.data.joinCount}
+              </span>
+            </Show>
+            <Show when={props.data.step?.skipFailure || props.data.step?.joinSkipFailure}>
+              <span
+                class="px-1.5 py-0.5 rounded text-[8.5px] font-bold uppercase bg-amber-500/15 text-amber-200 border border-amber-400/35"
+                title="Skip failure enabled (Windmill-style): errors are skipped without failing sibling branches"
+              >
+                skip err
+              </span>
+            </Show>
+            <Show when={isDryRun()}>
+              <span class="px-1.5 py-0.5 rounded text-[9px] font-extrabold uppercase tracking-wider bg-amber-500/25 text-amber-200 border border-amber-400/50">
+                🧪 DRY
+              </span>
+            </Show>
+            <Show when={!isDryRun() && props.data.lastRunStatus}>
+              <span
+                class={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
+                  props.data.lastRunStatus === "dry_run"
+                    ? "bg-amber-500/20 text-amber-200"
+                    : props.data.lastRunStatus === "success"
+                      ? "bg-emerald-500/20 text-emerald-300"
+                      : props.data.lastRunStatus === "waiting_approval"
+                        ? "bg-amber-500/20 text-amber-300"
+                        : "bg-rose-500/20 text-rose-300"
+                }`}
+                title={
+                  props.data.lastRunPayloadCount !== undefined
+                    ? `${props.data.lastRunPayloadCount} payload(s)`
+                    : props.data.lastRunLatencyMs !== undefined
+                      ? `${props.data.lastRunLatencyMs}ms`
+                      : props.data.lastRunStatus
+                }
+              >
+                {props.data.lastRunStatus === "dry_run"
+                  ? "🧪"
                   : props.data.lastRunStatus === "success"
-                    ? "bg-emerald-500/20 text-emerald-300"
+                    ? "✓"
                     : props.data.lastRunStatus === "waiting_approval"
-                      ? "bg-amber-500/20 text-amber-300"
-                      : "bg-rose-500/20 text-rose-300"
-              }`}
-              title={
-                props.data.lastRunPayloadCount !== undefined
-                  ? `${props.data.lastRunPayloadCount} payload(s)`
-                  : props.data.lastRunLatencyMs !== undefined
-                    ? `${props.data.lastRunLatencyMs}ms`
-                    : props.data.lastRunStatus
+                      ? "⏳"
+                      : "✗"}
+              </span>
+            </Show>
+            <Show
+              when={isSelected()}
+              fallback={
+                <span class="px-1.5 py-0.5 rounded text-[9px] font-semibold bg-white/5 text-[#9ca3af] border border-white/10">
+                  {roleChip()}
+                </span>
               }
             >
-              {props.data.lastRunStatus === "dry_run"
-                ? "🧪"
-                : props.data.lastRunStatus === "success"
-                  ? "✓"
-                  : props.data.lastRunStatus === "waiting_approval"
-                    ? "⏳"
-                    : "✗"}
-            </span>
-          </Show>
-          <span class="px-1.5 py-0.5 rounded text-[9px] font-semibold bg-white/5 text-[#9ca3af] border border-white/10">
-            {roleChip()}
-          </span>
-        </div>
-      </div>
-
-      {/* Inside-Loop Ribbon */}
-      <Show when={props.data.insideLoopId}>
-        <div class="px-3 py-1 bg-amber-500/15 border-b border-amber-500/30 flex items-center gap-1.5 text-[10px] font-semibold text-amber-200">
-          <span>🔁</span>
-          <span class="truncate">Runs inside Loop ({props.data.insideLoopId})</span>
-        </div>
-      </Show>
-      <Show when={!props.data.insideLoopId && props.data.runAfterLoopId}>
-        <div class="px-3 py-1 bg-emerald-500/12 border-b border-emerald-500/25 flex items-center gap-1.5 text-[10px] font-semibold text-emerald-200">
-          <span>⏭</span>
-          <span class="truncate">Runs once after Loop ({props.data.runAfterLoopId})</span>
-        </div>
-      </Show>
-
-      {/* Main Content */}
-      <div class="px-3 py-2.5 space-y-2">
-        <div class="min-w-0">
-          <div class="text-[10px] font-mono text-[#8b8b9e] truncate">{props.data.stepId}</div>
-          <div class="text-xs font-bold text-white truncate mt-0.5" title={summary().headline}>
-            {summary().headline}
+              <span class="px-1.5 py-0.5 rounded text-[9px] font-bold bg-purple-500/30 text-purple-100 border border-purple-400/60">
+                Editing →
+              </span>
+            </Show>
           </div>
-          <Show when={summary().subtitle}>
-            <div class="text-[10px] text-[#9ca3af] truncate mt-0.5">{summary().subtitle}</div>
+        </div>
+
+        {/* Inside-Loop Ribbon */}
+        <Show when={props.data.insideLoopId}>
+          <div class="px-3 py-1 bg-amber-500/15 border-b border-amber-500/30 flex items-center gap-1.5 text-[10px] font-semibold text-amber-200">
+            <span>🔁</span>
+            <span class="truncate">Runs inside Loop ({props.data.insideLoopId})</span>
+          </div>
+        </Show>
+        <Show when={!props.data.insideLoopId && props.data.runAfterLoopId}>
+          <div class="px-3 py-1 bg-emerald-500/12 border-b border-emerald-500/25 flex items-center gap-1.5 text-[10px] font-semibold text-emerald-200">
+            <span>⏭</span>
+            <span class="truncate">Runs once after Loop ({props.data.runAfterLoopId})</span>
+          </div>
+        </Show>
+
+        {/* Main Content */}
+        <div class={`px-3 ${isVertical() ? "py-2.5" : "py-2.5"} space-y-1.5`}>
+          <div class="min-w-0">
+            <div class="text-[10px] font-mono text-[#8b8b9e] truncate">{props.data.stepId}</div>
+            <div class="text-xs font-bold text-white truncate mt-0.5" title={summary().headline}>
+              {summary().headline}
+            </div>
+            <Show when={summary().subtitle}>
+              <div class="text-[10px] text-[#9ca3af] truncate mt-0.5">{summary().subtitle}</div>
+            </Show>
+          </div>
+
+          <Show when={summary().pills.length > 0}>
+            <div class="flex flex-wrap gap-1">
+              <For each={summary().pills}>
+                {(pill) => (
+                  <span class="px-1.5 py-0.5 rounded bg-white/5 border border-white/10 text-[9.5px] font-mono text-[#cbd5e1]">
+                    {pill}
+                  </span>
+                )}
+              </For>
+            </div>
+          </Show>
+
+          {/* Loop Body Preview Box */}
+          <Show when={isLoop()}>
+            <div class="rounded-lg border border-dashed border-amber-500/45 bg-amber-950/25 px-2 py-1.5 space-y-1">
+              <div class="text-[9px] font-bold uppercase tracking-wider text-amber-300 flex items-center justify-between">
+                <span>🔁 Loop Body Steps</span>
+                <span>{props.data.loopBodyTargets.length}</span>
+              </div>
+              <Show
+                when={props.data.loopBodyTargets.length > 0}
+                fallback={
+                  <div class="text-[9.5px] italic text-amber-200/70">
+                    Connect output to a gRPC / HTTP / DB step
+                  </div>
+                }
+              >
+                <div class="flex flex-wrap gap-1">
+                  <For each={props.data.loopBodyTargets}>
+                    {(bt) => (
+                      <span
+                        class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9.5px] font-semibold border"
+                        style={{
+                          "border-color": `${bt.color}66`,
+                          background: `${bt.color}1f`,
+                          color: "#f8fafc",
+                        }}
+                      >
+                        <span>{bt.icon}</span>
+                        <span class="truncate max-w-[140px]">{bt.label}</span>
+                        <Show when={bt.dryRun}>
+                          <span class="text-amber-300">🧪</span>
+                        </Show>
+                      </span>
+                    )}
+                  </For>
+                </div>
+              </Show>
+            </div>
           </Show>
         </div>
 
-        <Show when={summary().pills.length > 0}>
-          <div class="flex flex-wrap gap-1">
-            <For each={summary().pills}>
-              {(pill) => (
-                <span class="px-1.5 py-0.5 rounded bg-white/5 border border-white/10 text-[9.5px] font-mono text-[#cbd5e1]">
-                  {pill}
+        {/* Horizontal Mode: Left/Right Sockets Area */}
+        <Show when={!isVertical()}>
+          <div class="wf-graph-node__sockets px-3 py-2 border-t border-white/10 flex items-center justify-between gap-2">
+            <div class="flex flex-col gap-1.5 min-w-0">
+              <For each={inputEntries()}>
+                {([key, input], idx) => {
+                  const branchMeta = () => props.data.incomingBranches?.[idx()];
+                  return (
+                    <div
+                      class="wf-graph-port wf-graph-port--in"
+                      data-testid={`input-${key}`}
+                      style={branchMeta() ? { "--wf-port-color": branchMeta()!.color } : undefined}
+                    >
+                      <SolidPresets.classic.RefSocket
+                        name="input-socket"
+                        side="input"
+                        socketKey={key}
+                        nodeId={props.data.id}
+                        emit={props.emit}
+                        payload={input!.socket}
+                      />
+                      <span
+                        class="text-[10px] font-semibold truncate"
+                        style={{ color: branchMeta() ? branchMeta()!.color : "#9ca3af" }}
+                        title={branchMeta() ? `Connected from ${branchMeta()!.sourceId}` : input!.label || "Input"}
+                      >
+                        {input!.label || "Input"}
+                      </span>
+                    </div>
+                  );
+                }}
+              </For>
+            </div>
+            <div class="flex flex-col items-end gap-1.5 min-w-0">
+              <For each={outputEntries()}>
+                {([key, output]) => (
+                  <div class="wf-graph-port wf-graph-port--out" data-testid={`output-${key}`}>
+                    <span class="text-[10px] font-semibold text-[#cbd5e1] truncate">{output!.label || "Output"}</span>
+                    <SolidPresets.classic.RefSocket
+                      name="output-socket"
+                      side="output"
+                      socketKey={key}
+                      nodeId={props.data.id}
+                      emit={props.emit}
+                      payload={output!.socket}
+                    />
+                  </div>
+                )}
+              </For>
+            </div>
+          </div>
+        </Show>
+
+        {/* Connected-To / Fork-Branches Protocol Footer */}
+        <Show when={props.data.outgoingTargets.length > 0 && !isLoop()}>
+          <div class={`px-3 py-1.5 border-t border-white/10 bg-black/25 flex flex-wrap items-center gap-1 rounded-b-[14px] ${isVertical() ? "pb-2.5" : ""}`}>
+            <span class="text-[9px] uppercase tracking-wider text-[#94a3b8] font-semibold mr-0.5">
+              {props.data.isFork ? "⑂ Forks:" : "To:"}
+            </span>
+            <For each={props.data.outgoingTargets}>
+              {(tgt) => (
+                <span
+                  class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-semibold border"
+                  style={{
+                    "border-color": `${tgt.color}88`,
+                    background: `${tgt.color}22`,
+                    color: "#f8fafc",
+                  }}
+                  title={`Connected to ${tgt.id}`}
+                >
+                  <span class="inline-block w-1.5 h-1.5 rounded-full shrink-0" style={{ background: tgt.color }} />
+                  <span>{tgt.icon}</span>
+                  <span class="truncate max-w-[120px]">{tgt.label}</span>
+                  <Show when={tgt.dryRun}>
+                    <span class="text-amber-300">🧪</span>
+                  </Show>
                 </span>
               )}
             </For>
           </div>
         </Show>
 
-        {/* Loop Body Preview Box */}
-        <Show when={isLoop()}>
-          <div class="rounded-lg border border-dashed border-amber-500/45 bg-amber-950/25 px-2 py-1.5 space-y-1">
-            <div class="text-[9px] font-bold uppercase tracking-wider text-amber-300 flex items-center justify-between">
-              <span>🔁 Loop Body Steps</span>
-              <span>{props.data.loopBodyTargets.length}</span>
-            </div>
-            <Show
-              when={props.data.loopBodyTargets.length > 0}
-              fallback={
-                <div class="text-[9.5px] italic text-amber-200/70">
-                  Connect output to a gRPC / HTTP / DB step
-                </div>
-              }
-            >
-              <div class="flex flex-wrap gap-1">
-                <For each={props.data.loopBodyTargets}>
-                  {(bt) => (
-                    <span
-                      class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9.5px] font-semibold border"
-                      style={{
-                        "border-color": `${bt.color}66`,
-                        background: `${bt.color}1f`,
-                        color: "#f8fafc",
-                      }}
-                    >
-                      <span>{bt.icon}</span>
-                      <span class="truncate max-w-[140px]">{bt.label}</span>
-                      <Show when={bt.dryRun}>
-                        <span class="text-amber-300">🧪</span>
-                      </Show>
-                    </span>
-                  )}
-                </For>
-              </div>
-            </Show>
-          </div>
-        </Show>
-      </div>
-
-      {/* Sockets Area */}
-      <div class="wf-graph-node__sockets px-3 py-2 border-t border-white/10 flex items-center justify-between gap-2">
-        <div class="flex flex-col gap-1.5 min-w-0">
-          <For each={inputEntries()}>
-            {([key, input], idx) => {
-              const branchMeta = () => props.data.incomingBranches?.[idx()];
-              return (
+        {/* Vertical Mode: Bottom Output Socket */}
+        <Show when={isVertical() && outputEntries().length > 0}>
+          <div class="wf-graph-ports-bottom">
+            <For each={outputEntries()}>
+              {([key, output]) => (
                 <div
-                  class="wf-graph-port wf-graph-port--in"
-                  data-testid={`input-${key}`}
-                  style={branchMeta() ? { "--wf-port-color": branchMeta()!.color } : undefined}
+                  class="wf-graph-port wf-graph-port--bottom"
+                  data-testid={`output-${key}`}
+                  title={output!.label || "Output"}
                 >
                   <SolidPresets.classic.RefSocket
-                    name="input-socket"
-                    side="input"
+                    name="output-socket"
+                    side="output"
                     socketKey={key}
                     nodeId={props.data.id}
                     emit={props.emit}
-                    payload={input!.socket}
+                    payload={output!.socket}
                   />
-                  <span
-                    class="text-[10px] font-semibold truncate"
-                    style={{ color: branchMeta() ? branchMeta()!.color : "#9ca3af" }}
-                    title={branchMeta() ? `Connected from ${branchMeta()!.sourceId}` : input!.label || "Input"}
-                  >
-                    {input!.label || "Input"}
-                  </span>
                 </div>
-              );
-            }}
-          </For>
-        </div>
-        <div class="flex flex-col items-end gap-1.5 min-w-0">
-          <For each={outputEntries()}>
-            {([key, output]) => (
-              <div class="wf-graph-port wf-graph-port--out" data-testid={`output-${key}`}>
-                <span class="text-[10px] font-semibold text-[#cbd5e1] truncate">{output!.label || "Output"}</span>
-                <SolidPresets.classic.RefSocket
-                  name="output-socket"
-                  side="output"
-                  socketKey={key}
-                  nodeId={props.data.id}
-                  emit={props.emit}
-                  payload={output!.socket}
-                />
-              </div>
-            )}
-          </For>
-        </div>
+              )}
+            </For>
+          </div>
+        </Show>
       </div>
-
-      {/* Connected-To / Fork-Branches Protocol Footer */}
-      <Show when={props.data.outgoingTargets.length > 0 && !isLoop()}>
-        <div class="px-3 py-1.5 border-t border-white/10 bg-black/25 flex flex-wrap items-center gap-1 rounded-b-[14px]">
-          <span class="text-[9px] uppercase tracking-wider text-[#94a3b8] font-semibold mr-0.5">
-            {props.data.isFork ? "⑂ Forks:" : "To:"}
-          </span>
-          <For each={props.data.outgoingTargets}>
-            {(tgt) => (
-              <span
-                class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-semibold border"
-                style={{
-                  "border-color": `${tgt.color}88`,
-                  background: `${tgt.color}22`,
-                  color: "#f8fafc",
-                }}
-                title={`Connected to ${tgt.id}`}
-              >
-                <span class="inline-block w-1.5 h-1.5 rounded-full shrink-0" style={{ background: tgt.color }} />
-                <span>{tgt.icon}</span>
-                <span class="truncate max-w-[130px]">{tgt.label}</span>
-                <Show when={tgt.dryRun}>
-                  <span class="text-amber-300">🧪</span>
-                </Show>
-              </span>
-            )}
-          </For>
-        </div>
-      </Show>
-    </div>
-  );
+    );
+  };
 }
 
 function createWorkflowConnectionEdge(
   getNodeById: (id: string) => StepNode | undefined,
-  getTopology: () => WorkflowGraphTopology
+  getTopology: () => WorkflowGraphTopology,
+  getOrientation: () => GraphOrientation
 ) {
   return function WorkflowConnectionEdge(props: { data: ClassicPreset.Connection<StepNode, StepNode> }) {
     const connCtx = SolidPresets.classic.useConnection();
@@ -585,6 +677,14 @@ function createWorkflowConnectionEdge(
       const edgeMeta =
         srcNode && tgtNode ? topo.edges[`${srcNode.stepId}->${tgtNode.stepId}`] : undefined;
       return describeGraphEdge(srcNode?.step, tgtNode?.step, edgeMeta);
+    });
+    const edgePath = createMemo(() => {
+      const s = connCtx.start?.();
+      const e = connCtx.end?.();
+      if (s && e) {
+        return computeWorkflowEdgePath(s, e, getOrientation());
+      }
+      return connCtx.path?.() || "";
     });
     const midpoint = createMemo(() => {
       const s = connCtx.start?.();
@@ -599,7 +699,7 @@ function createWorkflowConnectionEdge(
     });
 
     return (
-      <Show when={connCtx.path?.()}>
+      <Show when={edgePath()}>
         <svg
           class={`wf-graph-connection ${edgeDesc().isLoopEdge ? "wf-graph-connection--loop" : ""} ${edgeDesc().isDryRunTarget ? "wf-graph-connection--dryrun" : ""}`}
           data-testid="connection"
@@ -626,7 +726,7 @@ function createWorkflowConnectionEdge(
           </defs>
           {/* Wide invisible hover target */}
           <path
-            d={connCtx.path()}
+            d={edgePath()}
             fill="none"
             stroke="transparent"
             stroke-width="14"
@@ -635,7 +735,7 @@ function createWorkflowConnectionEdge(
           {/* Visible styled edge */}
           <path
             class="wf-edge-path"
-            d={connCtx.path()}
+            d={edgePath()}
             fill="none"
             stroke={edgeDesc().color}
             stroke-width={edgeDesc().isLoopEdge ? "3.5" : "3"}
@@ -691,14 +791,23 @@ type AreaExtra = SolidArea2D<Schemes>;
 
 export interface ReteWorkflowEditorProps {
   steps: WorkflowStep[];
-  graph?: { nodes?: any[]; connections?: any[]; position?: [number, number]; zoom?: number };
+  graph?: { nodes?: any[]; connections?: any[]; position?: [number, number]; zoom?: number; orientation?: GraphOrientation };
   connections?: any[];
   runLogs?: any[];
+  orientation?: GraphOrientation;
+  onOrientationChange?: (orientation: GraphOrientation) => void;
   onStepsChange: (steps: WorkflowStep[]) => void;
   onGraphChange?: (graph: any) => void;
   onSelectStep?: (stepId: string) => void;
+  onAddStep?: (type: string, explicitCategory?: StepCategory, connectFromStepId?: string) => string | void;
   selectedStepId?: string;
   isExecuting?: boolean;
+  fillHeight?: boolean;
+  flowInputsCount?: number;
+  linkedDashboardsCount?: number;
+  webhookEnabled?: boolean;
+  isFlowInputsSelected?: boolean;
+  onSelectFlowInputs?: () => void;
 }
 
 export function getStepDisplayInfo(type: string, category?: StepCategory) {
@@ -797,10 +906,12 @@ export function getStepDisplayInfo(type: string, category?: StepCategory) {
 
 export default function ReteWorkflowEditor(props: ReteWorkflowEditorProps) {
   let containerRef!: HTMLDivElement;
+  let editorRootRef!: HTMLDivElement;
   let editor: NodeEditor<Schemes> | null = null;
   let area: AreaPlugin<Schemes, AreaExtra> | null = null;
   let isInternalSync = false;
   let hasDoneInitialLayout = false;
+  let canvasHasFocus = false;
   let syncTimer: ReturnType<typeof setTimeout> | undefined;
   let layoutTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -808,10 +919,65 @@ export default function ReteWorkflowEditor(props: ReteWorkflowEditorProps) {
   const [connectionCount, setConnectionCount] = createSignal(0);
   const [showAddMenu, setShowAddMenu] = createSignal(false);
   const [showForkMenu, setShowForkMenu] = createSignal(false);
-  const [selectedNodeId, setSelectedNodeId] = createSignal<string | null>(props.selectedStepId || null);
+  const [selectedNodeId, setSelectedNodeId] = createSignal<string | null>(
+    props.isFlowInputsSelected ? null : props.selectedStepId || null
+  );
+  const [localOrientation, setLocalOrientation] = createSignal<GraphOrientation>(
+    props.orientation || "vertical"
+  );
   const [topologyState, setTopologyState] = createSignal<WorkflowGraphTopology>(
     analyzeWorkflowGraphTopology(props.steps || [])
   );
+
+  const currentOrientation = (): GraphOrientation => props.orientation || localOrientation();
+
+  // Keep local selected node highlight synchronized with parent props
+  createEffect(() => {
+    if (props.isFlowInputsSelected) {
+      setSelectedNodeId(null);
+      return;
+    }
+    const incoming = props.selectedStepId || null;
+    if (incoming !== selectedNodeId()) {
+      setSelectedNodeId(incoming);
+    }
+  });
+
+  // Keep local orientation synced with controlled prop
+  createEffect(() => {
+    const incoming = props.orientation;
+    if (incoming && incoming !== localOrientation()) {
+      setLocalOrientation(incoming);
+    }
+  });
+
+  // Refresh Rete node/connection geometry when orientation toggles
+  let prevOrientation: GraphOrientation | null = null;
+  createEffect(() => {
+    const next = currentOrientation();
+    if (prevOrientation === null) {
+      prevOrientation = next;
+      return;
+    }
+    if (next === prevOrientation) return;
+    prevOrientation = next;
+    if (!editor || !area) return;
+    const isVert = next === "vertical";
+    for (const node of editor.getNodes()) {
+      node.width = isVert ? VERTICAL_NODE_WIDTH : HORIZONTAL_NODE_WIDTH;
+      node.height = isVert ? VERTICAL_NODE_HEIGHT : HORIZONTAL_NODE_HEIGHT;
+      area.update("node", node.id);
+    }
+    setTimeout(() => {
+      handleAutoArrange(next);
+    }, 50);
+  });
+
+  const handleSetOrientation = (next: GraphOrientation) => {
+    if (next === currentOrientation()) return;
+    setLocalOrientation(next);
+    props.onOrientationChange?.(next);
+  };
 
   const selectedNodeCategory = createMemo(() => {
     const sel = selectedNodeId();
@@ -860,6 +1026,7 @@ export default function ReteWorkflowEditor(props: ReteWorkflowEditorProps) {
       connections: serializedConnections,
       zoom: area.area.transform.k,
       position: [area.area.transform.x, area.area.transform.y],
+      orientation: currentOrientation(),
     });
   };
 
@@ -949,6 +1116,7 @@ export default function ReteWorkflowEditor(props: ReteWorkflowEditorProps) {
           connections: serializedConnections,
           zoom: area.area.transform.k,
           position: [area.area.transform.x, area.area.transform.y],
+          orientation: currentOrientation(),
         });
       }
     } finally {
@@ -960,34 +1128,93 @@ export default function ReteWorkflowEditor(props: ReteWorkflowEditorProps) {
   const syncFromExternalSteps = async (stepsList: WorkflowStep[]) => {
     if (!editor || !area || isInternalSync) return;
     isInternalSync = true;
+    let shouldAutoArrange = false;
 
     try {
+      const orient = currentOrientation();
+      const isVert = orient === "vertical";
       const currentNodes = editor.getNodes();
       const nodeByStepId = new Map<string, StepNode>();
       for (const node of currentNodes) {
         nodeByStepId.set(node.stepId, node);
       }
 
+      // Track removed node positions so a 1-to-1 Step ID rename keeps the exact canvas position
+      const validStepIds = new Set(stepsList.map(s => s.id));
+      const removedPositions: Array<{ stepId: string; pos: { x: number; y: number } }> = [];
+      for (const node of currentNodes) {
+        if (!validStepIds.has(node.stepId)) {
+          const view = area.nodeViews.get(node.id);
+          if (view?.position) {
+            removedPositions.push({ stepId: node.stepId, pos: { ...view.position } });
+          }
+        }
+      }
+
+      const missingSteps = stepsList.filter((s) => !nodeByStepId.has(s.id));
+      const isSingleRename = removedPositions.length === 1 && missingSteps.length === 1;
+
+      // Saved coordinates map (only honored if orientation matches)
+      const savedGraph = props.graph;
+      const savedMatchesOrientation =
+        Boolean(savedGraph?.nodes && savedGraph.nodes.length > 0) &&
+        (savedGraph?.orientation === orient || (!savedGraph?.orientation && orient === "horizontal"));
+      const savedPosByStepId = new Map<string, { x: number; y: number }>();
+      if (savedMatchesOrientation && Array.isArray(savedGraph?.nodes)) {
+        for (const gn of savedGraph!.nodes!) {
+          if (gn?.stepId && gn?.position && Number.isFinite(gn.position.x) && Number.isFinite(gn.position.y)) {
+            savedPosByStepId.set(gn.stepId, { x: gn.position.x, y: gn.position.y });
+          }
+        }
+      }
+
       const nextTopo = analyzeWorkflowGraphTopology(stepsList);
       setTopologyState(nextTopo);
 
       // 1. Add missing nodes or update existing nodes
+      let usedSavedCoords = false;
       for (let i = 0; i < stepsList.length; i++) {
         const step = stepsList[i];
         let node = nodeByStepId.get(step.id);
         if (!node) {
           node = new StepNode(step);
+          node.width = isVert ? VERTICAL_NODE_WIDTH : HORIZONTAL_NODE_WIDTH;
+          node.height = isVert ? VERTICAL_NODE_HEIGHT : HORIZONTAL_NODE_HEIGHT;
           node.refreshVisualMeta(stepsList, props.connections, props.runLogs, nextTopo);
           await editor.addNode(node);
           nodeByStepId.set(step.id, node);
-          const cat = node.category;
-          const posX = cat === "source" ? 80 : cat === "transform" ? 460 : 840;
-          const posY = 80 + i * 250;
-          await area.translate(node.id, { x: posX, y: posY });
+
+          if (isSingleRename) {
+            await area.translate(node.id, removedPositions[0].pos);
+          } else if (!hasDoneInitialLayout && savedPosByStepId.has(step.id)) {
+            usedSavedCoords = true;
+            await area.translate(node.id, savedPosByStepId.get(step.id)!);
+          } else {
+            // Place newly added nodes cleanly relative to their first upstream parent
+            const firstSrcId = (step.sourceStepIds || [])[0];
+            const parentNode = firstSrcId ? nodeByStepId.get(firstSrcId) : undefined;
+            const parentPos = parentNode ? area.nodeViews.get(parentNode.id)?.position : undefined;
+            if (parentNode && parentPos) {
+              const siblingCount = editor
+                .getConnections()
+                .filter((c) => c.source === parentNode.id).length;
+              const pos = isVert
+                ? { x: parentPos.x + siblingCount * 340, y: parentPos.y + 280 }
+                : { x: parentPos.x + 500, y: parentPos.y + siblingCount * 305 };
+              await area.translate(node.id, pos);
+            } else {
+              const pos = isVert
+                ? { x: 80 + (i % 2) * 340, y: 72 + Math.floor(i / 2) * 280 }
+                : { x: node.category === "source" ? 80 : node.category === "transform" ? 580 : 1080, y: 80 + i * 305 };
+              await area.translate(node.id, pos);
+            }
+          }
         } else {
           node.step = { ...step };
           node.stepType = step.type || "grpc";
           node.category = getStepCategory(step.type, step.category, step.sourceStepIds);
+          node.width = isVert ? VERTICAL_NODE_WIDTH : HORIZONTAL_NODE_WIDTH;
+          node.height = isVert ? VERTICAL_NODE_HEIGHT : HORIZONTAL_NODE_HEIGHT;
           node.setupSocketsByCategory();
           node.refreshVisualMeta(stepsList, props.connections, props.runLogs, nextTopo);
           await area.update("node", node.id);
@@ -995,7 +1222,6 @@ export default function ReteWorkflowEditor(props: ReteWorkflowEditorProps) {
       }
 
       // 2. Remove nodes that are no longer in stepsList
-      const validStepIds = new Set(stepsList.map(s => s.id));
       for (const node of currentNodes) {
         if (!validStepIds.has(node.stepId)) {
           const conns = editor.getConnections().filter(c => c.source === node.id || c.target === node.id);
@@ -1062,14 +1288,24 @@ export default function ReteWorkflowEditor(props: ReteWorkflowEditorProps) {
 
       if (!hasDoneInitialLayout && stepsList.length > 0 && area) {
         hasDoneInitialLayout = true;
-        setTimeout(() => {
-          if (area && editor) {
-            AreaExtensions.zoomAt(area, editor.getNodes());
-          }
-        }, 150);
+        if (!usedSavedCoords) {
+          shouldAutoArrange = true;
+        } else {
+          setTimeout(() => {
+            if (area && editor) {
+              AreaExtensions.zoomAt(area, editor.getNodes());
+            }
+          }, 150);
+        }
       }
     } finally {
       isInternalSync = false;
+    }
+
+    if (shouldAutoArrange) {
+      setTimeout(() => {
+        handleAutoArrange(currentOrientation());
+      }, 60);
     }
   };
 
@@ -1084,14 +1320,20 @@ export default function ReteWorkflowEditor(props: ReteWorkflowEditorProps) {
     const render = new SolidPlugin<Schemes, AreaExtra>();
 
     // Configure custom visual presets for distinct Loop, Join, Timer, Transform, External, and Target nodes/edges
+    const CustomNodeCard = createWorkflowStepNodeCard({
+      getSelectedStepId: () => (props.isFlowInputsSelected ? null : props.selectedStepId || selectedNodeId()),
+      getOrientation: currentOrientation,
+      getStepIndex: (stepId) => (props.steps || []).findIndex((s) => s.id === stepId),
+    });
     const CustomConnectionEdge = createWorkflowConnectionEdge(
       (id) => editor?.getNode(id),
-      () => topologyState()
+      () => topologyState(),
+      currentOrientation
     );
     render.addPreset(
       SolidPresets.classic.setup({
         customize: {
-          node: () => WorkflowStepNodeCard,
+          node: () => CustomNodeCard,
           connection: () => CustomConnectionEdge,
           socket: () => WorkflowSocket,
         },
@@ -1213,21 +1455,38 @@ export default function ReteWorkflowEditor(props: ReteWorkflowEditorProps) {
   onMount(() => {
     initializeEditor();
 
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Delete" || e.key === "Backspace") {
-        const active = document.activeElement;
-        if (active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA" || (active as HTMLElement).isContentEditable)) {
-          return;
-        }
-        if (selectedNodeId()) {
-          e.preventDefault();
-          handleDeleteSelected();
-        }
+    const handleDocPointerDown = (e: PointerEvent) => {
+      if (editorRootRef && editorRootRef.contains(e.target as Node)) {
+        canvasHasFocus = true;
+      } else {
+        canvasHasFocus = false;
       }
     };
 
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Delete" && e.key !== "Backspace") return;
+      if (!canvasHasFocus) return;
+      const active = document.activeElement;
+      if (
+        active &&
+        (active.tagName === "INPUT" ||
+          active.tagName === "TEXTAREA" ||
+          active.tagName === "SELECT" ||
+          active.tagName === "BUTTON" ||
+          (active as HTMLElement).isContentEditable)
+      ) {
+        return;
+      }
+      if (selectedNodeId()) {
+        e.preventDefault();
+        handleDeleteSelected();
+      }
+    };
+
+    document.addEventListener("pointerdown", handleDocPointerDown);
     window.addEventListener("keydown", handleKeyDown);
     onCleanup(() => {
+      document.removeEventListener("pointerdown", handleDocPointerDown);
       window.removeEventListener("keydown", handleKeyDown);
     });
   });
@@ -1241,9 +1500,18 @@ export default function ReteWorkflowEditor(props: ReteWorkflowEditorProps) {
     explicitCategory?: StepCategory,
     connectFromStepId?: string
   ) => {
-    if (!editor || !area) return;
     setShowAddMenu(false);
     setShowForkMenu(false);
+
+    if (props.onAddStep) {
+      const createdId = props.onAddStep(type, explicitCategory, connectFromStepId);
+      if (createdId) {
+        setSelectedNodeId(createdId);
+      }
+      return;
+    }
+
+    if (!editor || !area) return;
 
     const sourceIds = connectFromStepId ? [connectFromStepId] : [];
     const cat =
@@ -1398,141 +1666,34 @@ export default function ReteWorkflowEditor(props: ReteWorkflowEditorProps) {
     }
   };
 
-  const handleAutoArrange = async () => {
+  const handleAutoArrange = async (overrideOrientation?: GraphOrientation) => {
     if (!area || !editor) return;
     try {
       const nodes = editor.getNodes();
       if (nodes.length === 0) return;
+      const orient = overrideOrientation || currentOrientation();
+      const isVert = orient === "vertical";
 
       const connections = editor.getConnections();
-      const nodeById = new Map<string, StepNode>(nodes.map(n => [n.id, n]));
-      const incoming = new Map<string, string[]>();
-      for (const n of nodes) incoming.set(n.id, []);
-      for (const conn of connections) {
-        if (nodeById.has(conn.source) && nodeById.has(conn.target)) {
-          incoming.get(conn.target)!.push(conn.source);
+      const layoutNodes = nodes.map((n) => ({ id: n.id, category: n.category }));
+      const layoutEdges = connections.map((c) => ({ source: c.source, target: c.target }));
+      const positions = computeWorkflowAutoLayout(layoutNodes, layoutEdges, orient);
+
+      for (const node of nodes) {
+        node.width = isVert ? VERTICAL_NODE_WIDTH : HORIZONTAL_NODE_WIDTH;
+        node.height = isVert ? VERTICAL_NODE_HEIGHT : HORIZONTAL_NODE_HEIGHT;
+        const pos = positions[node.id];
+        if (pos) {
+          await area.translate(node.id, pos);
         }
+        await area.update("node", node.id);
       }
-
-      // Compute topological layer rank per node (respecting Source -> Transform -> Target categories)
-      const rankMemo = new Map<string, number>();
-      const visiting = new Set<string>();
-      const computeRank = (nodeId: string): number => {
-        if (rankMemo.has(nodeId)) return rankMemo.get(nodeId)!;
-        const node = nodeById.get(nodeId);
-        if (!node) return 0;
-        const baseRank = node.category === "source" ? 0 : node.category === "transform" ? 1 : 2;
-        if (visiting.has(nodeId)) return baseRank;
-        visiting.add(nodeId);
-        const parents = incoming.get(nodeId) || [];
-        let maxParentRank = -1;
-        for (const pId of parents) {
-          maxParentRank = Math.max(maxParentRank, computeRank(pId));
-        }
-        visiting.delete(nodeId);
-        const rank = Math.max(baseRank, maxParentRank + 1);
-        rankMemo.set(nodeId, rank);
-        return rank;
-      };
-
-      for (const n of nodes) computeRank(n.id);
-
-      // Ensure all terminal targets sit on the rightmost layer when upstream ranks are deeper
-      let maxNonTargetRank = 0;
-      for (const n of nodes) {
-        if (n.category !== "target") {
-          maxNonTargetRank = Math.max(maxNonTargetRank, rankMemo.get(n.id) || 0);
-        }
-      }
-      for (const n of nodes) {
-        if (n.category === "target") {
-          const currentRank = rankMemo.get(n.id) || 2;
-          rankMemo.set(n.id, Math.max(currentRank, maxNonTargetRank + 1));
-        }
-      }
-
-      // Group nodes into ordered columns
-      const distinctRanks = Array.from(new Set(rankMemo.values())).sort((a, b) => a - b);
-      const rankToCol = new Map<number, number>(distinctRanks.map((r, idx) => [r, idx]));
-      const columns: StepNode[][] = distinctRanks.map(() => []);
-      for (const n of nodes) {
-        const colIdx = rankToCol.get(rankMemo.get(n.id) || 0) || 0;
-        columns[colIdx].push(n);
-      }
-
-      // Symmetrical Fork/Join Layout:
-      // 1. Left-to-right pass centers Join nodes vertically between their incoming parents
-      // 2. Right-to-left pass centers Fork roots vertically between their parallel child branches
-      const outgoing = new Map<string, string[]>();
-      for (const n of nodes) outgoing.set(n.id, []);
-      for (const conn of connections) {
-        if (nodeById.has(conn.source) && nodeById.has(conn.target)) {
-          outgoing.get(conn.source)!.push(conn.target);
-        }
-      }
-
-      const LAYER_X_SPACING = 310 + 190; // node width (310) + gap for branch edge badges (190)
-      const NODE_Y_SPACING = 230 + 75;   // node height (230) + vertical gap (75)
-      const START_X = 80;
-      const START_Y = 80;
-      const yPos = new Map<string, number>();
-
-      // Pass 1: Left -> Right placement with parent-midpoint targeting & non-overlap packing
-      for (let colIdx = 0; colIdx < columns.length; colIdx++) {
-        const col = columns[colIdx];
-        const desired = new Map<string, number>();
-        col.forEach((n, idx) => {
-          const parentsWithY = (incoming.get(n.id) || []).filter((p) => yPos.has(p));
-          if (parentsWithY.length > 0) {
-            const avgY =
-              parentsWithY.reduce((sum, p) => sum + (yPos.get(p) || 0), 0) / parentsWithY.length;
-            desired.set(n.id, avgY);
-          } else {
-            desired.set(n.id, START_Y + idx * NODE_Y_SPACING);
-          }
-        });
-
-        col.sort((a, b) => (desired.get(a.id) ?? 0) - (desired.get(b.id) ?? 0));
-
-        let minAllowedY = START_Y;
-        for (const node of col) {
-          const placedY = Math.max(minAllowedY, desired.get(node.id) ?? minAllowedY);
-          yPos.set(node.id, placedY);
-          minAllowedY = placedY + NODE_Y_SPACING;
-        }
-      }
-
-      // Pass 2: Right -> Left pass centers Fork roots cleanly against their parallel child lanes
-      for (let colIdx = columns.length - 2; colIdx >= 0; colIdx--) {
-        const col = columns[colIdx];
-        const updated = col.map((node) => {
-          const kids = (outgoing.get(node.id) || []).filter((k) => yPos.has(k));
-          if (kids.length >= 2) {
-            const kidYs = kids.map((k) => yPos.get(k)!);
-            const mid = (Math.min(...kidYs) + Math.max(...kidYs)) / 2;
-            return { node, targetY: Math.max(START_Y, mid) };
-          }
-          return { node, targetY: yPos.get(node.id) ?? START_Y };
-        });
-
-        let minAllowedY = START_Y;
-        for (const item of updated) {
-          const finalY = Math.max(minAllowedY, item.targetY);
-          yPos.set(item.node.id, finalY);
-          minAllowedY = finalY + NODE_Y_SPACING;
-        }
-      }
-
-      // Apply computed coordinates
-      for (let colIdx = 0; colIdx < columns.length; colIdx++) {
-        const x = START_X + colIdx * LAYER_X_SPACING;
-        for (const node of columns[colIdx]) {
-          await area.translate(node.id, { x, y: yPos.get(node.id) ?? START_Y });
-        }
+      for (const c of connections) {
+        await area.update("connection", c.id);
       }
 
       await AreaExtensions.zoomAt(area, editor.getNodes());
-      syncConnectionsToSteps();
+      saveGraphLayoutOnly();
     } catch (e) {
       console.warn("Auto arrange failed:", e);
     }
@@ -1637,59 +1798,133 @@ export default function ReteWorkflowEditor(props: ReteWorkflowEditorProps) {
       }
     }
 
-    const svg = buildWorkflowGraphSvg(svgNodes, svgConnections, { title: "Workflow Diagram" });
+    const svg = buildWorkflowGraphSvg(svgNodes, svgConnections, {
+      title: "Workflow Diagram",
+      orientation: currentOrientation(),
+    });
     downloadSvgString(svg, "workflow-diagram.svg");
   };
 
   return (
-    <div class={`relative w-full h-[620px] rounded-2xl bg-[#0c0c14] border border-[#2a2a3a] overflow-hidden shadow-2xl ${props.isExecuting ? "workflow-executing" : ""}`}>
-      {/* Top Toolbar */}
-      <div class="absolute top-3 left-4 right-4 z-20 flex items-center justify-between pointer-events-none">
+    <div
+      ref={editorRootRef}
+      onPointerDown={() => { canvasHasFocus = true; }}
+      class={`relative flex flex-col w-full ${
+        props.fillHeight
+          ? "h-full"
+          : "h-[620px] rounded-2xl border border-[#2a2a3a] shadow-2xl"
+      } bg-[#0c0c14] overflow-hidden ${props.isExecuting ? "workflow-executing" : ""}`}
+    >
+      {/* Pinned Windmill-Style Flow Inputs Bar */}
+      <Show when={props.onSelectFlowInputs}>
+        <div class="shrink-0 px-3 pt-2.5 pb-1.5 border-b border-[#1e1e2e] bg-[#0e0e18]/95 z-20">
+          <button
+            type="button"
+            onClick={() => {
+              setShowAddMenu(false);
+              setShowForkMenu(false);
+              props.onSelectFlowInputs?.();
+            }}
+            class={`w-full rounded-xl px-3 py-2 border text-left transition-all flex items-center justify-between gap-2 cursor-pointer ${
+              props.isFlowInputsSelected
+                ? "border-indigo-400/80 bg-indigo-950/40 ring-1 ring-indigo-500/50 shadow-lg shadow-indigo-500/15"
+                : "border-[#2a2a3a] bg-[#13131f] hover:border-indigo-500/45 hover:bg-[#171726]"
+            }`}
+          >
+            <div class="flex items-center gap-2 min-w-0 flex-wrap">
+              <span class="text-sm leading-none shrink-0">📥</span>
+              <span class="text-xs font-bold text-white shrink-0">Flow Inputs &amp; Triggers</span>
+              <span class="px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-indigo-500/20 text-indigo-200 border border-indigo-500/35 shrink-0">
+                {props.flowInputsCount || 0} {(props.flowInputsCount || 0) === 1 ? "input" : "inputs"}
+              </span>
+              <Show when={(props.linkedDashboardsCount || 0) > 0}>
+                <span class="px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-blue-500/15 text-blue-300 border border-blue-500/30 shrink-0">
+                  {props.linkedDashboardsCount} dash
+                </span>
+              </Show>
+              <Show when={props.webhookEnabled}>
+                <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/20 text-emerald-200 border border-emerald-500/40 shrink-0">
+                  <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                  Webhook
+                </span>
+              </Show>
+            </div>
+            <span
+              class={`text-[10px] font-bold shrink-0 px-2 py-0.5 rounded-md ${
+                props.isFlowInputsSelected
+                  ? "bg-indigo-500/30 text-indigo-100 border border-indigo-400/50"
+                  : "text-[#8b8b9e]"
+              }`}
+            >
+              {props.isFlowInputsSelected ? "Editing →" : "Configure →"}
+            </span>
+          </button>
+        </div>
+      </Show>
+
+      {/* Compact Canvas Toolbar */}
+      <div class="shrink-0 z-20 px-3 py-2 border-b border-[#1e1e2e] bg-[#101019]/95 flex flex-wrap items-center justify-between gap-2">
         {/* Left Action Buttons */}
-        <div class="flex items-center gap-2 bg-[#12121a]/95 backdrop-blur-md border border-[#2a2a3a] rounded-xl p-1.5 shadow-xl pointer-events-auto">
+        <div class="flex flex-wrap items-center gap-1.5">
           {/* Add Node Dropdown */}
           <div class="relative">
             <button
-              onClick={() => setShowAddMenu(!showAddMenu())}
-              class="px-3 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-lg shadow-purple-600/30 transition-all"
+              type="button"
+              onClick={() => {
+                setShowForkMenu(false);
+                setShowAddMenu(!showAddMenu());
+              }}
+              class="px-2.5 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold flex items-center gap-1 shadow-md shadow-purple-600/25 transition-all"
             >
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
-              <span>Add Node</span>
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+              <span>Add Step</span>
             </button>
 
             <Show when={showAddMenu()}>
-              <div class="absolute left-0 mt-2 w-72 rounded-2xl bg-[#181824] border border-[#2a2a3a] shadow-2xl z-50 overflow-hidden py-1 divide-y divide-[#2a2a3a]/50">
+              <div class="absolute left-0 mt-2 w-72 max-h-[65vh] overflow-y-auto custom-scrollbar rounded-2xl bg-[#181824] border border-[#2a2a3a] shadow-2xl z-50 py-1 divide-y divide-[#2a2a3a]/50">
                 {/* 1. SOURCES */}
                 <div class="p-1">
                   <div class="px-3 py-1.5 text-[10px] font-bold text-blue-400 uppercase tracking-wider flex items-center gap-1.5">
                     <span>📥 1. SOURCES</span>
-                    <span class="text-[9px] text-[#5b5b6e] font-normal">(Start Flow • Output Only)</span>
+                    <span class="text-[9px] text-[#5b5b6e] font-normal">(Start Flow)</span>
                   </div>
                   <button
+                    type="button"
                     onClick={() => handleAddNode("grpc", "source")}
                     class="w-full text-left px-3 py-1.5 hover:bg-[#222234] text-xs text-blue-300 rounded-lg flex items-center gap-2"
                   >
                     <span>⚡</span> <span>gRPC Request</span>
                   </button>
                   <button
+                    type="button"
                     onClick={() => handleAddNode("rest", "source")}
                     class="w-full text-left px-3 py-1.5 hover:bg-[#222234] text-xs text-cyan-300 rounded-lg flex items-center gap-2"
                   >
                     <span>🌐</span> <span>HTTP / REST API</span>
                   </button>
                   <button
+                    type="button"
                     onClick={() => handleAddNode("database", "source")}
                     class="w-full text-left px-3 py-1.5 hover:bg-[#222234] text-xs text-amber-300 rounded-lg flex items-center gap-2"
                   >
                     <span>🗄️</span> <span>Database / SurrealQL</span>
                   </button>
                   <button
+                    type="button"
                     onClick={() => handleAddNode("s3", "source")}
                     class="w-full text-left px-3 py-1.5 hover:bg-[#222234] text-xs text-amber-300 rounded-lg flex items-center gap-2"
                   >
                     <span>🪣</span> <span>S3 Storage (Filenames / URIs)</span>
                   </button>
                   <button
+                    type="button"
+                    onClick={() => handleAddNode("oauth_token", "source")}
+                    class="w-full text-left px-3 py-1.5 hover:bg-[#222234] text-xs text-rose-300 rounded-lg flex items-center gap-2"
+                  >
+                    <span>🔐</span> <span>Authentication (Login / OAuth)</span>
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => handleAddNode("authz", "source")}
                     class="w-full text-left px-3 py-1.5 hover:bg-[#222234] text-xs text-emerald-300 rounded-lg flex items-center gap-2"
                   >
@@ -1700,64 +1935,80 @@ export default function ReteWorkflowEditor(props: ReteWorkflowEditorProps) {
                 {/* 2. TRANSFORMS & SERVICE CALLS */}
                 <div class="p-1">
                   <div class="px-3 py-1.5 text-[10px] font-bold text-purple-400 uppercase tracking-wider flex items-center gap-1.5">
-                    <span>🔀 2. TRANSFORMS & SERVICES</span>
-                    <span class="text-[9px] text-[#5b5b6e] font-normal">(In ➔ Service / Logic ➔ Out)</span>
+                    <span>🔀 2. TRANSFORMS &amp; SERVICES</span>
                   </div>
                   <button
+                    type="button"
+                    onClick={() => handleAddNode("approval", "transform")}
+                    class="w-full text-left px-3 py-1.5 hover:bg-[#222234] text-xs text-amber-300 rounded-lg flex items-center gap-2"
+                  >
+                    <span>✅</span> <span>Approval Gate (Wait for Group)</span>
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => handleAddNode("transform", "transform")}
                     class="w-full text-left px-3 py-1.5 hover:bg-[#222234] text-xs text-purple-300 rounded-lg flex items-center gap-2"
                   >
                     <span>🔀</span> <span>Data Transformer (Filter / Map)</span>
                   </button>
                   <button
+                    type="button"
                     onClick={() => handleAddNode("loop", "transform")}
                     class="w-full text-left px-3 py-1.5 hover:bg-[#222234] text-xs text-amber-300 rounded-lg flex items-center gap-2"
                   >
                     <span>🔁</span> <span>Loop (For Each Item)</span>
                   </button>
                   <button
+                    type="button"
                     onClick={() => handleAddNode("join", "transform")}
                     class="w-full text-left px-3 py-1.5 hover:bg-[#222234] text-xs text-emerald-300 rounded-lg flex items-center gap-2"
                   >
                     <span>⑃</span> <span>Join / Merge Parallel Branches</span>
                   </button>
                   <button
+                    type="button"
                     onClick={() => handleAddNode("timer", "transform")}
                     class="w-full text-left px-3 py-1.5 hover:bg-[#222234] text-xs text-sky-300 rounded-lg flex items-center gap-2"
                   >
                     <span>⏱️</span> <span>Timer / Delay</span>
                   </button>
                   <button
+                    type="button"
                     onClick={() => handleAddNode("text_transform", "transform")}
                     class="w-full text-left px-3 py-1.5 hover:bg-[#222234] text-xs text-fuchsia-300 rounded-lg flex items-center gap-2"
                   >
                     <span>🧪</span> <span>Text / Regex Pipeline (sed / grep / PEM)</span>
                   </button>
                   <button
+                    type="button"
                     onClick={() => handleAddNode("grpc", "transform")}
                     class="w-full text-left px-3 py-1.5 hover:bg-[#222234] text-xs text-blue-300 rounded-lg flex items-center gap-2"
                   >
                     <span>⚡</span> <span>gRPC Service Call (Transform)</span>
                   </button>
                   <button
+                    type="button"
                     onClick={() => handleAddNode("rest", "transform")}
                     class="w-full text-left px-3 py-1.5 hover:bg-[#222234] text-xs text-cyan-300 rounded-lg flex items-center gap-2"
                   >
                     <span>🌐</span> <span>HTTP / REST Call (Transform)</span>
                   </button>
                   <button
+                    type="button"
                     onClick={() => handleAddNode("database", "transform")}
                     class="w-full text-left px-3 py-1.5 hover:bg-[#222234] text-xs text-amber-300 rounded-lg flex items-center gap-2"
                   >
                     <span>🗄️</span> <span>Database Mutation / Query</span>
                   </button>
                   <button
+                    type="button"
                     onClick={() => handleAddNode("s3", "transform")}
                     class="w-full text-left px-3 py-1.5 hover:bg-[#222234] text-xs text-amber-300 rounded-lg flex items-center gap-2"
                   >
                     <span>🪣</span> <span>S3 File Selector (Transform)</span>
                   </button>
                   <button
+                    type="button"
                     onClick={() => handleAddNode("authz", "transform")}
                     class="w-full text-left px-3 py-1.5 hover:bg-[#222234] text-xs text-emerald-300 rounded-lg flex items-center gap-2"
                   >
@@ -1769,21 +2020,24 @@ export default function ReteWorkflowEditor(props: ReteWorkflowEditorProps) {
                 <div class="p-1">
                   <div class="px-3 py-1.5 text-[10px] font-bold text-emerald-400 uppercase tracking-wider flex items-center gap-1.5">
                     <span>🎯 3. TARGETS</span>
-                    <span class="text-[9px] text-[#5b5b6e] font-normal">(Terminal Sinks • Input Only)</span>
+                    <span class="text-[9px] text-[#5b5b6e] font-normal">(Terminal Sinks)</span>
                   </div>
                   <button
+                    type="button"
                     onClick={() => handleAddNode("table", "target")}
                     class="w-full text-left px-3 py-1.5 hover:bg-[#222234] text-xs text-emerald-300 rounded-lg flex items-center gap-2"
                   >
                     <span>📊</span> <span>Data Table</span>
                   </button>
                   <button
+                    type="button"
                     onClick={() => handleAddNode("chart", "target")}
                     class="w-full text-left px-3 py-1.5 hover:bg-[#222234] text-xs text-pink-300 rounded-lg flex items-center gap-2"
                   >
                     <span>📈</span> <span>Chart Visualizer</span>
                   </button>
                   <button
+                    type="button"
                     onClick={() => handleAddNode("infographic", "target")}
                     class="w-full text-left px-3 py-1.5 hover:bg-[#222234] text-xs text-rose-300 rounded-lg flex items-center gap-2"
                   >
@@ -1794,45 +2048,72 @@ export default function ReteWorkflowEditor(props: ReteWorkflowEditorProps) {
             </Show>
           </div>
 
-          <div class="h-4 w-px bg-[#2a2a3a]" />
+          {/* Orientation Toggle: Vertical (Top-to-Bottom) / Horizontal (Left-to-Right) */}
+          <div class="inline-flex rounded-lg border border-[#2a2a3a] bg-[#0b0b12] p-0.5" title="Switch graph flow direction">
+            <button
+              type="button"
+              onClick={() => handleSetOrientation("vertical")}
+              class={`px-2 py-1 rounded-md text-[11px] font-bold transition-all ${
+                currentOrientation() === "vertical"
+                  ? "bg-purple-600/85 text-white shadow-sm"
+                  : "text-[#8b8b9e] hover:text-white"
+              }`}
+              title="Top-to-Bottom vertical flow (Windmill-style)"
+            >
+              ↕
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSetOrientation("horizontal")}
+              class={`px-2 py-1 rounded-md text-[11px] font-bold transition-all ${
+                currentOrientation() === "horizontal"
+                  ? "bg-purple-600/85 text-white shadow-sm"
+                  : "text-[#8b8b9e] hover:text-white"
+              }`}
+              title="Left-to-Right horizontal flow"
+            >
+              ↔
+            </button>
+          </div>
 
           {/* Auto Arrange */}
           <button
-            onClick={handleAutoArrange}
-            class="px-2.5 py-1.5 rounded-lg bg-[#1a1a24] hover:bg-[#252535] text-[#c8c8d8] text-xs font-medium flex items-center gap-1.5 border border-[#2a2a3a]/50 transition-colors"
-            title="Automatically arrange Source ➔ Transform ➔ Target columns"
+            type="button"
+            onClick={() => handleAutoArrange()}
+            class="px-2 py-1.5 rounded-lg bg-[#1a1a24] hover:bg-[#252535] text-[#c8c8d8] text-xs font-medium flex items-center gap-1 border border-[#2a2a3a]/60 transition-colors"
+            title="Automatically arrange nodes in the active orientation"
           >
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polyline></svg>
-            <span>Auto Layout</span>
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polyline></svg>
+            <span class="hidden sm:inline">Layout</span>
           </button>
 
           {/* Fit View */}
           <button
+            type="button"
             onClick={handleFitView}
-            class="px-2.5 py-1.5 rounded-lg bg-[#1a1a24] hover:bg-[#252535] text-[#c8c8d8] text-xs font-medium flex items-center gap-1.5 border border-[#2a2a3a]/50 transition-colors"
-            title="Fit graph to screen"
+            class="px-2 py-1.5 rounded-lg bg-[#1a1a24] hover:bg-[#252535] text-[#c8c8d8] text-xs font-medium flex items-center gap-1 border border-[#2a2a3a]/60 transition-colors"
+            title="Fit graph to view"
           >
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"></path></svg>
-            <span>Fit View</span>
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"></path></svg>
+            <span class="hidden sm:inline">Fit</span>
           </button>
 
           {/* Export SVG */}
           <button
             type="button"
             onClick={handleExportSvg}
-            class="px-2.5 py-1.5 rounded-lg bg-[#1a1a24] hover:bg-[#252535] text-purple-300 hover:text-white text-xs font-medium flex items-center gap-1.5 border border-purple-500/30 transition-colors"
+            class="px-2 py-1.5 rounded-lg bg-[#1a1a24] hover:bg-[#252535] text-purple-300 hover:text-white text-xs font-medium flex items-center gap-1 border border-purple-500/30 transition-colors"
             title="Export workflow diagram as vector SVG"
           >
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
               <polyline points="7 10 12 15 17 10" />
               <line x1="12" y1="15" x2="12" y2="3" />
             </svg>
-            <span>Export SVG</span>
+            <span>SVG</span>
           </button>
 
           <Show when={selectedNodeId()}>
-            <div class="h-4 w-px bg-[#2a2a3a]" />
             <Show when={selectedNodeCategory() !== "target"}>
               <div class="relative">
                 <button
@@ -1841,15 +2122,15 @@ export default function ReteWorkflowEditor(props: ReteWorkflowEditorProps) {
                     setShowAddMenu(false);
                     setShowForkMenu((prev) => !prev);
                   }}
-                  class="px-2.5 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 text-xs font-semibold flex items-center gap-1.5 border border-emerald-500/40 transition-colors"
+                  class="px-2 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 text-xs font-semibold flex items-center gap-1 border border-emerald-500/40 transition-colors"
                   title="Fork a new parallel branch from the selected node"
                 >
                   <span>⑂</span>
-                  <span>Fork Branch</span>
+                  <span>Fork</span>
                 </button>
                 <Show when={showForkMenu()}>
                   <div class="absolute left-0 mt-2 w-56 rounded-xl bg-[#181824] border border-emerald-500/35 shadow-2xl z-50 p-1.5 space-y-0.5">
-                    <div class="px-2.5 py-1 text-[10px] font-bold text-emerald-300 uppercase tracking-wider">
+                    <div class="px-2.5 py-1 text-[10px] font-bold text-emerald-300 uppercase tracking-wider truncate">
                       Split from {selectedNodeId()}
                     </div>
                     <button
@@ -1892,63 +2173,52 @@ export default function ReteWorkflowEditor(props: ReteWorkflowEditorProps) {
               </div>
             </Show>
             <button
+              type="button"
               onClick={handleDeleteSelected}
-              class="px-2.5 py-1.5 rounded-lg bg-red-500/10 hover:bg-red-500/20 text-red-300 text-xs font-medium flex items-center gap-1.5 border border-red-500/30 transition-colors"
+              class="px-2 py-1.5 rounded-lg bg-red-500/10 hover:bg-red-500/20 text-red-300 text-xs font-medium flex items-center gap-1 border border-red-500/30 transition-colors"
               title="Delete selected step"
             >
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
-              <span>Delete</span>
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
             </button>
           </Show>
         </div>
 
-        {/* Right Info: 3 Category Counts */}
-        <div class="flex items-center gap-2.5 bg-[#12121a]/95 backdrop-blur-md border border-[#2a2a3a] rounded-xl px-3 py-1.5 shadow-xl pointer-events-auto text-xs font-semibold">
-          <span class="text-blue-400 flex items-center gap-1">
-            <span class="w-1.5 h-1.5 rounded-full bg-blue-400"></span>
-            {getCategoryCounts().sources} Sources
-          </span>
-          <span class="text-[#5b5b6e]">➔</span>
-          <span class="text-purple-400 flex items-center gap-1">
-            <span class="w-1.5 h-1.5 rounded-full bg-purple-400"></span>
-            {getCategoryCounts().transforms} Transforms
-          </span>
-          <span class="text-[#5b5b6e]">➔</span>
-          <span class="text-emerald-400 flex items-center gap-1">
-            <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
-            {getCategoryCounts().targets} Targets
-          </span>
+        {/* Right Info: Compact 3 Category Counts */}
+        <div class="flex items-center gap-1.5 bg-[#0b0b12] border border-[#2a2a3a] rounded-lg px-2 py-1 text-[10.5px] font-semibold">
+          <span class="text-blue-400" title="Sources">{getCategoryCounts().sources}S</span>
+          <span class="text-[#5b5b6e]">·</span>
+          <span class="text-purple-400" title="Transforms">{getCategoryCounts().transforms}T</span>
+          <span class="text-[#5b5b6e]">·</span>
+          <span class="text-emerald-400" title="Targets">{getCategoryCounts().targets}🎯</span>
         </div>
       </div>
 
       {/* Rete Canvas Mount Target */}
-      <div
-        ref={containerRef}
-        class="w-full h-full cursor-grab active:cursor-grabbing select-none"
-        style={{
-          "background-image": `radial-gradient(circle at 1px 1px, var(--theme-workflow-dot) 1px, transparent 0)`,
-          "background-size": "24px 24px",
-        }}
-      />
+      <div class="relative flex-1 min-h-0 w-full">
+        <div
+          ref={containerRef}
+          class="w-full h-full cursor-grab active:cursor-grabbing select-none"
+          style={{
+            "background-image": `radial-gradient(circle at 1px 1px, var(--theme-workflow-dot) 1px, transparent 0)`,
+            "background-size": "24px 24px",
+          }}
+        />
 
-      {/* Bottom Protocol & Archetype Legend Banner */}
-      <div class="absolute bottom-3 left-4 right-4 z-10 flex flex-wrap items-center justify-between gap-2 pointer-events-none text-[10.5px] text-[#8b8b9e]">
-        <div class="flex flex-wrap items-center gap-2.5 bg-[#0a0a0f]/92 backdrop-blur px-3 py-1.5 rounded-lg border border-[#2a2a3a]/60">
-          <span class="text-blue-400 font-bold">⚡ gRPC</span>
-          <span class="text-cyan-400 font-bold">🌐 HTTP</span>
-          <span class="text-teal-400 font-bold">🗄️ SurrealDB</span>
-          <span class="text-orange-400 font-bold">🪣 S3</span>
-          <span class="text-[#3a3a4e]">|</span>
-          <span class="text-purple-400 font-bold">🔀 Transform</span>
-          <span class="text-amber-400 font-bold">🔁 Loop</span>
-          <span class="text-emerald-300 font-bold">⑂ Fork / ⑃ Join</span>
-          <span class="text-sky-300 font-bold">⏱️ Timer</span>
-          <span class="text-emerald-400 font-bold">🎯 Target</span>
-          <span class="text-[#3a3a4e]">|</span>
-          <span class="text-amber-300 font-bold">🧪 Dry Run</span>
-        </div>
-        <div class="hidden xl:block bg-[#0a0a0f]/92 backdrop-blur px-3 py-1.5 rounded-lg border border-[#2a2a3a]/60 text-slate-400">
-          Distinct light line colors trace parallel Fork &amp; Join branches
+        {/* Compact Bottom Protocol & Archetype Legend Banner */}
+        <div class="absolute bottom-2.5 left-2.5 right-2.5 z-10 flex flex-wrap items-center justify-between gap-2 pointer-events-none text-[10px] text-[#8b8b9e]">
+          <div class="flex flex-wrap items-center gap-2 bg-[#0a0a0f]/90 backdrop-blur px-2.5 py-1 rounded-lg border border-[#2a2a3a]/60">
+            <span class="text-blue-400 font-bold">⚡ gRPC</span>
+            <span class="text-cyan-400 font-bold">🌐 HTTP</span>
+            <span class="text-teal-400 font-bold">🗄️ DB</span>
+            <span class="text-orange-400 font-bold">🪣 S3</span>
+            <span class="text-[#3a3a4e]">|</span>
+            <span class="text-purple-400 font-bold">🔀 Transform</span>
+            <span class="text-amber-400 font-bold">🔁 Loop</span>
+            <span class="text-emerald-300 font-bold">⑂ Fork/⑃ Join</span>
+            <span class="text-sky-300 font-bold">⏱️ Timer</span>
+            <span class="text-emerald-400 font-bold">🎯 Target</span>
+            <span class="text-amber-300 font-bold">🧪 Dry</span>
+          </div>
         </div>
       </div>
     </div>
