@@ -11,10 +11,58 @@ import JoinStepEditor from "~/components/workflow/JoinStepEditor";
 import TimerStepEditor from "~/components/workflow/TimerStepEditor";
 import AuthStepEditor from "~/components/workflow/AuthStepEditor";
 import WebhookConfigPanel from "~/components/workflow/WebhookConfigPanel";
+import AutoExpandSingleLineInput from "~/components/workflow/AutoExpandSingleLineInput";
 import { analyzeWorkflowGraphTopology, getStepVisualTheme, summarizeStepForNode } from "~/lib/workflowGraphVisuals";
 import { type GraphOrientation } from "~/lib/workflowGraphLayout";
 import { createDefaultWebhookConfig, type WorkflowWebhookConfig } from "~/lib/workflowWebhooks";
 import { TabsList, TabsTrigger } from "~/components/ui/tabs";
+import { Button } from "~/components/ui/button";
+import { Badge } from "~/components/ui/badge";
+import {
+  IconButton,
+  Menu,
+  MenuCheckbox,
+  MenuItem,
+  MenuLabel,
+  MenuSeparator,
+  Section,
+  SegmentedControl,
+  StatusDot,
+  wf,
+} from "~/components/workflow/editorUi";
+import {
+  AlertTriangle,
+  ArrowDown,
+  ArrowLeft,
+  ArrowUp,
+  Braces,
+  Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  FlaskConical,
+  GitFork,
+  GitMerge,
+  Inbox,
+  Info,
+  Key,
+  Layers,
+  Loader2,
+  MoreHorizontal,
+  Play,
+  Plus,
+  Radio,
+  Repeat,
+  RotateCcw,
+  Settings,
+  SlidersHorizontal,
+  Trash2,
+  Type,
+  Webhook,
+  X,
+  Zap,
+} from "lucide-solid";
 
 const ReteWorkflowEditor = clientOnly(() => import("~/components/workflow/ReteWorkflowEditor"));
 import { batch, createSignal, createEffect, on, untrack, onMount, onCleanup, For, Show, createMemo, Index, useTransition, lazy, Suspense } from "solid-js";
@@ -26,9 +74,16 @@ import {
   detectStepVariables,
   getWorkflowDashboardUsage,
   hasNonEmptyDefault,
+  stripLineBreaks,
   type VariableConfigStatus,
 } from "~/lib/workflowVariableChecker";
-import { FORM_VALIDATOR_OPTIONS, formatValidatorBadge, type FormValidatorType } from "~/lib/formValidator";
+import {
+  FORM_VALIDATOR_OPTIONS,
+  formatValidatorBadge,
+  shouldShowVariableMinMax,
+  validatorDemandsMinMax,
+  type FormValidatorType,
+} from "~/lib/formValidator";
 import { collectFieldNames, type FieldInfo } from "~/lib/dashboard/chartSeries";
 import { executeTextTransform, type TextTransformOperation, type TextTransformOpType } from "~/lib/textProcessor";
 import { isVaultSecretRef } from "~/lib/vaultRef";
@@ -71,7 +126,7 @@ function SourceStepSelect(props: { steps: any[]; currentIndex: number; value: st
 
   return (
     <select
-      class="w-full rounded-lg border border-[#2a2a3a] bg-[#1a1a26] p-2.5 text-sm text-orange-300 font-mono focus:border-orange-500 focus:outline-none mb-3"
+      class="w-full rounded-lg border border-white/[0.08] bg-[#0c0c14] p-2.5 text-sm text-orange-300 font-mono focus:border-orange-500 focus:outline-none mb-3"
       value={props.value}
       onChange={(e) => props.onChange(e.currentTarget.value)}
     >
@@ -364,7 +419,6 @@ export default function WorkflowBuilder() {
   const [draggedStepIndex, setDraggedStepIndex] = createSignal<number | null>(null);
   const [dragOverStepIndex, setDragOverStepIndex] = createSignal<number | null>(null);
   const [showAddStepMenu, setShowAddStepMenu] = createSignal(false);
-  const [showUserVarMenu, setShowUserVarMenu] = createSignal(false);
   
   const [connectionId, setConnectionId] = createSignal<string>("");
   const [showSettings, setShowSettings] = createSignal(false);
@@ -760,7 +814,7 @@ export default function WorkflowBuilder() {
   const addWorkflowVariableFromForm = () => {
     const clean = cleanVarName(newWorkflowVarName());
     if (!clean) return;
-    const rawDefault = newWorkflowVarDefault();
+    const rawDefault = stripLineBreaks(newWorkflowVarDefault());
     upsertWorkflowVariable(clean, {
       ...(rawDefault !== "" ? { defaultValue: rawDefault } : {}),
     });
@@ -1508,261 +1562,252 @@ export default function WorkflowBuilder() {
   return (
     <main class="w-full min-h-[calc(100dvh-4.375rem)] lg:h-[calc(100dvh-4.375rem)] flex flex-col lg:overflow-hidden bg-[#0a0a0f]">
       {/* Compact Studio Top Bar */}
-      <header class="shrink-0 border-b border-[#2a2a3a] bg-[#0e0e16]/95 backdrop-blur-md px-3 sm:px-4 py-2 flex flex-wrap items-center justify-between gap-2 z-30">
-        <div class="flex flex-wrap items-center gap-2.5 min-w-0">
+      <header class="shrink-0 border-b border-white/[0.08] bg-[#0e0e16]/95 backdrop-blur-md px-3 sm:px-4 py-2 flex items-center justify-between gap-2 z-30">
+        <div class="flex items-center gap-2 min-w-0">
           <a
             href="/workflows"
             rel="external"
-            class="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#2a2a3a] bg-[#141420] text-[#9ca3af] hover:text-white hover:border-[#4a4a62] transition-colors shrink-0"
+            class="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-white/[0.08] bg-[#0c0c14] text-zinc-400 hover:text-white hover:border-white/[0.16] transition-colors shrink-0"
             title="Back to Workflows"
             aria-label="Back to Workflows"
           >
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-              <polyline points="15 18 9 12 15 6" />
-            </svg>
+            <ArrowLeft size={15} />
           </a>
           <input
-            class="bg-transparent text-lg font-bold tracking-tight text-white border border-transparent hover:border-[#2a2a3a] focus:border-blue-500 rounded-lg px-2 py-0.5 outline-none min-w-[140px] max-w-[260px] sm:max-w-[340px] transition-all"
+            class="bg-transparent text-base sm:text-lg font-semibold tracking-tight text-white border border-transparent hover:border-white/[0.08] focus:border-purple-500/60 rounded-lg px-2 py-0.5 outline-none min-w-[120px] max-w-[220px] sm:max-w-[320px] transition-all"
             value={name()}
             onInput={(e) => setName(e.currentTarget.value)}
             placeholder="Workflow Name"
           />
-          {/* Direction Toggle */}
-          <div class="flex rounded-lg border border-[#2a2a3a] bg-[#0a0a10] overflow-hidden shrink-0">
-            <button
-              type="button"
-              class={`px-2.5 py-1 text-[10.5px] font-bold transition-all ${
-                direction() === "read"
-                  ? "bg-blue-600 text-white shadow"
-                  : "text-[#8b8b9e] hover:text-white"
-              }`}
-              onClick={() => setDirection("read")}
-            >
-              📥 Read
-            </button>
-            <button
-              type="button"
-              class={`px-2.5 py-1 text-[10.5px] font-bold transition-all ${
-                direction() === "write"
-                  ? "bg-amber-600 text-white shadow"
-                  : "text-[#8b8b9e] hover:text-white"
-              }`}
-              onClick={() => setDirection("write")}
-            >
-              📤 Write
-            </button>
-          </div>
+          <SegmentedControl
+            size="sm"
+            value={direction() === "write" ? "write" : "read"}
+            options={[
+              { value: "read", label: "Read", title: "Read workflow: fetch/ingest data" },
+              { value: "write", label: "Write", title: "Write workflow: send mutations" },
+            ]}
+            onChange={(val) => setDirection(val)}
+            class="hidden sm:inline-flex"
+          />
           <Show when={unconnectedRootCount() >= 2}>
             <span
-              class="hidden xl:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-amber-500/10 border border-amber-500/30 text-amber-200 shrink-0"
+              class="hidden xl:inline-flex items-center gap-1.5 text-[11px] font-medium text-zinc-400 shrink-0 pl-1"
               title="Steps with no incoming connections run concurrently. Connect steps in the graph to run sequentially."
             >
-              <span>⚡</span>
-              <span>{unconnectedRootCount()} parallel roots</span>
+              <StatusDot status="warning" />
+              <span>{unconnectedRootCount()} parallel</span>
             </span>
           </Show>
         </div>
 
-        <div class="flex flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            onMouseDown={(e) => {
-              e.preventDefault();
-              if (hasActiveInput()) insertVariable();
-            }}
-            class={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-all ${
-              hasActiveInput() ? "bg-purple-600 hover:bg-purple-500 text-white shadow-md ring-1 ring-purple-400/60" : "bg-[#1a1a26] border border-[#2a2a3a] text-[#6b6b80] cursor-not-allowed"
-            }`}
-            title={hasActiveInput() ? "Insert {{ form.variable }} at cursor" : "Focus an input field first"}
+        <div class="flex items-center gap-1.5 shrink-0">
+          {/* Insert Variable Menu (preserves focus in active input) */}
+          <Menu
+            align="end"
+            preserveFocus={true}
+            panelClass="w-72"
+            trigger={(api) => (
+              <button
+                type="button"
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                }}
+                onClick={api.toggle}
+                class={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-xs font-medium border transition-colors ${
+                  hasActiveInput()
+                    ? "bg-purple-500/15 border-purple-500/40 text-purple-200 hover:bg-purple-500/25"
+                    : "bg-[#0c0c14] border-white/[0.08] text-zinc-300 hover:text-white hover:border-white/[0.16]"
+                }`}
+                title={
+                  hasActiveInput()
+                    ? "Insert variable at cursor"
+                    : "Focus an input to insert, or copy $user variables"
+                }
+              >
+                <Braces size={14} />
+                <span class="hidden sm:inline">Insert</span>
+                <ChevronDown size={13} class="text-zinc-500" />
+              </button>
+            )}
           >
-            + Form
-          </button>
-
-          <button
-            type="button"
-            onMouseDown={(e) => {
-              e.preventDefault();
-              if (hasActiveInput()) {
-                insertTextAtCursor("{{ auth.access_token }}");
-              }
-            }}
-            class={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-all ${
-              hasActiveInput()
-                ? "bg-amber-600 hover:bg-amber-500 text-white shadow-md ring-1 ring-amber-400/60"
-                : "bg-[#1a1a26] border border-[#2a2a3a] text-[#6b6b80] cursor-not-allowed"
-            }`}
-            title={hasActiveInput() ? "Insert {{ auth.access_token }} at cursor" : "Focus an input field first"}
-          >
-            🔑 Token
-          </button>
-
-          <div class="relative">
-            <button
-              type="button"
-              onMouseDown={(e) => {
-                e.preventDefault();
-                setShowUserVarMenu(!showUserVarMenu());
+            <MenuItem
+              icon={<Plus size={13} />}
+              hint="{{ form.* }}"
+              disabled={!hasActiveInput()}
+              title={hasActiveInput() ? "Insert {{ form.variable }} at cursor" : "Focus an input field first"}
+              onSelect={() => {
+                if (hasActiveInput()) insertVariable();
               }}
-              class={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-all flex items-center gap-1 ${
-                hasActiveInput()
-                  ? "bg-emerald-600 hover:bg-emerald-500 text-white shadow-md ring-1 ring-emerald-400/60"
-                  : "bg-[#1a2420] hover:bg-[#21302a] text-emerald-300 border border-emerald-500/30"
-              }`}
-              title="Insert or copy current user ({{ $user.* }}) runtime variable"
             >
-              <span>👤 $user</span>
-              <span class="text-[9px] opacity-80">▾</span>
-            </button>
-
-            <Show when={showUserVarMenu()}>
-              <div class="absolute right-0 mt-2 w-80 rounded-2xl bg-[#181824] border border-[#2a2a3a] shadow-2xl z-50 overflow-hidden py-1.5 divide-y divide-[#2a2a3a]/60">
-                <div class="px-3 py-1.5">
-                  <div class="text-[10px] font-bold text-emerald-400 uppercase tracking-wider">
-                    👤 Current User Runtime Context ($user)
-                  </div>
-                  <div class="text-[10px] text-[#8b8b9e] mt-0.5">
-                    {hasActiveInput() ? "Click to insert at cursor" : "Click to copy variable to clipboard"}
-                  </div>
-                </div>
-                <div class="p-1 space-y-0.5 max-h-72 overflow-y-auto custom-scrollbar">
-                  <For
-                    each={[
-                      { token: "{{ $user.username }}", desc: "Current username / display login" },
-                      { token: "{{ $user.sub }}", desc: "OIDC Subject ID (sub)" },
-                      { token: "{{ $user.email }}", desc: "User email address" },
-                      { token: "{{ $user.oidc.claims }}", desc: "Full OIDC JWT claims object" },
-                      { token: "{{ $user.oidc.claims.groups }}", desc: "OIDC IdP groups claim array" },
-                      { token: "{{ $user.userdata }}", desc: "Full SolidFlow userdata object" },
-                      { token: "{{ $user.userdata.platformRole }}", desc: "Effective role (admin/creator/user/viewer)" },
-                      { token: "{{ $user.userdata.idpRole }}", desc: "Authoritative IdP role" },
-                      { token: "{{ $user.userdata.groups }}", desc: "Active SolidFlow space groups array" },
-                      { token: "{{ $user.userdata.activeGrants }}", desc: "Active group grants (e.g. group:write)" },
-                      { token: "{{ $user.userdata.namespace }}", desc: "User personal namespace" },
-                      { token: "{{ $user.userdata.capabilities }}", desc: "Platform capability booleans" },
-                      { token: "{{ $user }}", desc: "Complete $user context object" },
-                    ]}
+              Form variable…
+            </MenuItem>
+            <MenuItem
+              icon={<Key size={13} />}
+              hint="auth token"
+              disabled={!hasActiveInput()}
+              title={hasActiveInput() ? "Insert {{ auth.access_token }} at cursor" : "Focus an input field first"}
+              onSelect={() => {
+                if (hasActiveInput()) insertTextAtCursor("{{ auth.access_token }}");
+              }}
+            >
+              Access token
+            </MenuItem>
+            <MenuSeparator />
+            <MenuLabel hint={hasActiveInput() ? "Insert at cursor" : "Click to copy"}>
+              Current user ($user)
+            </MenuLabel>
+            <div class="max-h-64 overflow-y-auto custom-scrollbar">
+              <For
+                each={[
+                  { token: "{{ $user.username }}", desc: "Current username / display login" },
+                  { token: "{{ $user.sub }}", desc: "OIDC Subject ID (sub)" },
+                  { token: "{{ $user.email }}", desc: "User email address" },
+                  { token: "{{ $user.oidc.claims }}", desc: "Full OIDC JWT claims object" },
+                  { token: "{{ $user.oidc.claims.groups }}", desc: "OIDC IdP groups claim array" },
+                  { token: "{{ $user.userdata }}", desc: "Full SolidFlow userdata object" },
+                  { token: "{{ $user.userdata.platformRole }}", desc: "Effective role (admin/creator/user/viewer)" },
+                  { token: "{{ $user.userdata.idpRole }}", desc: "Authoritative IdP role" },
+                  { token: "{{ $user.userdata.groups }}", desc: "Active SolidFlow space groups array" },
+                  { token: "{{ $user.userdata.activeGrants }}", desc: "Active group grants (e.g. group:write)" },
+                  { token: "{{ $user.userdata.namespace }}", desc: "User personal namespace" },
+                  { token: "{{ $user.userdata.capabilities }}", desc: "Platform capability booleans" },
+                  { token: "{{ $user }}", desc: "Complete $user context object" },
+                ]}
+              >
+                {(item) => (
+                  <MenuItem
+                    title={item.desc}
+                    onSelect={() => {
+                      const inserted = insertTextAtCursor(item.token);
+                      if (!inserted && !isServer && navigator?.clipboard?.writeText) {
+                        navigator.clipboard.writeText(item.token);
+                        setActionMessage({ type: "success", text: `Copied ${item.token} to clipboard` });
+                      }
+                    }}
                   >
-                    {(item) => (
-                      <button
-                        type="button"
-                        onMouseDown={(e) => {
-                          e.preventDefault();
-                          const inserted = insertTextAtCursor(item.token);
-                          if (!inserted && !isServer && navigator?.clipboard?.writeText) {
-                            navigator.clipboard.writeText(item.token);
-                            setActionMessage({ type: "success", text: `Copied ${item.token} to clipboard` });
-                          }
-                          setShowUserVarMenu(false);
-                        }}
-                        class="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-[#222234] transition-colors flex flex-col gap-0.5"
-                      >
-                        <span class="text-xs font-mono font-bold text-emerald-300">{item.token}</span>
-                        <span class="text-[10px] text-[#8b8b9e]">{item.desc}</span>
-                      </button>
-                    )}
-                  </For>
-                </div>
-              </div>
-            </Show>
-          </div>
+                    <div class="flex flex-col min-w-0 py-0.5">
+                      <span class="text-xs font-mono text-emerald-300 truncate">{item.token}</span>
+                      <span class="text-[11px] text-zinc-500 truncate">{item.desc}</span>
+                    </div>
+                  </MenuItem>
+                )}
+              </For>
+            </div>
+          </Menu>
 
-          <div class="hidden sm:block w-px h-5 bg-[#2a2a3a] mx-0.5" />
-
-          <button
-            type="button"
-            onClick={() => selectFlowInputs("webhook")}
-            class={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-all ${
-              webhookConfig().enabled
-                ? inspectorMode() === "inputs" && activeInputsTab() === "webhook"
-                  ? "bg-emerald-500/25 border-emerald-400/70 text-emerald-100"
-                  : "bg-emerald-500/15 border-emerald-500/40 text-emerald-200 hover:bg-emerald-500/25"
-                : inspectorMode() === "inputs" && activeInputsTab() === "webhook"
-                  ? "bg-[#222234] border-indigo-400/60 text-white"
-                  : "bg-[#1a1a26] border-[#2a2a3a] text-[#cbd5e1] hover:text-white hover:bg-[#222234]"
-            }`}
-            title={
-              webhookConfig().enabled
-                ? `Webhook trigger active (${(webhookConfig().mode || "async").toUpperCase()} · ${webhookConfig().authMode || "bearer_token"})`
-                : "Configure HTTP Webhook trigger"
-            }
+          {/* Overflow Menu: Webhook, Settings, Clone */}
+          <Menu
+            align="end"
+            preserveFocus={false}
+            trigger={(api) => (
+              <button
+                type="button"
+                onClick={api.toggle}
+                aria-label="Workflow options"
+                title={webhookConfig().enabled ? "Workflow options (Webhook active)" : "Workflow options"}
+                class="relative inline-flex h-8 w-8 items-center justify-center rounded-lg border border-white/[0.08] bg-[#0c0c14] text-zinc-300 hover:text-white hover:border-white/[0.16] transition-colors"
+              >
+                <MoreHorizontal size={16} />
+                <Show when={webhookConfig().enabled}>
+                  <span class="absolute top-1 right-1 flex h-2 w-2">
+                    <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                    <span class="relative inline-flex rounded-full h-2 w-2 bg-emerald-400" />
+                  </span>
+                </Show>
+              </button>
+            )}
           >
-            <Show when={webhookConfig().enabled} fallback={<span>🔗</span>}>
-              <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-            </Show>
-            <span>Webhook</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setShowSettings(true)}
-            class="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-[#1a1a26] border border-[#2a2a3a] text-[#cbd5e1] hover:text-white hover:bg-[#222234] transition-all flex items-center gap-1"
-            title="Workflow Settings"
-          >
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
-            <span class="hidden md:inline">Settings</span>
-          </button>
-
-          <Show when={!isNew()}>
-            <button
-              type="button"
-              onClick={cloneCurrentWorkflow}
-              class="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-[#1a1a26] border border-[#2a2a3a] text-[#cbd5e1] hover:text-white hover:bg-[#222234] transition-all flex items-center gap-1 disabled:opacity-50"
-              disabled={isCloning() || isSaving() || isRunning()}
-              title="Clone this workflow as a new flow"
+            <MenuItem
+              icon={<Webhook size={13} />}
+              right={
+                <Show when={webhookConfig().enabled}>
+                  <StatusDot status="success" title="Webhook trigger active" />
+                </Show>
+              }
+              title={
+                webhookConfig().enabled
+                  ? `Webhook trigger active (${(webhookConfig().mode || "async").toUpperCase()} · ${webhookConfig().authMode || "bearer_token"})`
+                  : "Configure HTTP Webhook trigger"
+              }
+              onSelect={() => selectFlowInputs("webhook")}
             >
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
-                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
-              </svg>
-              <span class="hidden md:inline">{isCloning() ? "Cloning..." : "Clone"}</span>
-            </button>
-          </Show>
+              Webhook trigger
+            </MenuItem>
+            <MenuItem
+              icon={<Settings size={13} />}
+              onSelect={() => setShowSettings(true)}
+            >
+              Workflow settings
+            </MenuItem>
+            <Show when={!isNew()}>
+              <MenuSeparator />
+              <MenuItem
+                icon={<Copy size={13} />}
+                disabled={isCloning() || isSaving() || isRunning()}
+                title="Clone this workflow as a new flow"
+                onSelect={cloneCurrentWorkflow}
+              >
+                {isCloning() ? "Cloning..." : "Clone workflow"}
+              </MenuItem>
+            </Show>
+          </Menu>
 
-          <button
+          <Button
             type="button"
+            variant="secondary"
+            size="sm"
             onClick={() => saveWorkflow()}
-            class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#1e1e2e] border border-[#343447] text-white hover:bg-[#28283a] transition-all disabled:opacity-50"
             disabled={isSaving() || isRunning()}
+            class="text-xs font-semibold"
           >
             {isSaving() ? "Saving..." : "Save"}
-          </button>
+          </Button>
 
-          <button
-            type="button"
-            onClick={runWorkflow}
-            class="px-3 py-1.5 rounded-lg text-xs font-bold bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white shadow-md shadow-blue-500/20 flex items-center gap-1.5 transition-all disabled:opacity-50"
-            disabled={isRunning() || isSaving()}
-          >
-            <Show
-              when={isRunning()}
-              fallback={
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
-              }
+          {/* Split Run Button */}
+          <div class="inline-flex items-stretch rounded-lg shadow-md shadow-purple-500/20">
+            <button
+              type="button"
+              onClick={runWorkflow}
+              disabled={isRunning() || isSaving()}
+              class="inline-flex items-center gap-1.5 h-8 px-3 rounded-l-lg text-xs font-semibold bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white transition-all disabled:opacity-50"
             >
-              <svg class="animate-spin h-3.5 w-3.5 text-white" viewBox="0 0 24 24" fill="none">
-                <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
-                <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
-              </svg>
-            </Show>
-            <span>Run</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={runWorkflowStreaming}
-            class="px-2.5 py-1.5 rounded-lg text-xs font-bold bg-purple-600 hover:bg-purple-500 text-white shadow-md shadow-purple-500/20 flex items-center gap-1 transition-all disabled:opacity-50"
-            disabled={isRunning() || isSaving()}
-            title="Execute with live SSE streaming"
-          >
-            <span>📡</span>
-            <span class="hidden sm:inline">Stream</span>
-          </button>
+              <Show when={isRunning()} fallback={<Play size={13} class="fill-current" />}>
+                <Loader2 size={13} class="animate-spin" />
+              </Show>
+              <span>Run</span>
+            </button>
+            <Menu
+              align="end"
+              preserveFocus={false}
+              trigger={(api) => (
+                <button
+                  type="button"
+                  onClick={api.toggle}
+                  disabled={isRunning() || isSaving()}
+                  aria-label="More run options"
+                  title="More run options"
+                  class="inline-flex items-center justify-center h-8 px-1.5 rounded-r-lg border-l border-white/20 bg-indigo-600 hover:bg-indigo-500 text-white transition-all disabled:opacity-50"
+                >
+                  <ChevronDown size={13} />
+                </button>
+              )}
+            >
+              <MenuItem
+                icon={<Radio size={13} />}
+                disabled={isRunning() || isSaving()}
+                title="Execute with live SSE streaming"
+                onSelect={runWorkflowStreaming}
+              >
+                Run with live stream
+              </MenuItem>
+            </Menu>
+          </div>
         </div>
       </header>
 
       {/* Slim Conditional Status Strip */}
       <Show when={actionMessage() || runData() || liveStreamEvents.length > 0}>
-        <div class="shrink-0 border-b border-[#1e1e2e] bg-[#0b0b12] px-3 sm:px-4 py-1.5 space-y-1.5 max-h-[140px] overflow-y-auto custom-scrollbar z-20">
+        <div class="shrink-0 border-b border-white/[0.06] bg-[#0a0a0f] px-3 sm:px-4 py-1.5 space-y-1.5 max-h-[140px] overflow-y-auto custom-scrollbar z-20">
           <ActionMessageBanner message={actionMessage()} onClose={() => setActionMessage(null)} />
 
           <Show when={runData()}>
@@ -1770,42 +1815,44 @@ export default function WorkflowBuilder() {
               const authError = (runData()?.logs || []).find((l: any) => l.stepId === "auth" && l.status === "error");
               const stepErrors = (runData()?.logs || []).filter((l: any) => l.stepId !== "auth" && l.status === "error" && l.error);
               const dryRunSteps = (runData()?.logs || []).filter((l: any) => Boolean(l.dryRun || l.meta?.dryRun));
+              const dotStatus = () =>
+                runData().status === "completed"
+                  ? "success"
+                  : runData().status === "waiting_approval"
+                    ? "warning"
+                    : runData().status === "failed"
+                      ? "error"
+                      : "running";
               return (
-                <div class={`rounded-lg px-3 py-1.5 border flex flex-col gap-1.5 ${
-                  runData().status === "completed"
-                    ? "border-emerald-500/25 bg-emerald-500/10 text-emerald-300"
-                    : runData().status === "waiting_approval"
-                      ? "border-amber-500/35 bg-amber-500/10 text-amber-300"
-                      : runData().status === "failed"
-                        ? "border-red-500/30 bg-red-500/10 text-red-300"
-                        : "border-blue-500/30 bg-blue-500/10 text-blue-300"
-                }`}>
+                <div class="rounded-lg border border-white/[0.08] bg-[#101018] px-3 py-1.5 flex flex-col gap-1.5">
                   <div class="flex flex-wrap items-center justify-between gap-2">
-                    <div class="flex flex-wrap items-center gap-2 text-[11px]">
-                      <span class="flex h-2 w-2 relative shrink-0">
-                        <span class={`animate-ping absolute inline-flex h-full w-full rounded-full opacity-75 ${
+                    <div class="flex flex-wrap items-center gap-2 text-xs">
+                      <StatusDot
+                        status={dotStatus()}
+                        pulse={runData().status !== "completed" && runData().status !== "failed"}
+                      />
+                      <span
+                        class={`font-semibold ${
                           runData().status === "completed"
-                            ? "bg-emerald-400"
+                            ? "text-emerald-300"
                             : runData().status === "waiting_approval"
-                              ? "bg-amber-400"
+                              ? "text-amber-300"
                               : runData().status === "failed"
-                                ? "bg-red-400"
-                                : "bg-blue-400"
-                        }`} />
-                        <span class={`relative inline-flex rounded-full h-2 w-2 ${
-                          runData().status === "completed"
-                            ? "bg-emerald-500"
-                            : runData().status === "waiting_approval"
-                              ? "bg-amber-500"
-                              : runData().status === "failed"
-                                ? "bg-red-500"
-                                : "bg-blue-500"
-                        }`} />
-                      </span>
-                      <span class="font-bold uppercase tracking-wider">
+                                ? "text-rose-300"
+                                : "text-blue-300"
+                        }`}
+                      >
                         <Show
                           when={runData().status === "waiting_approval"}
-                          fallback={<>Run: {runData().status}</>}
+                          fallback={
+                            <>
+                              {runData().status === "completed"
+                                ? "Completed"
+                                : runData().status === "failed"
+                                  ? "Failed"
+                                  : runData().status}
+                            </>
+                          }
                         >
                           Waiting for Approval
                           <Show when={runData().pendingApproval?.group}>
@@ -1813,41 +1860,44 @@ export default function WorkflowBuilder() {
                           </Show>
                         </Show>
                       </span>
+                      <Show when={runData().endTime}>
+                        <span class="text-[11px] text-zinc-400 font-mono">
+                          · {Math.max(0, new Date(runData().endTime!).getTime() - new Date(runData().startTime).getTime())}ms
+                        </span>
+                      </Show>
                       <Show when={runData().status === "waiting_approval"}>
-                        <a href="/approvals" rel="external" class="underline font-semibold text-amber-200 hover:text-white">
+                        <a href="/approvals" rel="external" class="text-[11px] underline font-medium text-amber-200 hover:text-white">
                           Approvals Inbox →
                         </a>
                       </Show>
-                      <Show when={runData().endTime}>
-                        <span class="text-[10px] opacity-80 font-mono">
-                          {Math.max(0, new Date(runData().endTime!).getTime() - new Date(runData().startTime).getTime())}ms
-                        </span>
-                      </Show>
                       <Show when={dryRunSteps.length > 0}>
-                        <span class="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-200 border border-amber-500/40">
-                          🧪 {dryRunSteps.length} Dry Run
-                        </span>
+                        <Badge variant="amber" size="sm">
+                          <FlaskConical size={11} />
+                          {dryRunSteps.length} dry run
+                        </Badge>
                       </Show>
                       <Show when={authError}>
-                        <span class="px-2 py-0.5 rounded bg-red-500/20 border border-red-500/35 text-red-200 font-semibold">
-                          ⚠ Auth: {authError.error}
-                        </span>
+                        <Badge variant="destructive" size="sm">
+                          <AlertTriangle size={11} />
+                          Auth: {authError.error}
+                        </Badge>
                       </Show>
                     </div>
-                    <div class="flex items-center gap-2">
+                    <div class="flex items-center gap-1.5">
                       <Show when={liveStreamEvents.length > 0}>
                         <button
                           type="button"
                           onClick={() => selectFlowInputs("stream")}
-                          class="px-2 py-0.5 rounded bg-purple-500/20 border border-purple-400/40 text-purple-200 hover:bg-purple-500/30 text-[10px] font-bold"
+                          class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium text-purple-300 hover:text-white hover:bg-purple-500/15 transition-colors"
                         >
-                          📡 Stream ({liveStreamEvents.length})
+                          <Radio size={12} />
+                          Stream ({liveStreamEvents.length})
                         </button>
                       </Show>
                       <button
                         type="button"
                         onClick={() => setRunData(null)}
-                        class="text-[10px] font-semibold text-[#8b8b9e] hover:text-white transition-colors"
+                        class="px-2 py-0.5 rounded-md text-[11px] font-medium text-zinc-400 hover:text-white hover:bg-white/[0.06] transition-colors"
                       >
                         Clear
                       </button>
@@ -1855,7 +1905,7 @@ export default function WorkflowBuilder() {
                   </div>
 
                   <Show when={stepErrors.length > 0}>
-                    <div class="flex flex-wrap gap-1.5 pt-1 border-t border-red-500/20">
+                    <div class="flex flex-wrap gap-1.5 pt-1 border-t border-white/[0.06]">
                       <For each={stepErrors}>
                         {(errLog) => {
                           const stepIdx = () => steps.findIndex((s: any) => s.id === errLog.stepId);
@@ -1868,11 +1918,12 @@ export default function WorkflowBuilder() {
                               type="button"
                               onClick={() => selectStep(errLog.stepId, "output", true)}
                               title={errLog.error}
-                              class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-red-950/50 hover:bg-red-900/60 border border-red-500/35 text-[10.5px] font-mono text-red-200 transition-colors cursor-pointer max-w-full"
+                              class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 text-[11px] font-mono text-rose-200 transition-colors cursor-pointer max-w-full"
                             >
-                              <span class="font-bold shrink-0">✗ {label()}:</span>
+                              <X size={11} class="text-rose-400 shrink-0" />
+                              <span class="font-semibold shrink-0">{label()}:</span>
                               <span class="truncate max-w-[260px]">{errLog.error}</span>
-                              <span class="text-[9.5px] font-sans opacity-80 shrink-0">↗ Output</span>
+                              <span class="text-[11px] font-sans text-rose-300/80 shrink-0">Output →</span>
                             </button>
                           );
                         }}
@@ -1885,17 +1936,17 @@ export default function WorkflowBuilder() {
           </Show>
 
           <Show when={!runData() && liveStreamEvents.length > 0}>
-            <div class="flex items-center justify-between text-xs text-purple-300 bg-purple-950/25 border border-purple-500/30 rounded-lg px-3 py-1">
-              <span class="flex items-center gap-1.5 font-semibold">
-                <span class="inline-block w-2 h-2 rounded-full bg-purple-400 animate-ping" />
-                Live Stream Events ({liveStreamEvents.length})
+            <div class="flex items-center justify-between text-xs text-purple-200 bg-[#101018] border border-white/[0.08] rounded-lg px-3 py-1">
+              <span class="flex items-center gap-2 font-medium">
+                <StatusDot status="running" pulse={true} />
+                Live stream events ({liveStreamEvents.length})
               </span>
               <button
                 type="button"
                 onClick={() => selectFlowInputs("stream")}
-                class="text-[11px] font-bold underline hover:text-white"
+                class="text-[11px] font-medium text-purple-300 hover:text-white underline"
               >
-                Open Stream Log →
+                Open stream log →
               </button>
             </div>
           </Show>
@@ -1903,21 +1954,23 @@ export default function WorkflowBuilder() {
       </Show>
 
       {/* Mobile / Tablet Pane Switcher (< 1024px) */}
-      <div class="lg:hidden shrink-0 px-3 py-2 border-b border-[#2a2a3a] bg-[#0e0e16]">
+      <div class="lg:hidden shrink-0 px-3 py-2 border-b border-white/[0.08] bg-[#101018]">
         <TabsList class="w-full">
           <TabsTrigger
             active={mobilePane() === "graph"}
             onClick={() => setMobilePane("graph")}
             class="flex-1 text-xs py-1"
           >
-            🕸️ Graph ({steps.length})
+            <Layers size={13} />
+            <span>Graph ({steps.length})</span>
           </TabsTrigger>
           <TabsTrigger
             active={mobilePane() === "inspector"}
             onClick={() => setMobilePane("inspector")}
             class="flex-1 text-xs py-1 truncate"
           >
-            🛠️ {inspectorMode() === "inputs" ? "Flow Inputs" : selectedStepId() || "Inspector"}
+            <SlidersHorizontal size={13} />
+            <span>{inspectorMode() === "inputs" ? "Flow Inputs" : selectedStepId() || "Inspector"}</span>
           </TabsTrigger>
         </TabsList>
       </div>
@@ -1973,10 +2026,10 @@ export default function WorkflowBuilder() {
         >
           {/* ── MODE A: Flow Inputs / Webhook / Live Stream ── */}
           <Show when={inspectorMode() === "inputs"}>
-            <div class="shrink-0 border-b border-[#2a2a3a] bg-[#11111a]/95 px-4 sm:px-5 py-3 flex flex-wrap items-center justify-between gap-2">
+            <div class="shrink-0 border-b border-white/[0.08] bg-[#0e0e16]/95 px-4 sm:px-5 py-3 flex flex-wrap items-center justify-between gap-2">
               <div class="flex items-center gap-2 min-w-0">
-                <span class="text-base">📥</span>
-                <h2 class="text-sm font-bold text-white truncate">Flow Inputs &amp; Triggers</h2>
+                <Inbox size={15} class="text-zinc-400 shrink-0" />
+                <h2 class="text-sm font-semibold text-white truncate">Flow Inputs &amp; Triggers</h2>
               </div>
               <TabsList>
                 <TabsTrigger
@@ -1984,8 +2037,8 @@ export default function WorkflowBuilder() {
                   onClick={() => setActiveInputsTab("variables")}
                   class="text-xs px-2.5 py-1"
                 >
-                  <span>📦 Variables</span>
-                  <span class="px-1.5 py-0.2 rounded-full bg-indigo-500/20 text-indigo-200 text-[10px]">
+                  <span>Variables</span>
+                  <span class="px-1.5 py-0.5 rounded-full bg-white/10 text-zinc-200 text-[11px] font-mono">
                     {liveWorkflowDownstreamVars().length}
                   </span>
                 </TabsTrigger>
@@ -1994,8 +2047,8 @@ export default function WorkflowBuilder() {
                   onClick={() => setActiveInputsTab("webhook")}
                   class="text-xs px-2.5 py-1"
                 >
-                  <Show when={webhookConfig().enabled} fallback={<span>🔗</span>}>
-                    <span class="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                  <Show when={webhookConfig().enabled}>
+                    <StatusDot status="success" title="Webhook trigger active" />
                   </Show>
                   <span>Webhook</span>
                 </TabsTrigger>
@@ -2005,7 +2058,8 @@ export default function WorkflowBuilder() {
                     onClick={() => setActiveInputsTab("stream")}
                     class="text-xs px-2.5 py-1"
                   >
-                    <span>📡 Stream ({liveStreamEvents.length})</span>
+                    <Radio size={12} />
+                    <span>Stream ({liveStreamEvents.length})</span>
                   </TabsTrigger>
                 </Show>
               </TabsList>
@@ -2014,51 +2068,52 @@ export default function WorkflowBuilder() {
             <div class="flex-1 min-h-0 overflow-y-auto px-4 sm:px-5 py-4 custom-scrollbar">
               {/* Tab 1: Workflow Variables */}
               <Show when={activeInputsTab() === "variables"}>
-                <div class="p-4 rounded-xl border border-indigo-500/25 bg-[#12121d]/90 flex flex-col gap-3">
-                  <div class="flex items-center justify-between flex-wrap gap-2">
-                    <div class="flex items-center gap-3 min-w-0">
-                      <span class="text-lg">📦</span>
-                      <div>
-                        <div class="flex flex-wrap items-center gap-2">
-                          <span class="text-xs font-bold uppercase tracking-wider text-indigo-200">
-                            Workflow Variables
-                          </span>
-                          <Show when={liveWorkflowDownstreamVars().length > 0}>
-                            <span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-200 border border-indigo-500/35">
-                              {liveWorkflowDownstreamVars().length}{" "}
-                              {liveWorkflowDownstreamVars().length === 1 ? "Input" : "Inputs"}
-                            </span>
-                          </Show>
-                          <Show when={workflowDashboardUsage().count > 0}>
-                            <span
-                              class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-300 border border-blue-500/30"
-                              title={`Used in: ${workflowDashboardUsage().dashboardNames.join(", ")}`}
-                            >
-                              Linked in {workflowDashboardUsage().count}{" "}
-                              {workflowDashboardUsage().count === 1 ? "Dashboard" : "Dashboards"}
-                            </span>
-                          </Show>
-                        </div>
-                        <div class="text-[11px] text-[#8b8b9e] mt-0.5">
-                          Set test or default values once for all steps (like a simulated dashboard form). Any value submitted by a Dashboard always overwrites these defaults.
-                        </div>
+                <div class={`${wf.panel} p-4 flex flex-col gap-3`}>
+                  <div class="flex items-start justify-between flex-wrap gap-2">
+                    <div class="min-w-0">
+                      <div class="flex flex-wrap items-center gap-2">
+                        <span class={wf.sectionLabel}>Workflow Variables</span>
+                        <Show when={liveWorkflowDownstreamVars().length > 0}>
+                          <Badge variant="neutral" size="sm">
+                            {liveWorkflowDownstreamVars().length}{" "}
+                            {liveWorkflowDownstreamVars().length === 1 ? "input" : "inputs"}
+                          </Badge>
+                        </Show>
+                        <Show when={workflowDashboardUsage().count > 0}>
+                          <Badge
+                            variant="blue"
+                            size="sm"
+                            title={`Used in: ${workflowDashboardUsage().dashboardNames.join(", ")}`}
+                          >
+                            {workflowDashboardUsage().count}{" "}
+                            {workflowDashboardUsage().count === 1 ? "dashboard" : "dashboards"}
+                          </Badge>
+                        </Show>
                       </div>
+                      <p class="text-[11px] text-zinc-500 mt-1">
+                        Set test or default values once for all steps. Values submitted by a Dashboard always overwrite these defaults.
+                      </p>
                     </div>
-                    <button
+                    <Button
                       type="button"
+                      variant="secondary"
+                      size="sm"
                       onClick={() => setShowAddWorkflowVar((prev) => !prev)}
-                      class="text-[11px] font-semibold px-2.5 py-1 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/35 text-indigo-200 border border-indigo-500/40 transition-colors shrink-0"
+                      class="text-xs shrink-0"
                     >
-                      {showAddWorkflowVar() ? "Cancel" : "+ Add Variable"}
-                    </button>
+                      <Show when={showAddWorkflowVar()} fallback={<Plus size={13} />}>
+                        <X size={13} />
+                      </Show>
+                      <span>{showAddWorkflowVar() ? "Cancel" : "Add variable"}</span>
+                    </Button>
                   </div>
 
                   {/* Inline Add Workflow Variable Form */}
                   <Show when={showAddWorkflowVar()}>
-                    <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 p-2.5 rounded-lg border border-indigo-500/30 bg-[#0b0b12]">
+                    <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 p-2.5 rounded-lg border border-white/[0.08] bg-[#0a0a0f]">
                       <input
                         type="text"
-                        class="flex-1 bg-[#141420] border border-[#2a2a3a] rounded-lg px-2.5 py-1.5 text-xs font-mono text-white placeholder-[#5b5b6e] focus:border-indigo-400 outline-none"
+                        class={`${wf.input} flex-1 font-mono`}
                         placeholder="Variable name (e.g. space)"
                         value={newWorkflowVarName()}
                         onInput={(e) => setNewWorkflowVarName(e.currentTarget.value)}
@@ -2071,7 +2126,7 @@ export default function WorkflowBuilder() {
                       />
                       <input
                         type="text"
-                        class="flex-1 bg-[#141420] border border-[#2a2a3a] rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-[#5b5b6e] focus:border-indigo-400 outline-none"
+                        class={`${wf.input} flex-1`}
                         placeholder="Default / test value (optional)"
                         value={newWorkflowVarDefault()}
                         onInput={(e) => setNewWorkflowVarDefault(e.currentTarget.value)}
@@ -2082,39 +2137,45 @@ export default function WorkflowBuilder() {
                           }
                         }}
                       />
-                      <button
+                      <Button
                         type="button"
+                        variant="primary"
+                        size="sm"
                         onClick={addWorkflowVariableFromForm}
-                        class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white transition-colors shrink-0"
+                        class="text-xs shrink-0"
                       >
                         Add
-                      </button>
+                      </Button>
                     </div>
                   </Show>
 
                   {/* Deduplicated Workflow Downstream Variables Grid */}
                   <Show when={liveWorkflowDownstreamVars().length > 0}>
-                    <div class="grid grid-cols-1 xl:grid-cols-2 gap-2.5 pt-1 border-t border-indigo-500/15">
-                      <For each={liveWorkflowDownstreamVars()}>
+                    <div class="grid grid-cols-1 xl:grid-cols-2 gap-2.5 pt-2 border-t border-white/[0.06]">
+                      <Index each={liveWorkflowDownstreamVars()}>
                         {(wfVar) => {
-                          const isSetInAnyDash = () => varConfigStatus().configuredVars.includes(wfVar.name);
+                          const isSetInAnyDash = () => varConfigStatus().configuredVars.includes(wfVar().name);
                           const selectOpts = () =>
-                            (wfVar.options || "")
+                            (wfVar().options || "")
                               .split(",")
                               .map((o) => o.trim())
                               .filter(Boolean);
-                          const tokenText = () => `{{ ${wfVar.name} }}`;
+                          const tokenText = () => `{{ ${wfVar().name} }}`;
+                          const stepUsageHint = () =>
+                            wfVar().usedInSteps.length > 0
+                              ? `Used in ${wfVar().usedInSteps.length} ${wfVar().usedInSteps.length === 1 ? "step" : "steps"}: ${wfVar().usedInSteps.map((s) => s.stepName).join(", ")}`
+                              : "Manual workflow variable";
 
                           return (
                             <div
-                              class={`p-2.5 rounded-lg border space-y-2 transition-colors ${
-                                wfVar.hasDefaultValue
-                                  ? "border-emerald-500/35 bg-emerald-950/15"
-                                  : "border-indigo-500/25 bg-[#0d0d16]"
+                              class={`p-2.5 rounded-lg border space-y-2 transition-colors bg-[#0c0c14] ${
+                                wfVar().hasDefaultValue
+                                  ? "border-emerald-500/25"
+                                  : "border-white/[0.08]"
                               }`}
                             >
                               <div class="flex items-center justify-between gap-2">
-                                <div class="flex items-center gap-1.5 min-w-0 flex-wrap">
+                                <div class="flex items-center gap-1.5 min-w-0">
                                   <button
                                     type="button"
                                     onMouseDown={(e) => {
@@ -2125,89 +2186,101 @@ export default function WorkflowBuilder() {
                                         setActionMessage({ type: "success", text: `Copied ${tokenText()} to clipboard` });
                                       }
                                     }}
-                                    class="font-mono text-xs font-bold text-indigo-200 hover:text-white bg-indigo-500/15 hover:bg-indigo-500/30 border border-indigo-500/30 px-1.5 py-0.5 rounded truncate"
-                                    title={hasActiveInput() ? "Click to insert into active field" : "Click to copy variable token"}
+                                    class="font-mono text-xs font-semibold text-zinc-100 hover:text-white bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.08] px-1.5 py-0.5 rounded truncate"
+                                    title={`${hasActiveInput() ? "Click to insert" : "Click to copy"} · ${stepUsageHint()}`}
                                   >
                                     {tokenText()}
                                   </button>
                                   <Show
-                                    when={wfVar.usedInSteps.length > 0}
+                                    when={isSetInAnyDash()}
                                     fallback={
-                                      <span class="text-[9px] font-medium px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-400 border border-zinc-700">
-                                        Manual
-                                      </span>
+                                      <Show
+                                        when={wfVar().hasDefaultValue}
+                                        fallback={
+                                          <Show when={wfVar().usedInSteps.length === 0}>
+                                            <Badge variant="neutral" size="sm">Manual</Badge>
+                                          </Show>
+                                        }
+                                      >
+                                        <Badge variant="success" size="sm">Test set</Badge>
+                                      </Show>
                                     }
                                   >
-                                    <span
-                                      class="text-[9px] font-medium px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-500/30"
-                                      title={`Used in: ${wfVar.usedInSteps.map((s) => s.stepName).join(", ")}`}
-                                    >
-                                      {wfVar.usedInSteps.length} {wfVar.usedInSteps.length === 1 ? "step" : "steps"}
-                                    </span>
-                                  </Show>
-                                  <Show when={wfVar.hasDefaultValue}>
-                                    <span class="text-[9px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/35">
-                                      ✓ Test Value Set
-                                    </span>
-                                  </Show>
-                                  <Show when={isSetInAnyDash()}>
-                                    <span class="text-[9px] font-semibold px-1.5 py-0.5 rounded bg-blue-500/15 text-blue-300 border border-blue-500/30">
-                                      In Dashboard
-                                    </span>
+                                    <Badge variant="blue" size="sm">In Dashboard</Badge>
                                   </Show>
                                 </div>
-                                <Show when={wfVar.definedOnWorkflow}>
-                                  <button
-                                    type="button"
-                                    onClick={() => removeWorkflowVariable(wfVar.name)}
-                                    class="text-[#5b5b6e] hover:text-red-400 text-xs px-1 shrink-0"
-                                    title={
-                                      wfVar.usedInSteps.length > 0
+                                <Show when={wfVar().definedOnWorkflow}>
+                                  <IconButton
+                                    size="sm"
+                                    variant="danger"
+                                    label={
+                                      wfVar().usedInSteps.length > 0
                                         ? "Clear workflow-level default & settings"
                                         : "Remove manual workflow variable"
                                     }
+                                    onClick={() => removeWorkflowVariable(wfVar().name)}
                                   >
-                                    ✕
-                                  </button>
+                                    <X size={13} />
+                                  </IconButton>
                                 </Show>
                               </div>
 
                               {/* Default / Test Value Input */}
-                              <div class="flex items-center gap-2">
-                                <label class="text-[10px] font-semibold text-indigo-300 shrink-0 w-20">
+                              <div class="flex items-start gap-2">
+                                <label class={`${wf.label} shrink-0 w-20 pt-1.5`}>
                                   Test / Default:
                                 </label>
                                 <Show
-                                  when={wfVar.type === "boolean"}
+                                  when={wfVar().type === "boolean"}
                                   fallback={
                                     <Show
-                                      when={wfVar.type === "select" && selectOpts().length > 0}
+                                      when={wfVar().type === "select" && selectOpts().length > 0}
                                       fallback={
-                                        <input
-                                          type={wfVar.type === "number" ? "number" : "text"}
-                                          class="flex-1 bg-[#0a0a0f] border border-indigo-500/30 rounded px-2 py-1 text-xs font-mono text-white placeholder-[#5b5b6e] focus:border-indigo-400 outline-none"
-                                          placeholder="Simulate dashboard value (overridden by Dashboard)"
-                                          value={
-                                            wfVar.defaultValue === undefined || wfVar.defaultValue === null
-                                              ? ""
-                                              : Array.isArray(wfVar.defaultValue)
-                                                ? wfVar.defaultValue.join(", ")
-                                                : String(wfVar.defaultValue)
+                                        <Show
+                                          when={wfVar().type === "number"}
+                                          fallback={
+                                            <AutoExpandSingleLineInput
+                                              class="flex-1 min-w-0 bg-[#0a0a0f] border border-white/[0.08] hover:border-white/[0.14] focus:border-purple-500/60 rounded-lg px-2.5 py-1 text-xs font-mono leading-snug text-zinc-100 placeholder-zinc-500 outline-none"
+                                              placeholder="Simulate dashboard value (overridden by Dashboard)"
+                                              value={
+                                                wfVar().defaultValue === undefined || wfVar().defaultValue === null
+                                                  ? ""
+                                                  : Array.isArray(wfVar().defaultValue)
+                                                    ? wfVar().defaultValue.join(", ")
+                                                    : String(wfVar().defaultValue)
+                                              }
+                                              onInput={(raw) => {
+                                                upsertWorkflowVariable(wfVar().name, {
+                                                  defaultValue: raw === "" ? undefined : raw,
+                                                });
+                                              }}
+                                            />
                                           }
-                                          onInput={(e) => {
-                                            const raw = e.currentTarget.value;
-                                            upsertWorkflowVariable(wfVar.name, {
-                                              defaultValue: raw === "" ? undefined : raw,
-                                            });
-                                          }}
-                                        />
+                                        >
+                                          <input
+                                            type="number"
+                                            class="flex-1 min-w-0 bg-[#0a0a0f] border border-white/[0.08] hover:border-white/[0.14] focus:border-purple-500/60 rounded-lg px-2.5 py-1 text-xs font-mono text-zinc-100 placeholder-zinc-500 outline-none"
+                                            placeholder="Simulate dashboard value (overridden by Dashboard)"
+                                            value={
+                                              wfVar().defaultValue === undefined || wfVar().defaultValue === null
+                                                ? ""
+                                                : String(wfVar().defaultValue)
+                                            }
+                                            onInput={(e) => {
+                                              const raw = e.currentTarget.value;
+                                              upsertWorkflowVariable(wfVar().name, {
+                                                defaultValue: raw === "" ? undefined : raw,
+                                              });
+                                            }}
+                                          />
+                                        </Show>
                                       }
                                     >
                                       <select
-                                        class="flex-1 bg-[#0a0a0f] border border-indigo-500/30 rounded px-2 py-1 text-xs text-white focus:border-indigo-400 outline-none"
-                                        value={wfVar.defaultValue !== undefined ? String(wfVar.defaultValue) : ""}
+                                        class="flex-1 bg-[#0a0a0f] border border-white/[0.08] hover:border-white/[0.14] focus:border-purple-500/60 rounded-lg px-2 py-1 text-xs text-zinc-100 outline-none"
+                                        value={wfVar().defaultValue !== undefined ? String(wfVar().defaultValue) : ""}
                                         onChange={(e) =>
-                                          upsertWorkflowVariable(wfVar.name, {
+                                          upsertWorkflowVariable(wfVar().name, {
                                             defaultValue: e.currentTarget.value === "" ? undefined : e.currentTarget.value,
                                           })
                                         }
@@ -2219,17 +2292,17 @@ export default function WorkflowBuilder() {
                                   }
                                 >
                                   <select
-                                    class="flex-1 bg-[#0a0a0f] border border-indigo-500/30 rounded px-2 py-1 text-xs text-white focus:border-indigo-400 outline-none"
+                                    class="flex-1 bg-[#0a0a0f] border border-white/[0.08] hover:border-white/[0.14] focus:border-purple-500/60 rounded-lg px-2 py-1 text-xs text-zinc-100 outline-none"
                                     value={
-                                      wfVar.defaultValue === true || wfVar.defaultValue === "true"
+                                      wfVar().defaultValue === true || wfVar().defaultValue === "true"
                                         ? "true"
-                                        : wfVar.defaultValue === false || wfVar.defaultValue === "false"
+                                        : wfVar().defaultValue === false || wfVar().defaultValue === "false"
                                           ? "false"
                                           : ""
                                     }
                                     onChange={(e) => {
                                       const val = e.currentTarget.value;
-                                      upsertWorkflowVariable(wfVar.name, {
+                                      upsertWorkflowVariable(wfVar().name, {
                                         defaultValue: val === "" ? undefined : val === "true",
                                       });
                                     }}
@@ -2242,23 +2315,23 @@ export default function WorkflowBuilder() {
                               </div>
 
                               {/* Shared Alias, Type & Optional-on-Dashboard Controls */}
-                              <div class="flex flex-wrap items-center gap-2 text-[10px]">
-                                <div class="flex items-center gap-1 flex-1 min-w-[120px]">
-                                  <span class="text-[#8b8b9e] font-semibold shrink-0">Alias:</span>
+                              <div class="flex flex-wrap items-center gap-2 text-[11px]">
+                                <div class="flex items-center gap-1.5 flex-1 min-w-[120px]">
+                                  <span class="text-zinc-500 font-medium shrink-0">Alias:</span>
                                   <input
                                     type="text"
-                                    class="w-full bg-[#0a0a0f] border border-[#2a2a3a] rounded px-1.5 py-0.5 text-[11px] text-white placeholder-[#5b5b6e] focus:border-indigo-400 outline-none"
+                                    class="w-full bg-[#0a0a0f] border border-white/[0.08] focus:border-purple-500/60 rounded-md px-2 py-0.5 text-[11px] text-zinc-100 placeholder-zinc-500 outline-none"
                                     placeholder="e.g. Target Space"
-                                    value={wfVar.alias || ""}
-                                    onInput={(e) => upsertWorkflowVariable(wfVar.name, { alias: e.currentTarget.value })}
+                                    value={wfVar().alias || ""}
+                                    onInput={(e) => upsertWorkflowVariable(wfVar().name, { alias: e.currentTarget.value })}
                                   />
                                 </div>
-                                <div class="flex items-center gap-1">
-                                  <span class="text-[#8b8b9e] font-semibold shrink-0">Type:</span>
+                                <div class="flex items-center gap-1.5">
+                                  <span class="text-zinc-500 font-medium shrink-0">Type:</span>
                                   <select
-                                    class="bg-[#0a0a0f] border border-[#2a2a3a] rounded px-1.5 py-0.5 text-[11px] text-white focus:border-indigo-400 outline-none"
-                                    value={wfVar.type || "string"}
-                                    onChange={(e) => upsertWorkflowVariable(wfVar.name, { type: e.currentTarget.value as any })}
+                                    class="bg-[#0a0a0f] border border-white/[0.08] focus:border-purple-500/60 rounded-md px-1.5 py-0.5 text-[11px] text-zinc-100 outline-none"
+                                    value={wfVar().type || "string"}
+                                    onChange={(e) => upsertWorkflowVariable(wfVar().name, { type: e.currentTarget.value as any })}
                                   >
                                     <option value="string">String</option>
                                     <option value="password">Password (Masked)</option>
@@ -2270,18 +2343,18 @@ export default function WorkflowBuilder() {
                                   </select>
                                 </div>
                                 <label
-                                  class="inline-flex items-center gap-1 text-[10px] text-[#a0a0b5] cursor-pointer select-none ml-auto"
-                                  title="When unchecked (default), Dashboards still turn red until a form field or data input supplies this variable. Check to allow Dashboards to rely on the workflow default without warning."
+                                  class="inline-flex items-center gap-1.5 text-[11px] text-zinc-400 cursor-pointer select-none ml-auto"
+                                  title="When unchecked (default), Dashboards still warn until a form field or data input supplies this variable. Check to allow Dashboards to rely on the workflow default."
                                 >
                                   <input
                                     type="checkbox"
-                                    checked={Boolean(wfVar.optionalOnDashboard)}
+                                    checked={Boolean(wfVar().optionalOnDashboard)}
                                     onChange={(e) =>
-                                      upsertWorkflowVariable(wfVar.name, {
+                                      upsertWorkflowVariable(wfVar().name, {
                                         optionalOnDashboard: e.currentTarget.checked,
                                       })
                                     }
-                                    class="rounded border-[#2a2a3a] bg-[#0a0a0f] text-indigo-500 focus:ring-indigo-500"
+                                    class="rounded border-white/[0.14] bg-[#0a0a0f] text-purple-500 focus:ring-purple-500"
                                   />
                                   <span>Optional on Dashboard</span>
                                 </label>
@@ -2289,7 +2362,7 @@ export default function WorkflowBuilder() {
                             </div>
                           );
                         }}
-                      </For>
+                      </Index>
                     </div>
                   </Show>
                 </div>
@@ -2316,21 +2389,21 @@ export default function WorkflowBuilder() {
 
               {/* Tab 3: Live Stream Events */}
               <Show when={activeInputsTab() === "stream"}>
-                <div class="rounded-xl p-4 border border-purple-500/30 bg-purple-950/20">
+                <div class={`${wf.panel} p-4`}>
                   <div class="flex items-center justify-between mb-2">
-                    <span class="text-xs font-bold uppercase tracking-wider text-purple-300 flex items-center gap-2">
-                      <span class="inline-block w-2 h-2 rounded-full bg-purple-400 animate-ping" />
+                    <span class="text-xs font-semibold uppercase tracking-wider text-purple-300 flex items-center gap-2">
+                      <StatusDot status="running" pulse={true} />
                       Live Workflow Stream Events ({liveStreamEvents.length})
                     </span>
                   </div>
-                  <div class="max-h-[60vh] overflow-y-auto font-mono text-xs space-y-1 custom-scrollbar bg-[#0a0a0f] p-3 rounded-lg border border-purple-900/50">
+                  <div class="max-h-[60vh] overflow-y-auto font-mono text-xs space-y-1 custom-scrollbar bg-[#0a0a0f] p-3 rounded-lg border border-white/[0.08]">
                     <For each={liveStreamEvents}>
                       {(evt) => (
-                        <div class="flex items-start gap-2 border-b border-[#1e1e2e] pb-1 text-slate-300">
-                          <span class="px-1.5 py-0.5 rounded text-[10px] font-bold uppercase bg-purple-900/60 text-purple-200 shrink-0">
+                        <div class="flex items-start gap-2 border-b border-white/[0.06] pb-1 text-zinc-300">
+                          <Badge variant="purple" size="sm" class="shrink-0 uppercase">
                             {evt.type || "EVENT"}
-                          </span>
-                          <span class="text-slate-400 text-[10px] shrink-0">{evt.timestamp}</span>
+                          </Badge>
+                          <span class="text-slate-400 text-[11px] shrink-0">{evt.timestamp}</span>
                           <span class="break-all">{JSON.stringify(evt.data)}</span>
                         </div>
                       )}
@@ -2352,7 +2425,7 @@ export default function WorkflowBuilder() {
                     <h3 class="text-base font-bold text-white">
                       {steps.length === 0 ? "Start building your workflow" : "Select a step node"}
                     </h3>
-                    <p class="text-xs text-[#8b8b9e]">
+                    <p class="text-xs text-zinc-400">
                       {steps.length === 0
                         ? "Add your first step source below (or click + Add Step in the graph toolbar). Every node you click opens its detailed configuration, variables, and output right here."
                         : "Click any node on the left graph canvas to inspect and edit its settings."}
@@ -2544,159 +2617,186 @@ export default function WorkflowBuilder() {
                     class="flex-1 min-h-0 flex flex-col overflow-hidden"
                   >
                     {/* Sticky Selected Step Header + solid-ui Tabs */}
-                    <div class="shrink-0 border-b border-[#2a2a3a] bg-[#11111a]/95 px-4 sm:px-5 py-3 space-y-2.5">
-                      <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div class="shrink-0 border-b border-white/[0.08] bg-[#0e0e16]/95 px-4 sm:px-5 py-3 space-y-2.5">
+                      <div class="flex items-center justify-between gap-2">
                         <div class="flex flex-wrap items-center gap-2 min-w-0">
                           {/* Prev / Next Step Navigator */}
                           <Show when={steps.length > 1}>
-                            <div class="inline-flex items-center rounded-lg border border-[#2a2a3a] bg-[#141420] overflow-hidden shrink-0">
-                              <button
-                                type="button"
+                            <div class="inline-flex items-center rounded-lg border border-white/[0.08] bg-[#0c0c14] overflow-hidden shrink-0">
+                              <IconButton
+                                size="sm"
+                                variant="ghost"
+                                label="Previous step"
                                 disabled={index() <= 0}
                                 onClick={() => {
                                   const prev = steps[index() - 1];
                                   if (prev) selectStep(prev.id);
                                 }}
-                                title="Previous step"
-                                class="px-2 py-1 text-[11px] text-[#9ca3af] hover:text-white hover:bg-[#1f1f30] disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+                                class="rounded-none h-7 w-7"
                               >
-                                ◀
-                              </button>
-                              <button
-                                type="button"
+                                <ChevronLeft size={14} />
+                              </IconButton>
+                              <IconButton
+                                size="sm"
+                                variant="ghost"
+                                label="Next step"
                                 disabled={index() >= steps.length - 1}
                                 onClick={() => {
                                   const next = steps[index() + 1];
                                   if (next) selectStep(next.id);
                                 }}
-                                title="Next step"
-                                class="px-2 py-1 text-[11px] text-[#9ca3af] hover:text-white hover:bg-[#1f1f30] disabled:opacity-30 disabled:cursor-not-allowed transition-colors border-l border-[#2a2a3a]"
+                                class="rounded-none h-7 w-7 border-l border-white/[0.08]"
                               >
-                                ▶
-                              </button>
+                                <ChevronRight size={14} />
+                              </IconButton>
                             </div>
                           </Show>
 
                           {/* Step Switcher Dropdown */}
                           <select
-                            class="bg-[#161622] border border-[#2a2a3a] hover:border-purple-500/50 rounded-lg px-2.5 py-1 text-xs font-mono font-bold text-white outline-none focus:border-purple-500 max-w-[260px] truncate"
+                            class={`${wf.select} font-mono font-semibold py-1 max-w-[260px] truncate`}
                             value={step.id}
                             onChange={(e) => selectStep(e.currentTarget.value)}
                             aria-label="Switch selected step"
                           >
                             <For each={steps}>
                               {(s, si) => {
-                                const th = () => getStepVisualTheme(s.type, s.category);
                                 const sum = () => summarizeStepForNode(s);
                                 return (
                                   <option value={s.id}>
-                                    #{si() + 1} {th().icon} {s.id}{sum().headline && sum().headline !== s.id ? ` — ${sum().headline}` : ""}
+                                    #{si() + 1} {s.id}{sum().headline && sum().headline !== s.id ? ` — ${sum().headline}` : ""}
                                   </option>
                                 );
                               }}
                             </For>
                           </select>
 
-                          <span class={`text-[10px] font-bold px-2 py-0.5 rounded-full border shrink-0 ${badgeCls()}`}>
-                            {stepCat().toUpperCase()}
-                          </span>
+                          <Badge
+                            size="sm"
+                            variant={stepCat() === "target" ? "success" : stepCat() === "transform" ? "purple" : "blue"}
+                            title={
+                              stepCat() === "target"
+                                ? "Terminal sink — no outgoing flow"
+                                : stepCat() === "transform"
+                                  ? "Transform / processing step"
+                                  : "Source / data producer step"
+                            }
+                          >
+                            {stepCat() === "target" ? "Target" : stepCat() === "transform" ? "Transform" : "Source"}
+                          </Badge>
+
+                          {/* Muted inline topology meta */}
                           <Show when={graphTopology().forkStepIds.has(step.id)}>
-                            <span class="text-[10px] font-bold px-2 py-0.5 rounded-full border bg-emerald-500/15 text-emerald-200 border-emerald-400/40">
-                              ⑂ FORK ×{graphTopology().outDegree[step.id] || 0}
+                            <span
+                              class="inline-flex items-center gap-1 text-[11px] text-zinc-500 font-mono"
+                              title={`Forks into ${graphTopology().outDegree[step.id] || 0} parallel branches`}
+                            >
+                              <GitFork size={12} />
+                              {graphTopology().outDegree[step.id] || 0}
                             </span>
                           </Show>
                           <Show when={graphTopology().joinStepIds.has(step.id) && (graphTopology().inDegree[step.id] || 0) >= 2}>
-                            <span class="text-[10px] font-bold px-2 py-0.5 rounded-full border bg-teal-500/15 text-teal-200 border-teal-400/40">
-                              ⑃ JOIN ×{graphTopology().inDegree[step.id] || 0}
+                            <span
+                              class="inline-flex items-center gap-1 text-[11px] text-zinc-500 font-mono"
+                              title={`Joins ${graphTopology().inDegree[step.id] || 0} incoming branches`}
+                            >
+                              <GitMerge size={12} />
+                              {graphTopology().inDegree[step.id] || 0}
                             </span>
                           </Show>
                           <Show when={parentLoopStep()}>
                             {(lp) => (
-                              <span class="text-[10px] font-bold px-2 py-0.5 rounded-full border bg-amber-500/15 text-amber-300 border-amber-500/30">
-                                🔁 {step.runAfterLoop ? `After ${lp().id}` : `In ${lp().id}`}
+                              <span
+                                class="inline-flex items-center gap-1 text-[11px] text-zinc-500 font-mono"
+                                title={step.runAfterLoop ? `Runs after loop ${lp().id}` : `Runs inside loop ${lp().id}`}
+                              >
+                                <Repeat size={12} />
+                                {step.runAfterLoop ? `After ${lp().id}` : lp().id}
                               </span>
                             )}
                           </Show>
+
+                          {/* Active-only toggle badges */}
                           <Show when={isDryRunStep()}>
-                            <span class="text-[10px] font-bold px-2 py-0.5 rounded-full border bg-amber-500/20 text-amber-200 border-amber-400/50">
-                              🧪 DRY RUN
-                            </span>
+                            <Badge variant="amber" size="sm">
+                              <FlaskConical size={11} />
+                              Dry run
+                            </Badge>
+                          </Show>
+                          <Show when={Boolean(step.skipFailure)}>
+                            <Badge variant="amber" size="sm">
+                              Skip error
+                            </Badge>
                           </Show>
                         </div>
 
-                        <div class="flex flex-wrap items-center gap-1.5">
+                        {/* Step Overflow Menu */}
+                        <Menu
+                          align="end"
+                          preserveFocus={false}
+                          trigger={(api) => (
+                            <IconButton
+                              variant="subtle"
+                              label="Step options"
+                              onClick={api.toggle}
+                              class="h-7 w-7"
+                            >
+                              <MoreHorizontal size={15} />
+                            </IconButton>
+                          )}
+                        >
                           <Show when={steps.length > 1}>
-                            <div class="inline-flex items-center rounded-lg border border-[#2a2a3a] bg-[#141420] overflow-hidden">
-                              <button
-                                type="button"
-                                disabled={index() === 0}
-                                onClick={() => moveStep(index(), index() - 1)}
-                                title="Move step earlier"
-                                class="px-1.5 py-1 text-[11px] text-[#8b8b9e] hover:text-white hover:bg-[#1f1f30] disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
-                              >
-                                ↑
-                              </button>
-                              <button
-                                type="button"
-                                disabled={index() === steps.length - 1}
-                                onClick={() => moveStep(index(), index() + 1)}
-                                title="Move step later"
-                                class="px-1.5 py-1 text-[11px] text-[#8b8b9e] hover:text-white hover:bg-[#1f1f30] disabled:opacity-30 disabled:cursor-not-allowed transition-colors border-l border-[#2a2a3a]"
-                              >
-                                ↓
-                              </button>
-                            </div>
+                            <MenuItem
+                              icon={<ArrowUp size={13} />}
+                              disabled={index() === 0}
+                              onSelect={() => moveStep(index(), index() - 1)}
+                            >
+                              Move earlier
+                            </MenuItem>
+                            <MenuItem
+                              icon={<ArrowDown size={13} />}
+                              disabled={index() === steps.length - 1}
+                              onSelect={() => moveStep(index(), index() + 1)}
+                            >
+                              Move later
+                            </MenuItem>
+                            <MenuSeparator />
                           </Show>
                           <Show when={stepCat() !== "target" && step.type !== "join" && step.type !== "timer"}>
-                            <button
-                              type="button"
-                              onClick={() => updateStep(index(), "skipFailure", !Boolean(step.skipFailure))}
-                              title="Windmill-style Skip Failure: log error and continue without crashing sibling branches"
-                              class={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10.5px] font-semibold border transition-all cursor-pointer select-none ${
-                                step.skipFailure
-                                  ? "bg-amber-500/20 border-amber-400/70 text-amber-200"
-                                  : "bg-[#141420] border-[#2a2a3a] text-[#8b8b9e] hover:text-white hover:border-amber-500/40"
-                              }`}
+                            <MenuCheckbox
+                              checked={Boolean(step.skipFailure)}
+                              title="Log error and continue without crashing sibling branches"
+                              onToggle={() => updateStep(index(), "skipFailure", !Boolean(step.skipFailure))}
                             >
-                              <span>🛡️</span>
-                              <span>Skip Err: {step.skipFailure ? "ON" : "OFF"}</span>
-                            </button>
+                              Skip on failure
+                            </MenuCheckbox>
                           </Show>
                           <Show when={isExternalStepType(step.type)}>
-                            <button
-                              type="button"
-                              onClick={() => updateStep(index(), "dryRun", !Boolean(step.dryRun))}
-                              title="Dry Run (session-only): preview payload(s) without sending external calls"
-                              class={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10.5px] font-semibold border transition-all cursor-pointer select-none ${
-                                isDryRunStep()
-                                  ? "bg-amber-500/20 border-amber-400/70 text-amber-200"
-                                  : "bg-[#141420] border-[#2a2a3a] text-[#8b8b9e] hover:text-white hover:border-amber-500/40"
-                              }`}
+                            <MenuCheckbox
+                              checked={isDryRunStep()}
+                              title="Session-only: preview payload(s) without sending external calls"
+                              onToggle={() => updateStep(index(), "dryRun", !Boolean(step.dryRun))}
                             >
-                              <span>🧪</span>
-                              <span>Dry: {isDryRunStep() ? "ON" : "OFF"}</span>
-                            </button>
+                              Dry run (preview only)
+                            </MenuCheckbox>
                           </Show>
                           <Show when={parentLoopStep() && step.type !== "loop"}>
-                            <label class="inline-flex items-center gap-1 text-[10.5px] text-[#a0a0b5] cursor-pointer select-none px-1">
-                              <input
-                                type="checkbox"
-                                checked={Boolean(step.runAfterLoop)}
-                                onChange={(e) => updateStep(index(), "runAfterLoop", e.currentTarget.checked)}
-                                class="rounded border-[#2a2a3a] bg-[#0a0a0f] text-amber-500 focus:ring-amber-500"
-                              />
-                              <span>After loop</span>
-                            </label>
+                            <MenuCheckbox
+                              checked={Boolean(step.runAfterLoop)}
+                              onToggle={() => updateStep(index(), "runAfterLoop", !Boolean(step.runAfterLoop))}
+                            >
+                              Run after loop
+                            </MenuCheckbox>
                           </Show>
-                          <button
-                            type="button"
-                            onClick={() => removeStep(index())}
-                            title="Delete step"
-                            class="px-2 py-1 rounded-lg bg-red-500/10 hover:bg-red-500/25 border border-red-500/30 text-red-300 text-[11px] font-semibold transition-colors"
+                          <MenuSeparator />
+                          <MenuItem
+                            destructive
+                            icon={<Trash2 size={13} />}
+                            onSelect={() => removeStep(index())}
                           >
-                            🗑
-                          </button>
-                        </div>
+                            Delete step
+                          </MenuItem>
+                        </Menu>
                       </div>
 
                       {/* Inspector Tabs: Configuration | Variables | Output */}
@@ -2707,58 +2807,49 @@ export default function WorkflowBuilder() {
                             onClick={() => setActiveStepTab("config")}
                             class="text-xs px-3 py-1"
                           >
-                            <span>⚙️ Configuration</span>
+                            <span>Configuration</span>
                           </TabsTrigger>
                           <TabsTrigger
                             active={activeStepTab() === "variables"}
                             onClick={() => setActiveStepTab("variables")}
                             class="text-xs px-3 py-1"
+                            title={`↑ ${upVars().length} upstream · ↓ ${downVars().length} inputs`}
                           >
-                            <span>📦 Variables</span>
-                            <span class="px-1.5 py-0.2 rounded-full bg-white/10 text-[10px] font-mono">
+                            <span>Variables</span>
+                            <span class="px-1.5 py-0.5 rounded-full bg-white/10 text-[11px] font-mono">
                               {stepVars().length}
                             </span>
-                            <Show when={upVars().length > 0}>
-                              <span class="text-[9.5px] text-emerald-300 font-bold">↑{upVars().length}</span>
-                            </Show>
-                            <Show when={downVars().length > 0}>
-                              <span class="text-[9.5px] text-sky-300 font-bold">↓{downVars().length}</span>
-                            </Show>
                           </TabsTrigger>
                           <TabsTrigger
                             active={activeStepTab() === "output"}
                             onClick={() => setActiveStepTab("output")}
                             class="text-xs px-3 py-1"
+                            title={
+                              log()
+                                ? log()!.dryRun || log()!.meta?.dryRun
+                                  ? "Dry run payload ready"
+                                  : `${log()!.status}${typeof log()!.latencyMs === "number" ? ` · ${log()!.latencyMs}ms` : ""}`
+                                : "Step execution output"
+                            }
                           >
-                            <span>📤 Output</span>
+                            <span>Output</span>
                             <Show when={log()}>
                               {(l) => (
-                                <span
-                                  class={`px-1.5 py-0.2 rounded-full text-[9.5px] font-bold ${
+                                <StatusDot
+                                  status={
                                     l().dryRun || l().meta?.dryRun
-                                      ? "bg-amber-500/25 text-amber-200"
+                                      ? "warning"
                                       : l().status === "success"
-                                        ? "bg-emerald-500/25 text-emerald-200"
+                                        ? "success"
                                         : l().status === "waiting_approval"
-                                          ? "bg-amber-500/25 text-amber-200"
-                                          : "bg-rose-500/25 text-rose-200"
-                                  }`}
-                                >
-                                  {l().dryRun || l().meta?.dryRun
-                                    ? "🧪 Dry"
-                                    : l().status === "success"
-                                      ? `✓${typeof l().latencyMs === "number" ? ` ${l().latencyMs}ms` : ""}`
-                                      : l().status === "waiting_approval"
-                                        ? "⏳"
-                                        : "✗ Err"}
-                                </span>
+                                          ? "warning"
+                                          : "error"
+                                  }
+                                />
                               )}
                             </Show>
                           </TabsTrigger>
                         </TabsList>
-                        <Show when={stepCat() === "target"}>
-                          <span class="text-[10px] text-[#6b6b80] italic">Terminal sink — no outgoing flow</span>
-                        </Show>
                       </div>
                     </div>
 
@@ -2769,10 +2860,14 @@ export default function WorkflowBuilder() {
                       {(lp) => {
                         const varName = () => (lp().loopItemVar || "item").trim() || "item";
                         return (
-                          <div class="mb-4 px-3 py-2 rounded-lg bg-amber-950/20 border border-amber-500/20 flex flex-wrap items-center gap-1.5">
-                            <span class="text-[10px] font-semibold text-amber-300 mr-1">
-                              Loop Variables ({hasActiveInput() ? "click to insert" : "click to copy"}):
-                            </span>
+                          <Section
+                            title="Loop variables"
+                            description={hasActiveInput() ? "Click to insert" : "Click to copy"}
+                            collapsible
+                            defaultOpen={true}
+                            class="mb-4"
+                            bodyClass="p-3 flex flex-wrap items-center gap-1.5"
+                          >
                             <For each={[`{{ ${varName()}.id }}`, `{{ ${varName()} }}`, "{{ loop.index }}", "{{ loop.count }}", ...loopSampleFields().filter((f) => f !== "id").map((f) => `{{ ${varName()}.${f} }}`)]}>
                               {(tok) => (
                                 <button
@@ -2785,13 +2880,13 @@ export default function WorkflowBuilder() {
                                       setActionMessage({ type: "success", text: `Copied ${tok} to clipboard` });
                                     }
                                   }}
-                                  class="px-2 py-0.5 rounded bg-[#1d170d] hover:bg-amber-500/25 border border-amber-500/30 text-[10px] font-mono text-amber-200 transition-colors"
+                                  class="px-2 py-0.5 rounded-md bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/25 text-[11px] font-mono text-amber-200 transition-colors"
                                 >
                                   {tok}
                                 </button>
                               )}
                             </For>
-                          </div>
+                          </Section>
                         );
                       }}
                     </Show>
@@ -2833,46 +2928,58 @@ export default function WorkflowBuilder() {
 
                     return (
                       <Show when={candidateSteps().length > 0 || (step.sourceStepIds || []).length > 0}>
-                        <div class="mb-4 p-3 rounded-xl bg-[#141420] border border-[#2a2a3a] space-y-2">
-                          <div class="flex flex-wrap items-center justify-between gap-2">
-                            <span class="text-xs font-bold text-purple-300 flex items-center gap-1.5">
-                              <span>🔗 Connected Upstream Sources</span>
-                              <span class="text-[10px] text-purple-400 font-semibold bg-purple-500/20 px-1.5 py-0.5 rounded border border-purple-500/30">
-                                {(step.sourceStepIds || []).length} connected
-                              </span>
+                        <Section
+                          title="Inputs"
+                          collapsible
+                          defaultOpen={(step.sourceStepIds || []).length !== 1 || circularSources().length > 0}
+                          summary={
+                            <span>
+                              {(step.sourceStepIds || []).length}{" "}
+                              {(step.sourceStepIds || []).length === 1 ? "source" : "sources"}
+                              {step.type === "transform" && (step.sourceStepIds || []).length > 1
+                                ? ` · ${step.mergeStrategy || "concat"}`
+                                : ""}
                             </span>
-                            <span class="text-[10px] text-[#6b6b7e]">
-                              {isDualRoleStepType(step.type) && (step.sourceStepIds || []).length === 0
-                                ? "Optional — connect an upstream step (e.g. Loop / Transform) to run after it"
-                                : "Toggle upstream steps to automatically connect in visual graph"}
-                            </span>
-                          </div>
-
+                          }
+                          badge={
+                            <Show when={circularSources().length > 0}>
+                              <Badge variant="destructive" size="sm">Cycle</Badge>
+                            </Show>
+                          }
+                          description={
+                            isDualRoleStepType(step.type) && (step.sourceStepIds || []).length === 0
+                              ? "Optional upstream step"
+                              : "Toggle upstream connections"
+                          }
+                          bodyClass="p-3.5 space-y-2.5"
+                        >
                           <Show when={circularSources().length > 0}>
-                            <div class="rounded-lg border border-rose-500/40 bg-rose-950/30 p-2.5 flex flex-wrap items-center justify-between gap-2">
-                              <span class="text-[11px] text-rose-200">
-                                <span class="font-bold">Circular dependency detected:</span>{" "}
-                                <span class="font-mono">{circularSources().join(", ")}</span> already depends on{" "}
-                                <span class="font-mono">{step.id}</span>.
+                            <div class="rounded-lg border border-rose-500/35 bg-rose-500/10 p-2.5 flex flex-wrap items-center justify-between gap-2">
+                              <span class="text-[11px] text-rose-200 inline-flex items-center gap-1.5">
+                                <AlertTriangle size={13} class="text-rose-400 shrink-0" />
+                                <span>
+                                  <span class="font-semibold">Circular dependency:</span>{" "}
+                                  <span class="font-mono">{circularSources().join(", ")}</span> already depends on{" "}
+                                  <span class="font-mono">{step.id}</span>.
+                                </span>
                               </span>
                               <button
                                 type="button"
                                 onClick={removeCircularLinks}
-                                class="px-2.5 py-1 rounded-md bg-rose-600/30 hover:bg-rose-600/50 border border-rose-500/50 text-[11px] font-semibold text-rose-100 transition-colors"
+                                class="px-2.5 py-1 rounded-md bg-rose-500/25 hover:bg-rose-500/40 border border-rose-500/40 text-[11px] font-semibold text-rose-100 transition-colors"
                               >
-                                Remove Circular Link
+                                Remove circular link
                               </button>
                             </div>
                           </Show>
 
                           <div class="space-y-2">
                             <Show when={candidateSteps().length > 0} fallback={
-                              <p class="text-[11px] text-[#5b5b6e] italic">No upstream source/transform steps available. Add a source step first.</p>
+                              <p class="text-[11px] text-zinc-500 italic">No upstream source/transform steps available. Add a source step first.</p>
                             }>
-                              <div class="flex flex-wrap gap-2">
+                              <div class="flex flex-wrap gap-1.5">
                                 <For each={candidateSteps()}>
                                   {(cStep) => {
-                                    const cCat = () => getStepCategory(cStep.type, cStep.category, cStep.sourceStepIds);
                                     const connected = () => isConnected(cStep.id);
                                     const isDownstream = () => downstreamIds().has(cStep.id);
                                     const isCircular = () => connected() && isDownstream();
@@ -2892,14 +2999,14 @@ export default function WorkflowBuilder() {
                                               }
                                             : undefined
                                         }
-                                        class={`px-2.5 py-1.5 rounded-lg text-xs font-medium border flex items-center gap-1.5 transition-all ${
+                                        class={`px-2.5 py-1 rounded-lg text-xs font-medium border flex items-center gap-1.5 transition-all ${
                                           isCircular()
-                                            ? "bg-rose-600/30 border-rose-500 text-rose-200 ring-1 ring-rose-500/50"
+                                            ? "bg-rose-500/20 border-rose-500/60 text-rose-200"
                                             : connected()
-                                              ? "bg-purple-600/30 border-purple-500 text-white shadow-md"
+                                              ? "bg-purple-500/20 border-purple-500/60 text-white"
                                               : isBlocked()
-                                                ? "bg-[#14141e] border-[#222230] text-[#4c4c60] cursor-not-allowed opacity-60"
-                                                : "bg-[#1e1e2e] border-[#2a2a3a] text-[#8b8b9e] hover:text-white hover:border-[#4a4a5e]"
+                                                ? "bg-[#0c0c14] border-white/[0.05] text-zinc-600 cursor-not-allowed opacity-60"
+                                                : "bg-[#0c0c14] border-white/[0.08] text-zinc-400 hover:text-white hover:border-white/[0.16]"
                                         }`}
                                         title={
                                           isCircular()
@@ -2917,10 +3024,18 @@ export default function WorkflowBuilder() {
                                             style={{ background: edgeColor() }}
                                           />
                                         </Show>
-                                        <span class="font-bold">{isCircular() ? "⚠" : connected() ? "✓" : "+"}</span>
-                                        <span>{cCat() === "source" ? "📥" : "🔀"}</span>
+                                        <Show
+                                          when={isCircular()}
+                                          fallback={
+                                            <Show when={connected()} fallback={<Plus size={12} class="text-zinc-500" />}>
+                                              <Check size={12} class="text-purple-300" />
+                                            </Show>
+                                          }
+                                        >
+                                          <AlertTriangle size={12} class="text-rose-300" />
+                                        </Show>
                                         <span class="font-mono">{cStep.id}</span>
-                                        <span class="text-[10px] opacity-70">({cStep.methodName || cStep.type || "grpc"})</span>
+                                        <span class="text-[11px] opacity-65">({cStep.methodName || cStep.type || "grpc"})</span>
                                       </button>
                                     );
                                   }}
@@ -2929,10 +3044,10 @@ export default function WorkflowBuilder() {
                             </Show>
 
                             <Show when={step.type === "transform" && (step.sourceStepIds || []).length > 1}>
-                              <div class="mt-2 pt-2 border-t border-[#2a2a3a] flex items-center justify-between">
-                                <span class="text-[11px] text-purple-300 font-medium">Multi-Source Merge Strategy:</span>
+                              <div class="mt-2 pt-2.5 border-t border-white/[0.06] flex flex-wrap items-center justify-between gap-2">
+                                <span class={wf.label}>Multi-source merge strategy</span>
                                 <select
-                                  class="bg-[#1e1e2e] border border-[#2a2a3a] rounded px-2 py-1 text-xs text-white focus:border-purple-500 outline-none"
+                                  class={wf.select}
                                   value={step.mergeStrategy || "concat"}
                                   onChange={(e) => updateStep(index(), "mergeStrategy", e.currentTarget.value as any)}
                                 >
@@ -2943,17 +3058,17 @@ export default function WorkflowBuilder() {
                               </div>
                             </Show>
                           </div>
-                        </div>
+                        </Section>
                       </Show>
                     );
                   })()}
 
-                  <div class="flex justify-between items-start mb-4">
-                    <div class="flex items-center gap-4 flex-1">
-                      <div class="w-1/3">
-                        <label class="mb-1 block text-xs text-[#8b8b9e]">Step Type</label>
+                  <Section title="General" bodyClass="p-3.5">
+                    <div class="grid grid-cols-1 md:grid-cols-3 gap-3 items-end">
+                      <div>
+                        <label class={`${wf.label} mb-1 block`}>Step Type</label>
                         <select
-                          class="w-full bg-[#1e1e2e] text-white font-medium text-sm border-b border-[#2a2a3a] focus:border-blue-500 outline-none pb-1"
+                          class={`${wf.select} w-full`}
                           value={step.type === "chart" ? (step.chartType || "bar") : (step.type || "grpc")}
                           onChange={(e) => {
                             const val = e.currentTarget.value;
@@ -2965,96 +3080,83 @@ export default function WorkflowBuilder() {
                             }
                           }}
                         >
-                          <optgroup label="📥 1. Sources (Start Flow)">
-                            <option value="grpc">⚡ gRPC Request</option>
-                            <option value="rest">🌐 HTTP / REST Request</option>
-                            <option value="database">🛢️ Database Query</option>
-                            <option value="s3">🪣 S3 Storage Files (Filenames / URIs)</option>
-                            <option value="oauth_token">🔐 Authentication (Login / OAuth)</option>
-                            <option value="authz">🛡️ Authorization (AuthZEN / Cerbos)</option>
+                          <optgroup label="1. Sources (Start Flow)">
+                            <option value="grpc">gRPC Request</option>
+                            <option value="rest">HTTP / REST Request</option>
+                            <option value="database">Database Query</option>
+                            <option value="s3">S3 Storage Files (Filenames / URIs)</option>
+                            <option value="oauth_token">Authentication (Login / OAuth)</option>
+                            <option value="authz">Authorization (AuthZEN / Cerbos)</option>
                           </optgroup>
-                          <optgroup label="🔀 2. Transforms (Processing)">
-                            <option value="approval">✅ Approval Gate (Wait for Group)</option>
-                            <option value="transform">🔀 Data Transformer (Filter / Map)</option>
-                            <option value="loop">🔁 Loop (For Each Item)</option>
-                            <option value="join">⑃ Join / Merge Parallel Branches</option>
-                            <option value="timer">⏱️ Timer / Delay</option>
-                            <option value="text_transform">🧪 Text / Regex Pipeline (sed / grep / PEM)</option>
+                          <optgroup label="2. Transforms (Processing)">
+                            <option value="approval">Approval Gate (Wait for Group)</option>
+                            <option value="transform">Data Transformer (Filter / Map)</option>
+                            <option value="loop">Loop (For Each Item)</option>
+                            <option value="join">Join / Merge Parallel Branches</option>
+                            <option value="timer">Timer / Delay</option>
+                            <option value="text_transform">Text / Regex Pipeline (sed / grep / PEM)</option>
                           </optgroup>
-                          <optgroup label="🎯 3. Targets (Terminal Sinks)">
-                            <option value="table">📊 View Data Table</option>
-                            <option value="infographic">🦋 AntV Infographic Diagram</option>
-                            <option value="bar">📊 Bar Chart</option>
-                            <option value="line">📈 Line Chart</option>
-                            <option value="doughnut">🍩 Doughnut Chart</option>
-                            <option value="pie">🥧 Pie Chart</option>
-                            <option value="scatter">📉 Scatter Chart</option>
-                            <option value="timeline">⟳ Timeline</option>
-                            <option value="choropleth-us">🗺️ US Choropleth Map</option>
-                            <option value="choropleth-world">🗺️ World Choropleth Map</option>
+                          <optgroup label="3. Targets (Terminal Sinks)">
+                            <option value="table">View Data Table</option>
+                            <option value="infographic">AntV Infographic Diagram</option>
+                            <option value="bar">Bar Chart</option>
+                            <option value="line">Line Chart</option>
+                            <option value="doughnut">Doughnut Chart</option>
+                            <option value="pie">Pie Chart</option>
+                            <option value="scatter">Scatter Chart</option>
+                            <option value="timeline">Timeline</option>
+                            <option value="choropleth-us">US Choropleth Map</option>
+                            <option value="choropleth-world">World Choropleth Map</option>
                           </optgroup>
-                          <option value="bar">📊 Bar Chart</option>
-                          <option value="line">📈 Line Chart</option>
-                          <option value="doughnut">🍩 Doughnut Chart</option>
-                          <option value="pie">🥧 Pie Chart</option>
-                          <option value="scatter">📉 Scatter Chart</option>
-                          <option value="timeline">⟳ Timeline</option>
-                          <option value="choropleth-us">🗺️ US Choropleth Map</option>
-                          <option value="choropleth-world">🗺️ World Choropleth Map</option>
+                          <option value="bar">Bar Chart</option>
+                          <option value="line">Line Chart</option>
+                          <option value="doughnut">Doughnut Chart</option>
+                          <option value="pie">Pie Chart</option>
+                          <option value="scatter">Scatter Chart</option>
+                          <option value="timeline">Timeline</option>
+                          <option value="choropleth-us">US Choropleth Map</option>
+                          <option value="choropleth-world">World Choropleth Map</option>
                         </select>
                       </div>
-                      <div class="flex-1">
-                        <label class="mb-1 block text-xs text-[#8b8b9e]">Step ID (for variables)</label>
+                      <div class={!step.type || step.type === "grpc" || step.type === "rest" || step.type === "database" || step.type === "s3" || step.type === "grpc_stream" || step.type === "rest_stream" || step.type === "surreal_live" ? "" : "md:col-span-2"}>
+                        <label class={`${wf.label} mb-1 block`}>Step ID (for variables)</label>
                         <input
                           type="text"
-                          class="w-full bg-transparent text-white font-mono text-sm border-b border-[#2a2a3a] focus:border-blue-500 outline-none pb-1"
+                          class={`${wf.input} font-mono`}
                           value={step.id}
                           onInput={(e) => updateStep(index(), "id", e.currentTarget.value)}
                         />
                       </div>
-                    </div>
-                    <button type="button" onClick={() => removeStep(index())} title="Delete step" class="text-[#5b5b6e] hover:text-red-400 ml-4 transition-colors p-1 rounded hover:bg-red-500/10">
-                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg>
-                    </button>
-                  </div>
-
-                  {/* Step Direction Override (for source/network steps) */}
-                  <Show when={!step.type || step.type === "grpc" || step.type === "rest" || step.type === "database" || step.type === "s3" || step.type === "grpc_stream" || step.type === "rest_stream" || step.type === "surreal_live"}>
-                    <div class="flex items-center gap-3 mt-2 mb-3">
-                      <label class="text-[10px] font-bold text-[#8b8b9e] uppercase tracking-wider">Step Direction</label>
-                      <div class="flex rounded-md border border-[#2a2a3a] bg-[#0e0e15] overflow-hidden">
-                        <button
-                          class={`px-2.5 py-1 text-[10px] font-bold transition-all ${
-                            (step.direction || direction() || "read") === "read"
-                              ? "bg-blue-600/80 text-white"
-                              : "text-[#8b8b9e] hover:text-white"
-                          }`}
-                          onClick={() => updateStep(index(), "direction", "read")}
-                        >
-                          📥 Read
-                        </button>
-                        <button
-                          class={`px-2.5 py-1 text-[10px] font-bold transition-all ${
-                            (step.direction || direction()) === "write"
-                              ? "bg-amber-600/80 text-white"
-                              : "text-[#8b8b9e] hover:text-white"
-                          }`}
-                          onClick={() => updateStep(index(), "direction", "write")}
-                        >
-                          📤 Write
-                        </button>
-                      </div>
-                      <Show when={step.direction}>
-                        <button
-                          onClick={() => updateStep(index(), "direction", undefined)}
-                          class="text-[9px] text-[#5b5b6e] hover:text-white transition-colors"
-                          title="Reset to workflow default"
-                        >
-                          ✕ Reset
-                        </button>
+                      <Show when={!step.type || step.type === "grpc" || step.type === "rest" || step.type === "database" || step.type === "s3" || step.type === "grpc_stream" || step.type === "rest_stream" || step.type === "surreal_live"}>
+                        <div>
+                          <div class="flex items-center justify-between mb-1">
+                            <label class={wf.label}>Direction</label>
+                            <Show when={step.direction}>
+                              <button
+                                type="button"
+                                onClick={() => updateStep(index(), "direction", undefined)}
+                                class="inline-flex items-center gap-1 text-[11px] text-zinc-500 hover:text-white transition-colors"
+                                title="Reset to workflow default"
+                              >
+                                <RotateCcw size={11} />
+                                <span>Reset</span>
+                              </button>
+                            </Show>
+                          </div>
+                          <SegmentedControl
+                            size="sm"
+                            value={(step.direction || direction() || "read") === "write" ? "write" : "read"}
+                            options={[
+                              { value: "read", label: "Read" },
+                              { value: "write", label: "Write" },
+                            ]}
+                            onChange={(val) => updateStep(index(), "direction", val)}
+                            class="w-full grid grid-cols-2"
+                          />
+                        </div>
                       </Show>
                     </div>
-                  </Show>
+                  </Section>
 
                   <Show when={!step.type || step.type === "grpc" || step.type === "grpc_stream"}>
                     {(() => {
@@ -3069,17 +3171,22 @@ export default function WorkflowBuilder() {
                       return (
                         <div class="mb-4 space-y-4">
                           {/* Connection Mode Toggle */}
-                          <div class="flex flex-wrap items-center justify-between gap-2 p-2 rounded-xl bg-[#141420] border border-[#2a2a3a]">
-                            <div class="flex items-center gap-2">
-                              <span class="text-xs font-semibold text-[#8b8b9e]">Connection Mode:</span>
-                              <span class="text-[10px] text-[#5b5b6e]">
+                          <div class="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-[#101018] border border-white/[0.08]">
+                            <div class="min-w-0">
+                              <span class="text-xs font-semibold text-zinc-200 block">Connection</span>
+                              <span class="text-[11px] text-zinc-500">
                                 {isCustom() ? "Directly configuring host & credentials for this step" : "Using preconfigured profile from /connections"}
                               </span>
                             </div>
-                            <div class="inline-flex rounded-lg border border-[#2a2a3a] bg-[#0a0a0f] p-0.5">
-                              <button
-                                type="button"
-                                onClick={() => {
+                            <SegmentedControl
+                              size="sm"
+                              value={isCustom() ? "custom" : "saved"}
+                              options={[
+                                { value: "saved", label: "Saved connection" },
+                                { value: "custom", label: "Custom" },
+                              ]}
+                              onChange={(mode) => {
+                                if (mode === "saved") {
                                   const patch: Record<string, any> = { connectionMode: "saved" };
                                   if (!step.connectionId) {
                                     const grpcConns = (connections() || []).filter((c: any) => c.type === "grpc");
@@ -3098,14 +3205,7 @@ export default function WorkflowBuilder() {
                                     }
                                   }
                                   setSteps(index(), patch);
-                                }}
-                                class={`px-3 py-1 text-xs rounded-md font-medium transition-all ${!isCustom() ? "bg-blue-600 text-white shadow-sm" : "text-[#8b8b9e] hover:text-white"}`}
-                              >
-                                📦 Saved Connection
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
+                                } else {
                                   const prevConn = (connections() || []).find((c: any) => c.id === step.connectionId);
                                   const patch: Record<string, any> = {
                                     connectionMode: "custom",
@@ -3124,19 +3224,16 @@ export default function WorkflowBuilder() {
                                     patch.grpcSchemaConnectionId = "custom";
                                   }
                                   setSteps(index(), patch);
-                                }}
-                                class={`px-3 py-1 text-xs rounded-md font-medium transition-all ${isCustom() ? "bg-blue-600 text-white shadow-sm" : "text-[#8b8b9e] hover:text-white"}`}
-                              >
-                                ⚙️ Custom Configuration
-                              </button>
-                            </div>
+                                }
+                              }}
+                            />
                           </div>
 
                           {/* Saved Connection View */}
                           <Show when={!isCustom()}>
                             <div class="space-y-3">
                               <div>
-                                <label class="mb-1 block text-xs font-semibold text-[#8b8b9e] uppercase tracking-wider">Select Saved gRPC Connection</label>
+                                <label class="mb-1 block text-xs font-semibold text-zinc-400 uppercase tracking-wider">Select Saved gRPC Connection</label>
                                 <Show
                                   when={(connections() || []).filter((c: any) => c.type === "grpc").length > 0}
                                   fallback={
@@ -3149,7 +3246,7 @@ export default function WorkflowBuilder() {
                                   }
                                 >
                                   <select
-                                    class="w-full rounded-lg border border-[#2a2a3a] bg-[#1e1e2e] p-2.5 text-sm text-white focus:border-blue-500 focus:outline-none"
+                                    class="w-full rounded-lg border border-white/[0.08] bg-[#0c0c14] p-2.5 text-sm text-white focus:border-blue-500 focus:outline-none"
                                     value={step.connectionId || ""}
                                     onChange={(e) => updateStep(index(), "connectionId", e.currentTarget.value)}
                                   >
@@ -3173,7 +3270,7 @@ export default function WorkflowBuilder() {
                                           <span class="flex h-7 w-7 items-center justify-center rounded-lg bg-blue-500/20 text-blue-400 text-sm">⚡</span>
                                           <div>
                                             <div class="font-semibold text-white">{(conn() as any).name}</div>
-                                            <div class="text-[11px] font-mono text-[#8b8b9e]">
+                                            <div class="text-[11px] font-mono text-zinc-400">
                                               {(conn() as any).serverAddress}
                                               <Show when={(conn() as any).caId}>
                                                 <span class="ml-2 text-emerald-400 font-semibold bg-emerald-500/10 px-1.5 py-0.5 rounded border border-emerald-500/20">TLS</span>
@@ -3193,36 +3290,36 @@ export default function WorkflowBuilder() {
                               {/* Collapsible Overrides */}
                               <details
                                 open={Boolean(step.serverAddress || step.caId || step.timeoutMs)}
-                                class="group rounded-xl border border-[#2a2a3a]/60 bg-[#12121c] p-3 text-xs"
+                                class="group rounded-xl border border-white/[0.08] bg-[#101018] p-3 text-xs"
                               >
-                                <summary class="cursor-pointer font-medium text-[#8b8b9e] hover:text-white flex items-center justify-between list-none select-none">
+                                <summary class="cursor-pointer font-medium text-zinc-400 hover:text-white flex items-center justify-between list-none select-none">
                                   <span class="flex items-center gap-1.5">
-                                    <span class="text-[10px] group-open:rotate-90 transition-transform">▶</span>
+                                    <span class="text-[11px] group-open:rotate-90 transition-transform">▶</span>
                                     <span>Advanced Connection Overrides (Optional)</span>
                                     <Show when={Boolean(step.serverAddress || step.caId || step.timeoutMs)}>
-                                      <span class="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-500/30 text-[10px] text-amber-300 font-semibold">
+                                      <span class="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-500/30 text-[11px] text-amber-300 font-semibold">
                                         ⚠️ Overrides Active
                                       </span>
                                     </Show>
                                   </span>
-                                  <span class="text-[10px] text-[#5b5b6e]">Leave blank to use connection defaults</span>
+                                  <span class="text-[11px] text-zinc-500">Leave blank to use connection defaults</span>
                                 </summary>
-                                <div class="mt-3 pt-3 border-t border-[#2a2a3a] space-y-3">
+                                <div class="mt-3 pt-3 border-t border-white/[0.08] space-y-3">
                                   <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
                                     <div>
-                                      <label class="mb-1 block text-[11px] text-[#8b8b9e]">Override Server Address</label>
+                                      <label class="mb-1 block text-[11px] text-zinc-400">Override Server Address</label>
                                       <input
                                         type="text"
-                                        class="w-full rounded-lg border border-[#2a2a3a] bg-[#1a1a26] p-2 text-xs text-white font-mono focus:border-blue-500 focus:outline-none"
+                                        class="w-full rounded-lg border border-white/[0.08] bg-[#0c0c14] p-2 text-xs text-white font-mono focus:border-blue-500 focus:outline-none"
                                         placeholder="Inherited from connection"
                                         value={step.serverAddress || ""}
                                         onInput={(e) => updateStep(index(), "serverAddress", e.currentTarget.value)}
                                       />
                                     </div>
                                     <div>
-                                      <label class="mb-1 block text-[11px] text-[#8b8b9e]">Override TLS Trust</label>
+                                      <label class="mb-1 block text-[11px] text-zinc-400">Override TLS Trust</label>
                                       <select
-                                        class="w-full rounded-lg border border-[#2a2a3a] bg-[#1a1a26] p-2 text-xs text-white focus:border-emerald-500 focus:outline-none"
+                                        class="w-full rounded-lg border border-white/[0.08] bg-[#0c0c14] p-2 text-xs text-white focus:border-emerald-500 focus:outline-none"
                                         value={step.caId ?? ""}
                                         onChange={(e) => updateStep(index(), "caId", e.currentTarget.value)}
                                       >
@@ -3239,9 +3336,9 @@ export default function WorkflowBuilder() {
                                     />
                                   </div>
                                   <div>
-                                    <label class="mb-1 block text-[11px] text-[#8b8b9e]">Headers (Metadata) Overrides Template</label>
+                                    <label class="mb-1 block text-[11px] text-zinc-400">Headers (Metadata) Overrides Template</label>
                                     <textarea
-                                      class="h-16 w-full resize-y font-mono text-xs rounded-lg border border-[#2a2a3a] bg-[#151520] p-2 text-emerald-300 focus:border-emerald-500 focus:outline-none"
+                                      class="h-16 w-full resize-y font-mono text-xs rounded-lg border border-white/[0.08] bg-[#101018] p-2 text-emerald-300 focus:border-emerald-500 focus:outline-none"
                                       placeholder='{ "custom-header": "value" }'
                                       value={step.headersTemplate || "{}"}
                                       onInput={(e) => updateStep(index(), "headersTemplate", e.currentTarget.value)}
@@ -3277,19 +3374,19 @@ export default function WorkflowBuilder() {
                             <div class="space-y-4">
                               <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
                                 <div>
-                                  <label class="mb-1 block text-xs font-semibold text-[#8b8b9e]">Server Address</label>
+                                  <label class="mb-1 block text-xs font-semibold text-zinc-400">Server Address</label>
                                   <input
                                     type="text"
-                                    class={`w-full rounded-lg border p-2.5 text-sm transition-all focus:outline-none placeholder:text-[#3a3a4e] ${step.serverAddress ? 'border-blue-500/40 bg-[#1e1e2e] text-blue-100' : 'border-[#2a2a3a] bg-[#1a1a26] text-[#8b8b9e] focus:border-blue-500/30'}`}
+                                    class={`w-full rounded-lg border p-2.5 text-sm transition-all focus:outline-none placeholder:text-zinc-600 ${step.serverAddress ? 'border-blue-500/40 bg-[#0c0c14] text-blue-100' : 'border-white/[0.08] bg-[#0c0c14] text-zinc-400 focus:border-blue-500/30'}`}
                                     placeholder={`Fallback: ${serverAddress() || "None"}`}
                                     value={step.serverAddress || ""}
                                     onInput={(e) => updateStep(index(), "serverAddress", e.currentTarget.value)}
                                   />
                                 </div>
                                 <div>
-                                  <label class="mb-1 block text-xs font-semibold text-[#8b8b9e]">TLS Trust</label>
+                                  <label class="mb-1 block text-xs font-semibold text-zinc-400">TLS Trust</label>
                                   <select
-                                    class="w-full rounded-lg border border-[#2a2a3a] bg-[#1a1a26] p-2 text-xs text-white focus:border-emerald-500 focus:outline-none"
+                                    class="w-full rounded-lg border border-white/[0.08] bg-[#0c0c14] p-2 text-xs text-white focus:border-emerald-500 focus:outline-none"
                                     value={step.caId ?? caId()}
                                     onChange={(e) => updateStep(index(), "caId", e.currentTarget.value)}
                                   >
@@ -3329,11 +3426,11 @@ export default function WorkflowBuilder() {
 
                               <div>
                                 <div class="flex items-center justify-between mb-1">
-                                  <label class="text-xs text-[#8b8b9e]">Headers (Metadata) Template</label>
-                                  <span class="text-[10px] text-blue-400 font-mono">{"{ \"key\": \"value\" }"}</span>
+                                  <label class="text-xs text-zinc-400">Headers (Metadata) Template</label>
+                                  <span class="text-[11px] text-blue-400 font-mono">{"{ \"key\": \"value\" }"}</span>
                                 </div>
                                 <textarea
-                                  class="h-16 w-full resize-y font-mono text-sm rounded-lg border border-[#2a2a3a] bg-[#151520] p-2.5 text-emerald-300 focus:border-emerald-500 focus:outline-none"
+                                  class="h-16 w-full resize-y font-mono text-sm rounded-lg border border-white/[0.08] bg-[#101018] p-2.5 text-emerald-300 focus:border-emerald-500 focus:outline-none"
                                   placeholder='{ "key": "value" }'
                                   value={step.headersTemplate || "{}"}
                                   onInput={(e) => updateStep(index(), "headersTemplate", e.currentTarget.value)}
@@ -3355,11 +3452,11 @@ export default function WorkflowBuilder() {
                           {/* Request Payload Template (Common) */}
                           <div>
                             <div class="flex items-center justify-between mb-1">
-                              <label class="text-xs font-semibold text-[#8b8b9e]">Request Payload Template</label>
-                              <span class="text-[10px] text-blue-400 font-mono">{"{{ steps.<id>.response }}"}</span>
+                              <label class="text-xs font-semibold text-zinc-400">Request Payload Template</label>
+                              <span class="text-[11px] text-blue-400 font-mono">{"{{ steps.<id>.response }}"}</span>
                             </div>
                             <textarea
-                              class="h-32 w-full resize-y font-mono text-sm rounded-lg border border-[#2a2a3a] bg-[#151520] p-3 text-emerald-300 focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500/50"
+                              class="h-32 w-full resize-y font-mono text-sm rounded-lg border border-white/[0.08] bg-[#101018] p-3 text-emerald-300 focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500/50"
                               value={step.requestBodyTemplate}
                               onInput={(e) => updateStep(index(), "requestBodyTemplate", e.currentTarget.value)}
                             />
@@ -3400,45 +3497,40 @@ export default function WorkflowBuilder() {
                       return (
                         <div class="mb-4 space-y-4">
                           {/* Connection Mode Toggle */}
-                          <div class="flex flex-wrap items-center justify-between gap-2 p-2 rounded-xl bg-[#141420] border border-[#2a2a3a]">
-                            <div class="flex items-center gap-2">
-                              <span class="text-xs font-semibold text-[#8b8b9e]">Connection Mode:</span>
-                              <span class="text-[10px] text-[#5b5b6e]">
+                          <div class="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-[#101018] border border-white/[0.08]">
+                            <div class="min-w-0">
+                              <span class="text-xs font-semibold text-zinc-200 block">Connection</span>
+                              <span class="text-[11px] text-zinc-500">
                                 {isCustom() ? "Directly configuring host & credentials for this step" : "Using preconfigured profile from /connections"}
                               </span>
                             </div>
-                            <div class="inline-flex rounded-lg border border-[#2a2a3a] bg-[#0a0a0f] p-0.5">
-                              <button
-                                type="button"
-                                onClick={() => {
+                            <SegmentedControl
+                              size="sm"
+                              value={isCustom() ? "custom" : "saved"}
+                              options={[
+                                { value: "saved", label: "Saved connection" },
+                                { value: "custom", label: "Custom" },
+                              ]}
+                              onChange={(mode) => {
+                                if (mode === "saved") {
                                   updateStep(index(), "connectionMode", "saved");
                                   if (!step.connectionId) {
                                     const first = (connections() || []).find((c: any) => c.type === "http");
                                     if (first) updateStep(index(), "connectionId", first.id);
                                   }
-                                }}
-                                class={`px-3 py-1 text-xs rounded-md font-medium transition-all ${!isCustom() ? "bg-blue-600 text-white shadow-sm" : "text-[#8b8b9e] hover:text-white"}`}
-                              >
-                                📦 Saved Connection
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
+                                } else {
                                   updateStep(index(), "connectionMode", "custom");
                                   updateStep(index(), "connectionId", undefined);
-                                }}
-                                class={`px-3 py-1 text-xs rounded-md font-medium transition-all ${isCustom() ? "bg-blue-600 text-white shadow-sm" : "text-[#8b8b9e] hover:text-white"}`}
-                              >
-                                ⚙️ Custom Configuration
-                              </button>
-                            </div>
+                                }
+                              }}
+                            />
                           </div>
 
                           {/* Saved Connection View */}
                           <Show when={!isCustom()}>
                             <div class="space-y-3">
                               <div>
-                                <label class="mb-1 block text-xs font-semibold text-[#8b8b9e] uppercase tracking-wider">Select Saved HTTP Connection</label>
+                                <label class="mb-1 block text-xs font-semibold text-zinc-400 uppercase tracking-wider">Select Saved HTTP Connection</label>
                                 <Show
                                   when={(connections() || []).filter((c: any) => c.type === "http").length > 0}
                                   fallback={
@@ -3451,7 +3543,7 @@ export default function WorkflowBuilder() {
                                   }
                                 >
                                   <select
-                                    class="w-full rounded-lg border border-[#2a2a3a] bg-[#1e1e2e] p-2.5 text-sm text-white focus:border-blue-500 focus:outline-none"
+                                    class="w-full rounded-lg border border-white/[0.08] bg-[#0c0c14] p-2.5 text-sm text-white focus:border-blue-500 focus:outline-none"
                                     value={step.connectionId || ""}
                                     onChange={(e) => updateStep(index(), "connectionId", e.currentTarget.value)}
                                   >
@@ -3477,22 +3569,22 @@ export default function WorkflowBuilder() {
                                               <div class="font-semibold text-white flex items-center gap-2">
                                                 <span>{(conn() as any).name}</span>
                                                 <Show when={(conn() as any).credentialSecurity === "openbao"}>
-                                                  <span class="rounded border border-emerald-500/40 bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-bold text-emerald-300">
+                                                  <span class="rounded border border-emerald-500/40 bg-emerald-500/15 px-1.5 py-0.5 text-[11px] font-bold text-emerald-300">
                                                     🔒 OpenBao Safe
                                                   </span>
                                                 </Show>
                                                 <Show when={(conn() as any).credentialSecurity === "encrypted"}>
-                                                  <span class="rounded border border-cyan-500/40 bg-cyan-500/15 px-1.5 py-0.5 text-[9px] font-bold text-cyan-300">
+                                                  <span class="rounded border border-cyan-500/40 bg-cyan-500/15 px-1.5 py-0.5 text-[11px] font-bold text-cyan-300">
                                                     🔐 DB Encrypted ({(conn() as any).key_version || "v1"})
                                                   </span>
                                                 </Show>
                                                 <Show when={(conn() as any).credentialSecurity === "cleartext" || (conn() as any).credentialSecurity === "mixed"}>
-                                                  <span class="rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-bold text-amber-300">
+                                                  <span class="rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-bold text-amber-300">
                                                     ⚠️ DB Cleartext
                                                   </span>
                                                 </Show>
                                               </div>
-                                              <div class="text-[11px] font-mono text-[#8b8b9e]">
+                                              <div class="text-[11px] font-mono text-zinc-400">
                                                 {(conn() as any).url || (conn() as any).tokenUrl}
                                                 <Show when={(conn() as any).authType && (conn() as any).authType !== "none"}>
                                                   <span class="ml-2 text-amber-400 font-semibold bg-amber-500/10 px-1.5 py-0.5 rounded border border-amber-500/20">{(conn() as any).authType}</span>
@@ -3520,12 +3612,12 @@ export default function WorkflowBuilder() {
                                 />
 
                               <div>
-                                <label class="mb-1 block text-xs font-semibold text-[#8b8b9e]">
-                                  Endpoint Path / Relative URL <span class="text-[10px] text-[#5b5b6e]">(appended to base connection URL)</span>
+                                <label class="mb-1 block text-xs font-semibold text-zinc-400">
+                                  Endpoint Path / Relative URL <span class="text-[11px] text-zinc-500">(appended to base connection URL)</span>
                                 </label>
                                 <input
                                   type="text"
-                                  class="w-full rounded-lg border border-[#2a2a3a] bg-[#1a1a26] p-2.5 text-sm text-white font-mono focus:border-blue-500 focus:outline-none"
+                                  class="w-full rounded-lg border border-white/[0.08] bg-[#0c0c14] p-2.5 text-sm text-white font-mono focus:border-blue-500 focus:outline-none"
                                   placeholder="e.g. /v1/users or /api/data/{{ form.id }}"
                                   value={step.restUrl || ""}
                                   onInput={(e) => updateStep(index(), "restUrl", e.currentTarget.value)}
@@ -3534,9 +3626,9 @@ export default function WorkflowBuilder() {
 
                               <div class="grid grid-cols-2 gap-4">
                                 <div>
-                                  <label class="mb-1 block text-xs font-semibold text-[#8b8b9e]">HTTP Method</label>
+                                  <label class="mb-1 block text-xs font-semibold text-zinc-400">HTTP Method</label>
                                   <select
-                                    class="w-full rounded-lg border border-[#2a2a3a] bg-[#1e1e2e] p-2.5 text-sm text-white focus:border-blue-500 focus:outline-none"
+                                    class="w-full rounded-lg border border-white/[0.08] bg-[#0c0c14] p-2.5 text-sm text-white focus:border-blue-500 focus:outline-none"
                                     value={step.restMethod || "GET"}
                                     onChange={(e) => updateStep(index(), "restMethod", e.currentTarget.value)}
                                   >
@@ -3552,26 +3644,26 @@ export default function WorkflowBuilder() {
                               {/* Collapsible Overrides */}
                               <details
                                 open={Boolean(step.caId || step.timeoutMs)}
-                                class="group rounded-xl border border-[#2a2a3a]/60 bg-[#12121c] p-3 text-xs"
+                                class="group rounded-xl border border-white/[0.08] bg-[#101018] p-3 text-xs"
                               >
-                                <summary class="cursor-pointer font-medium text-[#8b8b9e] hover:text-white flex items-center justify-between list-none select-none">
+                                <summary class="cursor-pointer font-medium text-zinc-400 hover:text-white flex items-center justify-between list-none select-none">
                                   <span class="flex items-center gap-1.5">
-                                    <span class="text-[10px] group-open:rotate-90 transition-transform">▶</span>
+                                    <span class="text-[11px] group-open:rotate-90 transition-transform">▶</span>
                                     <span>Advanced Connection Overrides (Optional)</span>
                                     <Show when={Boolean(step.caId || step.timeoutMs)}>
-                                      <span class="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-500/30 text-[10px] text-amber-300 font-semibold">
+                                      <span class="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-500/30 text-[11px] text-amber-300 font-semibold">
                                         ⚠️ Overrides Active
                                       </span>
                                     </Show>
                                   </span>
-                                  <span class="text-[10px] text-[#5b5b6e]">Headers, TLS, and timeout overrides</span>
+                                  <span class="text-[11px] text-zinc-500">Headers, TLS, and timeout overrides</span>
                                 </summary>
-                                <div class="mt-3 pt-3 border-t border-[#2a2a3a] space-y-3">
+                                <div class="mt-3 pt-3 border-t border-white/[0.08] space-y-3">
                                   <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
                                     <div>
-                                      <label class="mb-1 block text-[11px] text-[#8b8b9e]">Override TLS Trust</label>
+                                      <label class="mb-1 block text-[11px] text-zinc-400">Override TLS Trust</label>
                                       <select
-                                        class="w-full rounded-lg border border-[#2a2a3a] bg-[#1a1a26] p-2 text-xs text-white focus:border-emerald-500 focus:outline-none"
+                                        class="w-full rounded-lg border border-white/[0.08] bg-[#0c0c14] p-2 text-xs text-white focus:border-emerald-500 focus:outline-none"
                                         value={step.caId ?? ""}
                                         onChange={(e) => updateStep(index(), "caId", e.currentTarget.value)}
                                       >
@@ -3588,9 +3680,9 @@ export default function WorkflowBuilder() {
                                     />
                                   </div>
                                   <div>
-                                    <label class="mb-1 block text-[11px] text-[#8b8b9e]">Additional Headers Template (JSON)</label>
+                                    <label class="mb-1 block text-[11px] text-zinc-400">Additional Headers Template (JSON)</label>
                                     <textarea
-                                      class="h-16 w-full resize-y font-mono text-xs rounded-lg border border-[#2a2a3a] bg-[#151520] p-2 text-emerald-300 focus:border-emerald-500 focus:outline-none"
+                                      class="h-16 w-full resize-y font-mono text-xs rounded-lg border border-white/[0.08] bg-[#101018] p-2 text-emerald-300 focus:border-emerald-500 focus:outline-none"
                                       placeholder='{ "X-Custom-Header": "value" }'
                                       value={step.headersTemplate || "{}"}
                                       onInput={(e) => updateStep(index(), "headersTemplate", e.currentTarget.value)}
@@ -3625,10 +3717,10 @@ export default function WorkflowBuilder() {
                           <Show when={isCustom()}>
                             <div class="space-y-4">
                               <div>
-                                <label class="mb-1 block text-xs font-semibold text-[#8b8b9e]">Full URL Template</label>
+                                <label class="mb-1 block text-xs font-semibold text-zinc-400">Full URL Template</label>
                                 <input
                                   type="text"
-                                  class="w-full rounded-lg border border-[#2a2a3a] bg-[#1a1a26] p-2.5 text-sm text-white font-mono focus:border-blue-500 focus:outline-none"
+                                  class="w-full rounded-lg border border-white/[0.08] bg-[#0c0c14] p-2.5 text-sm text-white font-mono focus:border-blue-500 focus:outline-none"
                                   placeholder="e.g. https://api.stripe.com/v1/customers/{{ form.customerId }}"
                                   value={step.restUrl || ""}
                                   onInput={(e) => updateStep(index(), "restUrl", e.currentTarget.value)}
@@ -3636,9 +3728,9 @@ export default function WorkflowBuilder() {
                               </div>
                               <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
                                 <div>
-                                  <label class="mb-1 block text-xs font-semibold text-[#8b8b9e]">HTTP Method</label>
+                                  <label class="mb-1 block text-xs font-semibold text-zinc-400">HTTP Method</label>
                                   <select
-                                    class="w-full rounded-lg border border-[#2a2a3a] bg-[#1e1e2e] p-2.5 text-sm text-white focus:border-blue-500 focus:outline-none"
+                                    class="w-full rounded-lg border border-white/[0.08] bg-[#0c0c14] p-2.5 text-sm text-white focus:border-blue-500 focus:outline-none"
                                     value={step.restMethod || "GET"}
                                     onChange={(e) => updateStep(index(), "restMethod", e.currentTarget.value)}
                                   >
@@ -3650,9 +3742,9 @@ export default function WorkflowBuilder() {
                                   </select>
                                 </div>
                                 <div>
-                                  <label class="mb-1 block text-xs font-semibold text-[#8b8b9e]">TLS Trust</label>
+                                  <label class="mb-1 block text-xs font-semibold text-zinc-400">TLS Trust</label>
                                   <select
-                                    class="w-full rounded-lg border border-[#2a2a3a] bg-[#1a1a26] p-2.5 text-sm text-white focus:border-emerald-500 focus:outline-none"
+                                    class="w-full rounded-lg border border-white/[0.08] bg-[#0c0c14] p-2.5 text-sm text-white focus:border-emerald-500 focus:outline-none"
                                     value={step.caId ?? caId()}
                                     onChange={(e) => updateStep(index(), "caId", e.currentTarget.value)}
                                   >
@@ -3692,11 +3784,11 @@ export default function WorkflowBuilder() {
 
                               <div>
                                 <div class="flex items-center justify-between mb-1">
-                                  <label class="text-xs font-semibold text-[#8b8b9e]">Headers Template (JSON)</label>
-                                  <span class="text-[10px] text-blue-400 font-mono">{"{ \"Authorization\": \"Bearer {{ token }}\" }"}</span>
+                                  <label class="text-xs font-semibold text-zinc-400">Headers Template (JSON)</label>
+                                  <span class="text-[11px] text-blue-400 font-mono">{"{ \"Authorization\": \"Bearer {{ token }}\" }"}</span>
                                 </div>
                                 <textarea
-                                  class="h-20 w-full resize-y font-mono text-sm rounded-lg border border-[#2a2a3a] bg-[#151520] p-2.5 text-emerald-300 focus:border-emerald-500 focus:outline-none"
+                                  class="h-20 w-full resize-y font-mono text-sm rounded-lg border border-white/[0.08] bg-[#101018] p-2.5 text-emerald-300 focus:border-emerald-500 focus:outline-none"
                                   placeholder='{ "Content-Type": "application/json" }'
                                   value={step.headersTemplate || "{}"}
                                   onInput={(e) => updateStep(index(), "headersTemplate", e.currentTarget.value)}
@@ -3709,11 +3801,11 @@ export default function WorkflowBuilder() {
                           <Show when={step.restMethod !== "GET" && step.restMethod !== "DELETE"}>
                             <div>
                               <div class="flex items-center justify-between mb-1">
-                                <label class="text-xs font-semibold text-[#8b8b9e]">Request Body Template (JSON)</label>
-                                <span class="text-[10px] text-blue-400 font-mono">Supports {"{{ variables }}"}</span>
+                                <label class="text-xs font-semibold text-zinc-400">Request Body Template (JSON)</label>
+                                <span class="text-[11px] text-blue-400 font-mono">Supports {"{{ variables }}"}</span>
                               </div>
                               <textarea
-                                class="h-32 w-full resize-y font-mono text-sm rounded-lg border border-[#2a2a3a] bg-[#151520] p-3 text-emerald-300 focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500/50"
+                                class="h-32 w-full resize-y font-mono text-sm rounded-lg border border-white/[0.08] bg-[#101018] p-3 text-emerald-300 focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500/50"
                                 value={step.requestBodyTemplate || ""}
                                 onInput={(e) => updateStep(index(), "requestBodyTemplate", e.currentTarget.value)}
                               />
@@ -3762,63 +3854,60 @@ export default function WorkflowBuilder() {
 
                       return (
                         <div class="mb-4 space-y-4">
-                          {/* Zero-Copy Info Banner */}
-                          <div class="p-3 rounded-xl bg-amber-500/10 border border-amber-500/25 text-xs text-amber-200 flex items-start gap-2.5">
-                            <span class="text-base leading-none mt-0.5">🪣</span>
-                            <div class="space-y-1">
-                              <div class="font-bold text-amber-300">Zero-Copy S3 File Reference Step</div>
-                              <p class="text-[11px] text-amber-200/80">
-                                Lists or selects filenames from S3 and outputs <code class="font-mono text-amber-300">s3://bucket/key</code> URIs and filenames so downstream HTTP/REST &amp; gRPC services can read directly from S3 without streaming binary files through the Node/Bun app.
-                              </p>
-                              <div class="flex flex-wrap gap-1.5 pt-1 font-mono text-[10px] text-amber-300">
-                                <span class="px-1.5 py-0.5 rounded bg-black/40 border border-amber-500/30">{`{{ steps.${step.id}.response.uri }}`}</span>
-                                <span class="px-1.5 py-0.5 rounded bg-black/40 border border-amber-500/30">{`{{ steps.${step.id}.response.uris }}`}</span>
-                                <span class="px-1.5 py-0.5 rounded bg-black/40 border border-amber-500/30">{`{{ steps.${step.id}.response.filename }}`}</span>
-                                <span class="px-1.5 py-0.5 rounded bg-black/40 border border-amber-500/30">{`{{ steps.${step.id}.response.files }}`}</span>
+                          {/* Zero-Copy Info Callout */}
+                          <div class={`${wf.callout} space-y-1.5`}>
+                            <div class="flex items-start gap-2">
+                              <Info size={14} class="text-zinc-400 shrink-0 mt-0.5" />
+                              <div class="space-y-1 min-w-0">
+                                <div class="font-semibold text-zinc-200">Zero-Copy S3 File Reference Step</div>
+                                <p class="text-[11px] text-zinc-400">
+                                  Lists or selects filenames from S3 and outputs <code class="font-mono text-zinc-200">s3://bucket/key</code> URIs and filenames so downstream services read directly from S3 without streaming binary files through this server.
+                                </p>
+                                <div class="flex flex-wrap gap-1.5 pt-1 font-mono text-[11px] text-zinc-300">
+                                  <span class="px-1.5 py-0.5 rounded bg-[#0c0c14] border border-white/[0.08]">{`{{ steps.${step.id}.response.uri }}`}</span>
+                                  <span class="px-1.5 py-0.5 rounded bg-[#0c0c14] border border-white/[0.08]">{`{{ steps.${step.id}.response.uris }}`}</span>
+                                  <span class="px-1.5 py-0.5 rounded bg-[#0c0c14] border border-white/[0.08]">{`{{ steps.${step.id}.response.filename }}`}</span>
+                                  <span class="px-1.5 py-0.5 rounded bg-[#0c0c14] border border-white/[0.08]">{`{{ steps.${step.id}.response.files }}`}</span>
+                                </div>
                               </div>
                             </div>
                           </div>
 
                           {/* Connection Mode Toggle */}
-                          <div class="flex flex-wrap items-center justify-between gap-2 p-2 rounded-xl bg-[#141420] border border-[#2a2a3a]">
-                            <div class="flex items-center gap-2">
-                              <span class="text-xs font-semibold text-[#8b8b9e]">Connection Mode:</span>
-                              <span class="text-[10px] text-[#5b5b6e]">
+                          <div class="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-[#101018] border border-white/[0.08]">
+                            <div class="min-w-0">
+                              <span class="text-xs font-semibold text-zinc-200 block">Connection</span>
+                              <span class="text-[11px] text-zinc-500">
                                 {isCustom() ? "Directly configuring S3 endpoint & credentials for this step" : "Using preconfigured S3 profile from /connections"}
                               </span>
                             </div>
-                            <div class="inline-flex rounded-lg border border-[#2a2a3a] bg-[#0a0a0f] p-0.5">
-                              <button
-                                type="button"
-                                onClick={() => {
+                            <SegmentedControl
+                              size="sm"
+                              value={isCustom() ? "custom" : "saved"}
+                              options={[
+                                { value: "saved", label: "Saved connection" },
+                                { value: "custom", label: "Custom" },
+                              ]}
+                              onChange={(mode) => {
+                                if (mode === "saved") {
                                   updateStep(index(), "connectionMode", "saved");
                                   if (!step.connectionId) {
                                     const first = (connections() || []).find((c: any) => c.type === "s3");
                                     if (first) updateStep(index(), "connectionId", first.id);
                                   }
-                                }}
-                                class={`px-3 py-1 text-xs rounded-md font-medium transition-all ${!isCustom() ? "bg-amber-600 text-white shadow-sm" : "text-[#8b8b9e] hover:text-white"}`}
-                              >
-                                📦 Saved Connection
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
+                                } else {
                                   updateStep(index(), "connectionMode", "custom");
                                   updateStep(index(), "connectionId", undefined);
-                                }}
-                                class={`px-3 py-1 text-xs rounded-md font-medium transition-all ${isCustom() ? "bg-amber-600 text-white shadow-sm" : "text-[#8b8b9e] hover:text-white"}`}
-                              >
-                                ⚙️ Custom Configuration
-                              </button>
-                            </div>
+                                }
+                              }}
+                            />
                           </div>
 
                           {/* Saved Connection View */}
                           <Show when={!isCustom()}>
                             <div class="space-y-3">
                               <div>
-                                <label class="mb-1 block text-xs font-semibold text-[#8b8b9e] uppercase tracking-wider">Select Saved S3 Connection</label>
+                                <label class="mb-1 block text-xs font-semibold text-zinc-400 uppercase tracking-wider">Select Saved S3 Connection</label>
                                 <Show
                                   when={(connections() || []).filter((c: any) => c.type === "s3").length > 0}
                                   fallback={
@@ -3831,7 +3920,7 @@ export default function WorkflowBuilder() {
                                   }
                                 >
                                   <select
-                                    class="w-full rounded-lg border border-[#2a2a3a] bg-[#1e1e2e] p-2.5 text-sm text-white focus:border-amber-500 focus:outline-none"
+                                    class="w-full rounded-lg border border-white/[0.08] bg-[#0c0c14] p-2.5 text-sm text-white focus:border-amber-500 focus:outline-none"
                                     value={step.connectionId || ""}
                                     onChange={(e) => updateStep(index(), "connectionId", e.currentTarget.value)}
                                   >
@@ -3855,7 +3944,7 @@ export default function WorkflowBuilder() {
                                           <span class="flex h-7 w-7 items-center justify-center rounded-lg bg-amber-500/20 text-amber-400 text-sm">🪣</span>
                                           <div>
                                             <div class="font-semibold text-white">{(conn() as any).name}</div>
-                                            <div class="text-[11px] font-mono text-[#8b8b9e]">
+                                            <div class="text-[11px] font-mono text-zinc-400">
                                               s3://{(conn() as any).bucket}{(conn() as any).prefix ? `/${(conn() as any).prefix}` : ""} • {(conn() as any).endpoint}
                                             </div>
                                           </div>
@@ -3870,31 +3959,31 @@ export default function WorkflowBuilder() {
                               </Show>
 
                               {/* Collapsible Overrides */}
-                              <details class="group rounded-xl border border-[#2a2a3a]/60 bg-[#12121c] p-3 text-xs">
-                                <summary class="cursor-pointer font-medium text-[#8b8b9e] hover:text-white flex items-center justify-between list-none select-none">
+                              <details class="group rounded-xl border border-white/[0.08] bg-[#101018] p-3 text-xs">
+                                <summary class="cursor-pointer font-medium text-zinc-400 hover:text-white flex items-center justify-between list-none select-none">
                                   <span class="flex items-center gap-1.5">
-                                    <span class="text-[10px] group-open:rotate-90 transition-transform">▶</span>
+                                    <span class="text-[11px] group-open:rotate-90 transition-transform">▶</span>
                                     <span>Advanced S3 Connection Overrides (Optional)</span>
                                   </span>
-                                  <span class="text-[10px] text-[#5b5b6e]">Leave blank to use connection defaults</span>
+                                  <span class="text-[11px] text-zinc-500">Leave blank to use connection defaults</span>
                                 </summary>
-                                <div class="mt-3 pt-3 border-t border-[#2a2a3a] space-y-3">
+                                <div class="mt-3 pt-3 border-t border-white/[0.08] space-y-3">
                                   <div class="grid grid-cols-2 gap-3">
                                     <div>
-                                      <label class="mb-1 block text-[11px] text-[#8b8b9e]">Override Bucket Name</label>
+                                      <label class="mb-1 block text-[11px] text-zinc-400">Override Bucket Name</label>
                                       <input
                                         type="text"
-                                        class="w-full rounded-lg border border-[#2a2a3a] bg-[#1a1a26] p-2 text-xs text-white font-mono focus:border-amber-500 focus:outline-none"
+                                        class="w-full rounded-lg border border-white/[0.08] bg-[#0c0c14] p-2 text-xs text-white font-mono focus:border-amber-500 focus:outline-none"
                                         placeholder="Inherited from connection (supports {{ variables }})"
                                         value={step.s3Bucket || ""}
                                         onInput={(e) => updateStep(index(), "s3Bucket", e.currentTarget.value)}
                                       />
                                     </div>
                                     <div>
-                                      <label class="mb-1 block text-[11px] text-[#8b8b9e]">Override S3 Endpoint URL</label>
+                                      <label class="mb-1 block text-[11px] text-zinc-400">Override S3 Endpoint URL</label>
                                       <input
                                         type="text"
-                                        class="w-full rounded-lg border border-[#2a2a3a] bg-[#1a1a26] p-2 text-xs text-white font-mono focus:border-amber-500 focus:outline-none"
+                                        class="w-full rounded-lg border border-white/[0.08] bg-[#0c0c14] p-2 text-xs text-white font-mono focus:border-amber-500 focus:outline-none"
                                         placeholder="Inherited from connection"
                                         value={step.s3Endpoint || ""}
                                         onInput={(e) => updateStep(index(), "s3Endpoint", e.currentTarget.value)}
@@ -3903,20 +3992,20 @@ export default function WorkflowBuilder() {
                                   </div>
                                   <div class="grid grid-cols-2 gap-3">
                                     <div>
-                                      <label class="mb-1 block text-[11px] text-[#8b8b9e]">Override Access Key ID</label>
+                                      <label class="mb-1 block text-[11px] text-zinc-400">Override Access Key ID</label>
                                       <input
                                         type="text"
-                                        class="w-full rounded-lg border border-[#2a2a3a] bg-[#1a1a26] p-2 text-xs text-white font-mono focus:border-amber-500 focus:outline-none"
+                                        class="w-full rounded-lg border border-white/[0.08] bg-[#0c0c14] p-2 text-xs text-white font-mono focus:border-amber-500 focus:outline-none"
                                         placeholder="Inherited"
                                         value={step.s3AccessKeyId || ""}
                                         onInput={(e) => updateStep(index(), "s3AccessKeyId", e.currentTarget.value)}
                                       />
                                     </div>
                                     <div>
-                                      <label class="mb-1 block text-[11px] text-[#8b8b9e]">Override Secret Access Key</label>
+                                      <label class="mb-1 block text-[11px] text-zinc-400">Override Secret Access Key</label>
                                       <input
                                         type="password"
-                                        class="w-full rounded-lg border border-[#2a2a3a] bg-[#1a1a26] p-2 text-xs text-white font-mono focus:border-amber-500 focus:outline-none"
+                                        class="w-full rounded-lg border border-white/[0.08] bg-[#0c0c14] p-2 text-xs text-white font-mono focus:border-amber-500 focus:outline-none"
                                         placeholder="Inherited"
                                         value={step.s3SecretAccessKey || ""}
                                         onInput={(e) => updateStep(index(), "s3SecretAccessKey", e.currentTarget.value)}
@@ -3933,20 +4022,20 @@ export default function WorkflowBuilder() {
                             <div class="space-y-3">
                               <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
                                 <div class="sm:col-span-2">
-                                  <label class="mb-1 block text-xs text-[#8b8b9e]">S3 Endpoint URL</label>
+                                  <label class="mb-1 block text-xs text-zinc-400">S3 Endpoint URL</label>
                                   <input
                                     type="text"
-                                    class="w-full rounded-lg border border-[#2a2a3a] bg-[#1a1a26] p-2.5 text-sm text-white font-mono focus:border-amber-500 focus:outline-none"
+                                    class="w-full rounded-lg border border-white/[0.08] bg-[#0c0c14] p-2.5 text-sm text-white font-mono focus:border-amber-500 focus:outline-none"
                                     placeholder="https://s3.amazonaws.com or http://localhost:9000"
                                     value={step.s3Endpoint || ""}
                                     onInput={(e) => updateStep(index(), "s3Endpoint", e.currentTarget.value)}
                                   />
                                 </div>
                                 <div>
-                                  <label class="mb-1 block text-xs text-[#8b8b9e]">Region</label>
+                                  <label class="mb-1 block text-xs text-zinc-400">Region</label>
                                   <input
                                     type="text"
-                                    class="w-full rounded-lg border border-[#2a2a3a] bg-[#1a1a26] p-2.5 text-sm text-white font-mono focus:border-amber-500 focus:outline-none"
+                                    class="w-full rounded-lg border border-white/[0.08] bg-[#0c0c14] p-2.5 text-sm text-white font-mono focus:border-amber-500 focus:outline-none"
                                     placeholder="us-east-1"
                                     value={step.s3Region || ""}
                                     onInput={(e) => updateStep(index(), "s3Region", e.currentTarget.value)}
@@ -3955,30 +4044,30 @@ export default function WorkflowBuilder() {
                               </div>
                               <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
                                 <div>
-                                  <label class="mb-1 block text-xs text-[#8b8b9e]">Bucket Name <span class="text-[10px] text-[#5b5b6e]">(supports {'{{ vars }}'})</span></label>
+                                  <label class="mb-1 block text-xs text-zinc-400">Bucket Name <span class="text-[11px] text-zinc-500">(supports {'{{ vars }}'})</span></label>
                                   <input
                                     type="text"
-                                    class="w-full rounded-lg border border-[#2a2a3a] bg-[#1a1a26] p-2.5 text-sm text-white font-mono focus:border-amber-500 focus:outline-none"
+                                    class="w-full rounded-lg border border-white/[0.08] bg-[#0c0c14] p-2.5 text-sm text-white font-mono focus:border-amber-500 focus:outline-none"
                                     placeholder="my-data-bucket"
                                     value={step.s3Bucket || ""}
                                     onInput={(e) => updateStep(index(), "s3Bucket", e.currentTarget.value)}
                                   />
                                 </div>
                                 <div>
-                                  <label class="mb-1 block text-xs text-[#8b8b9e]">Access Key ID</label>
+                                  <label class="mb-1 block text-xs text-zinc-400">Access Key ID</label>
                                   <input
                                     type="text"
-                                    class="w-full rounded-lg border border-[#2a2a3a] bg-[#1a1a26] p-2.5 text-sm text-white font-mono focus:border-amber-500 focus:outline-none"
+                                    class="w-full rounded-lg border border-white/[0.08] bg-[#0c0c14] p-2.5 text-sm text-white font-mono focus:border-amber-500 focus:outline-none"
                                     placeholder="AKIA..."
                                     value={step.s3AccessKeyId || ""}
                                     onInput={(e) => updateStep(index(), "s3AccessKeyId", e.currentTarget.value)}
                                   />
                                 </div>
                                 <div>
-                                  <label class="mb-1 block text-xs text-[#8b8b9e]">Secret Access Key</label>
+                                  <label class="mb-1 block text-xs text-zinc-400">Secret Access Key</label>
                                   <input
                                     type="password"
-                                    class="w-full rounded-lg border border-[#2a2a3a] bg-[#1a1a26] p-2.5 text-sm text-white font-mono focus:border-amber-500 focus:outline-none"
+                                    class="w-full rounded-lg border border-white/[0.08] bg-[#0c0c14] p-2.5 text-sm text-white font-mono focus:border-amber-500 focus:outline-none"
                                     placeholder="••••••••"
                                     value={step.s3SecretAccessKey || ""}
                                     onInput={(e) => updateStep(index(), "s3SecretAccessKey", e.currentTarget.value)}
@@ -3991,35 +4080,35 @@ export default function WorkflowBuilder() {
                           {/* Common S3 Filter & Output Format Controls */}
                           <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
                             <div>
-                              <label class="mb-1 block text-xs font-semibold text-[#8b8b9e]">
-                                Folder Prefix <span class="text-[10px] text-[#5b5b6e]">(supports {'{{ vars }}'})</span>
+                              <label class="mb-1 block text-xs font-semibold text-zinc-400">
+                                Folder Prefix <span class="text-[11px] text-zinc-500">(supports {'{{ vars }}'})</span>
                               </label>
                               <input
                                 type="text"
-                                class="w-full rounded-lg border border-[#2a2a3a] bg-[#1a1a26] p-2.5 text-sm text-white font-mono focus:border-amber-500 focus:outline-none"
+                                class="w-full rounded-lg border border-white/[0.08] bg-[#0c0c14] p-2.5 text-sm text-white font-mono focus:border-amber-500 focus:outline-none"
                                 placeholder="e.g. incoming/2026/"
                                 value={step.s3Prefix || ""}
                                 onInput={(e) => updateStep(index(), "s3Prefix", e.currentTarget.value)}
                               />
                             </div>
                             <div>
-                              <label class="mb-1 block text-xs font-semibold text-[#8b8b9e]">
-                                Filename / Pattern Filter <span class="text-[10px] text-[#5b5b6e]">(glob or substring)</span>
+                              <label class="mb-1 block text-xs font-semibold text-zinc-400">
+                                Filename / Pattern Filter <span class="text-[11px] text-zinc-500">(glob or substring)</span>
                               </label>
                               <input
                                 type="text"
-                                class="w-full rounded-lg border border-[#2a2a3a] bg-[#1a1a26] p-2.5 text-sm text-white font-mono focus:border-amber-500 focus:outline-none"
+                                class="w-full rounded-lg border border-white/[0.08] bg-[#0c0c14] p-2.5 text-sm text-white font-mono focus:border-amber-500 focus:outline-none"
                                 placeholder="e.g. *.csv or {{ form.filename }}"
                                 value={step.s3Pattern || ""}
                                 onInput={(e) => updateStep(index(), "s3Pattern", e.currentTarget.value)}
                               />
                             </div>
                             <div>
-                              <label class="mb-1 block text-xs font-semibold text-[#8b8b9e]">
+                              <label class="mb-1 block text-xs font-semibold text-zinc-400">
                                 Primary <code class="font-mono text-amber-300">.file / .files</code> Format
                               </label>
                               <select
-                                class="w-full rounded-lg border border-[#2a2a3a] bg-[#1e1e2e] p-2.5 text-sm text-white focus:border-amber-500 focus:outline-none"
+                                class="w-full rounded-lg border border-white/[0.08] bg-[#0c0c14] p-2.5 text-sm text-white focus:border-amber-500 focus:outline-none"
                                 value={step.s3OutputFormat || "uri"}
                                 onChange={(e) => updateStep(index(), "s3OutputFormat", e.currentTarget.value)}
                               >
@@ -4174,19 +4263,19 @@ export default function WorkflowBuilder() {
                       };
 
                       return (
-                        <div class="rounded-xl border border-fuchsia-500/30 bg-[#140e1e] p-4 space-y-4">
+                        <div class="rounded-xl border border-fuchsia-500/30 bg-[#101018] p-4 space-y-4">
                           <div class="flex flex-wrap items-center justify-between gap-2">
                             <p class="text-[11px] font-bold text-fuchsia-300 uppercase tracking-wider flex items-center gap-1.5">
                               <span>🧪</span> Text / Regex Pipeline Processor (sed / grep / PEM)
                             </p>
-                            <div class="inline-flex rounded-lg border border-[#2a2a3a] bg-[#0a0a0f] p-0.5">
+                            <div class="inline-flex rounded-lg border border-white/[0.08] bg-[#0a0a0f] p-0.5">
                               <button
                                 type="button"
                                 onClick={() => updateStep(index(), "textPipelineMode", "pipeline")}
-                                class={`px-2.5 py-1 rounded-md text-[10px] font-bold transition-all ${
+                                class={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-all ${
                                   (step.textPipelineMode || "pipeline") === "pipeline"
                                     ? "bg-fuchsia-600 text-white shadow"
-                                    : "text-[#8b8b9e] hover:text-white"
+                                    : "text-zinc-400 hover:text-white"
                                 }`}
                               >
                                 💻 Shell Pipeline (sed | grep)
@@ -4194,10 +4283,10 @@ export default function WorkflowBuilder() {
                               <button
                                 type="button"
                                 onClick={() => updateStep(index(), "textPipelineMode", "operations")}
-                                class={`px-2.5 py-1 rounded-md text-[10px] font-bold transition-all ${
+                                class={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-all ${
                                   step.textPipelineMode === "operations"
                                     ? "bg-fuchsia-600 text-white shadow"
-                                    : "text-[#8b8b9e] hover:text-white"
+                                    : "text-zinc-400 hover:text-white"
                                 }`}
                               >
                                 🧱 Visual Chained Rules
@@ -4207,7 +4296,7 @@ export default function WorkflowBuilder() {
 
                           {/* Quick Presets */}
                           <div>
-                            <label class="mb-1.5 block text-xs text-[#8b8b9e]">One-Click Presets</label>
+                            <label class="mb-1.5 block text-xs text-zinc-400">One-Click Presets</label>
                             <div class="flex flex-wrap gap-1.5">
                               <button
                                 type="button"
@@ -4217,7 +4306,7 @@ export default function WorkflowBuilder() {
                                   updateStep(index(), "textPipelineCommand", `sed 's/\\\\n/\\n/g; s/["[],]//g' | grep -v '^[[:space:]]*$'`);
                                   updateStep(index(), "textOutputFormat", "string");
                                 }}
-                                class="px-2.5 py-1 rounded-lg bg-[#241634] hover:bg-[#321e48] border border-fuchsia-500/30 text-[10px] font-medium text-fuchsia-200"
+                                class="px-2.5 py-1 rounded-lg bg-[#0c0c14] hover:bg-white/[0.06] border border-fuchsia-500/30 text-[11px] font-medium text-fuchsia-200"
                               >
                                 🔐 OpenBao CA Chain ➔ PEM (sed + grep)
                               </button>
@@ -4230,7 +4319,7 @@ export default function WorkflowBuilder() {
                                   ]);
                                   updateStep(index(), "textOutputFormat", "string");
                                 }}
-                                class="px-2.5 py-1 rounded-lg bg-[#241634] hover:bg-[#321e48] border border-fuchsia-500/30 text-[10px] font-medium text-fuchsia-200"
+                                class="px-2.5 py-1 rounded-lg bg-[#0c0c14] hover:bg-white/[0.06] border border-fuchsia-500/30 text-[11px] font-medium text-fuchsia-200"
                               >
                                 📜 Auto-Normalize PEM Certificate / Key
                               </button>
@@ -4241,7 +4330,7 @@ export default function WorkflowBuilder() {
                                   updateStep(index(), "textPipelineCommand", `sed 's/\\\\n/\\n/g' | grep -v '^[[:space:]]*$'`);
                                   updateStep(index(), "textOutputFormat", "string");
                                 }}
-                                class="px-2.5 py-1 rounded-lg bg-[#241634] hover:bg-[#321e48] border border-fuchsia-500/30 text-[10px] text-fuchsia-200"
+                                class="px-2.5 py-1 rounded-lg bg-[#0c0c14] hover:bg-white/[0.06] border border-fuchsia-500/30 text-[11px] text-fuchsia-200"
                               >
                                 🧹 Unescape \n &amp; Strip Empty Lines
                               </button>
@@ -4255,7 +4344,7 @@ export default function WorkflowBuilder() {
                                   ]);
                                   updateStep(index(), "textOutputFormat", "string");
                                 }}
-                                class="px-2.5 py-1 rounded-lg bg-[#241634] hover:bg-[#321e48] border border-fuchsia-500/30 text-[10px] text-fuchsia-200"
+                                class="px-2.5 py-1 rounded-lg bg-[#0c0c14] hover:bg-white/[0.06] border border-fuchsia-500/30 text-[11px] text-fuchsia-200"
                               >
                                 🔓 Base64 Decode ➔ Clean Text
                               </button>
@@ -4265,26 +4354,26 @@ export default function WorkflowBuilder() {
                           {/* Input JSON Path Extraction */}
                           <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
                             <div class="sm:col-span-2">
-                              <label class="mb-1 flex items-center justify-between text-xs text-[#8b8b9e]">
+                              <label class="mb-1 flex items-center justify-between text-xs text-zinc-400">
                                 <span>Extract JSON Field Path (optional)</span>
-                                <span class="text-[9px] text-[#5b5b6e]">Leave empty to process entire upstream response</span>
+                                <span class="text-[11px] text-zinc-500">Leave empty to process entire upstream response</span>
                               </label>
                               <input
                                 type="text"
-                                class="w-full rounded-lg border border-[#2a2a3a] bg-[#0a0a0f] px-3 py-2 text-xs text-fuchsia-200 font-mono focus:border-fuchsia-500 focus:outline-none"
+                                class="w-full rounded-lg border border-white/[0.08] bg-[#0a0a0f] px-3 py-2 text-xs text-fuchsia-200 font-mono focus:border-fuchsia-500 focus:outline-none"
                                 placeholder="e.g. data.ca_chain or data.certificate"
                                 value={step.textInputPath || ""}
                                 onInput={(e) => updateStep(index(), "textInputPath", e.currentTarget.value)}
                               />
                               <Show when={upstreamFields().length > 0}>
                                 <div class="mt-1.5 flex flex-wrap items-center gap-1">
-                                  <span class="text-[9px] text-[#6b6b80]">Upstream fields:</span>
+                                  <span class="text-[11px] text-zinc-500">Upstream fields:</span>
                                   <For each={upstreamFields().slice(0, 8)}>
                                     {(f) => (
                                       <button
                                         type="button"
                                         onClick={() => updateStep(index(), "textInputPath", f.path)}
-                                        class="px-1.5 py-0.5 rounded bg-[#1c1628] hover:bg-fuchsia-500/20 border border-[#2a2a3a] text-[9px] font-mono text-fuchsia-300"
+                                        class="px-1.5 py-0.5 rounded bg-[#0c0c14] hover:bg-fuchsia-500/20 border border-white/[0.08] text-[11px] font-mono text-fuchsia-300"
                                       >
                                         {f.path}
                                       </button>
@@ -4295,9 +4384,9 @@ export default function WorkflowBuilder() {
                             </div>
 
                             <div>
-                              <label class="mb-1 block text-xs text-[#8b8b9e]">Output Format</label>
+                              <label class="mb-1 block text-xs text-zinc-400">Output Format</label>
                               <select
-                                class="w-full rounded-lg border border-[#2a2a3a] bg-[#0a0a0f] px-3 py-2 text-xs text-white focus:border-fuchsia-500 focus:outline-none"
+                                class="w-full rounded-lg border border-white/[0.08] bg-[#0a0a0f] px-3 py-2 text-xs text-white focus:border-fuchsia-500 focus:outline-none"
                                 value={step.textOutputFormat || "string"}
                                 onChange={(e) => updateStep(index(), "textOutputFormat", e.currentTarget.value)}
                               >
@@ -4312,18 +4401,18 @@ export default function WorkflowBuilder() {
                           {/* Mode 1: Shell Pipeline Command */}
                           <Show when={(step.textPipelineMode || "pipeline") === "pipeline"}>
                             <div>
-                              <label class="mb-1 flex items-center justify-between text-xs text-[#8b8b9e]">
+                              <label class="mb-1 flex items-center justify-between text-xs text-zinc-400">
                                 <span>Pipeline Expression (sed / grep / tr)</span>
-                                <span class="text-[9px] text-[#5b5b6e]">Executed safely in-memory (no external shell needed)</span>
+                                <span class="text-[11px] text-zinc-500">Executed safely in-memory (no external shell needed)</span>
                               </label>
                               <textarea
-                                class="w-full rounded-lg border border-[#2a2a3a] bg-[#0a0a0f] p-3 text-xs text-fuchsia-200 font-mono focus:border-fuchsia-500 focus:outline-none resize-y"
+                                class="w-full rounded-lg border border-white/[0.08] bg-[#0a0a0f] p-3 text-xs text-fuchsia-200 font-mono focus:border-fuchsia-500 focus:outline-none resize-y"
                                 rows="3"
                                 placeholder={`sed 's/\\\\n/\\n/g; s/["[],]//g' | grep -v '^[[:space:]]*$'`}
                                 value={step.textPipelineCommand ?? `sed 's/\\\\n/\\n/g; s/["[],]//g' | grep -v '^[[:space:]]*$'`}
                                 onInput={(e) => updateStep(index(), "textPipelineCommand", e.currentTarget.value)}
                               />
-                              <p class="mt-1 text-[10px] text-[#6b6b80]">
+                              <p class="mt-1 text-[11px] text-zinc-500">
                                 Supports <code class="text-fuchsia-300">sed 's/pattern/replacement/g; ...'</code>, <code class="text-fuchsia-300">grep</code> / <code class="text-fuchsia-300">grep -v</code>, POSIX classes like <code class="text-fuchsia-300">[[:space:]]</code>, and ignores filenames/redirections like <code class="text-fuchsia-300">&gt; fixed_ca.pem</code>.
                               </p>
                             </div>
@@ -4333,29 +4422,29 @@ export default function WorkflowBuilder() {
                           <Show when={step.textPipelineMode === "operations"}>
                             <div class="space-y-2.5">
                               <div class="flex flex-wrap items-center justify-between gap-2">
-                                <span class="text-xs text-[#8b8b9e]">Chained Transformation Rules ({(step.textOperations || []).length})</span>
+                                <span class="text-xs text-zinc-400">Chained Transformation Rules ({(step.textOperations || []).length})</span>
                                 <div class="flex flex-wrap gap-1">
-                                  <button type="button" onClick={() => addOperation("pem_normalize")} class="px-2 py-1 rounded bg-fuchsia-600/20 hover:bg-fuchsia-600/30 border border-fuchsia-500/40 text-[10px] text-fuchsia-200">+ PEM Normalize</button>
-                                  <button type="button" onClick={() => addOperation("sed_replace")} class="px-2 py-1 rounded bg-[#1e1a2a] hover:bg-[#2a243a] border border-[#2a2a3a] text-[10px] text-purple-200">+ sed Replace</button>
-                                  <button type="button" onClick={() => addOperation("grep_filter")} class="px-2 py-1 rounded bg-[#1e1a2a] hover:bg-[#2a243a] border border-[#2a2a3a] text-[10px] text-purple-200">+ grep Filter</button>
-                                  <button type="button" onClick={() => addOperation("unescape")} class="px-2 py-1 rounded bg-[#1e1a2a] hover:bg-[#2a243a] border border-[#2a2a3a] text-[10px] text-purple-200">+ Unescape \n</button>
-                                  <button type="button" onClick={() => addOperation("base64_decode")} class="px-2 py-1 rounded bg-[#1e1a2a] hover:bg-[#2a243a] border border-[#2a2a3a] text-[10px] text-purple-200">+ Base64 Decode</button>
-                                  <button type="button" onClick={() => addOperation("trim_lines")} class="px-2 py-1 rounded bg-[#1e1a2a] hover:bg-[#2a243a] border border-[#2a2a3a] text-[10px] text-purple-200">+ Trim Lines</button>
+                                  <button type="button" onClick={() => addOperation("pem_normalize")} class="px-2 py-1 rounded bg-fuchsia-600/20 hover:bg-fuchsia-600/30 border border-fuchsia-500/40 text-[11px] text-fuchsia-200">+ PEM Normalize</button>
+                                  <button type="button" onClick={() => addOperation("sed_replace")} class="px-2 py-1 rounded bg-[#0c0c14] hover:bg-white/[0.06] border border-white/[0.08] text-[11px] text-purple-200">+ sed Replace</button>
+                                  <button type="button" onClick={() => addOperation("grep_filter")} class="px-2 py-1 rounded bg-[#0c0c14] hover:bg-white/[0.06] border border-white/[0.08] text-[11px] text-purple-200">+ grep Filter</button>
+                                  <button type="button" onClick={() => addOperation("unescape")} class="px-2 py-1 rounded bg-[#0c0c14] hover:bg-white/[0.06] border border-white/[0.08] text-[11px] text-purple-200">+ Unescape \n</button>
+                                  <button type="button" onClick={() => addOperation("base64_decode")} class="px-2 py-1 rounded bg-[#0c0c14] hover:bg-white/[0.06] border border-white/[0.08] text-[11px] text-purple-200">+ Base64 Decode</button>
+                                  <button type="button" onClick={() => addOperation("trim_lines")} class="px-2 py-1 rounded bg-[#0c0c14] hover:bg-white/[0.06] border border-white/[0.08] text-[11px] text-purple-200">+ Trim Lines</button>
                                 </div>
                               </div>
 
                               <Show when={(step.textOperations || []).length > 0} fallback={
-                                <div class="p-3 rounded-lg border border-dashed border-[#2a2a3a] text-center text-[11px] text-[#6b6b80]">
+                                <div class="p-3 rounded-lg border border-dashed border-white/[0.08] text-center text-[11px] text-zinc-500">
                                   No operations added yet. Click a button above to chain rules.
                                 </div>
                               }>
                                 <div class="space-y-2">
                                   <Index each={step.textOperations || []}>
                                     {(op, opIdx) => (
-                                      <div class="p-2.5 rounded-lg bg-[#0d0a14] border border-[#2a2a3a] flex flex-wrap items-center gap-2">
-                                        <span class="text-[10px] font-bold text-fuchsia-400 font-mono w-5">#{opIdx + 1}</span>
+                                      <div class="p-2.5 rounded-lg bg-[#0c0c14] border border-white/[0.08] flex flex-wrap items-center gap-2">
+                                        <span class="text-[11px] font-bold text-fuchsia-400 font-mono w-5">#{opIdx + 1}</span>
                                         <select
-                                          class="bg-[#181424] border border-[#2a2a3a] rounded px-2 py-1 text-xs text-white focus:border-fuchsia-500 outline-none"
+                                          class="bg-[#0c0c14] border border-white/[0.08] rounded px-2 py-1 text-xs text-white focus:border-fuchsia-500 outline-none"
                                           value={op().type}
                                           onChange={(e) => updateOperation(opIdx, { type: e.currentTarget.value as TextTransformOpType })}
                                         >
@@ -4372,7 +4461,7 @@ export default function WorkflowBuilder() {
                                         <Show when={op().type === "sed_replace"}>
                                           <input
                                             type="text"
-                                            class="flex-1 min-w-[180px] rounded border border-[#2a2a3a] bg-[#0a0a0f] px-2.5 py-1 text-xs text-fuchsia-200 font-mono"
+                                            class="flex-1 min-w-[180px] rounded border border-white/[0.08] bg-[#0a0a0f] px-2.5 py-1 text-xs text-fuchsia-200 font-mono"
                                             placeholder={`s/\\\\n/\\n/g; s/["[],]//g`}
                                             value={op().pattern || ""}
                                             onInput={(e) => updateOperation(opIdx, { pattern: e.currentTarget.value })}
@@ -4382,12 +4471,12 @@ export default function WorkflowBuilder() {
                                         <Show when={op().type === "grep_filter"}>
                                           <input
                                             type="text"
-                                            class="flex-1 min-w-[150px] rounded border border-[#2a2a3a] bg-[#0a0a0f] px-2.5 py-1 text-xs text-fuchsia-200 font-mono"
+                                            class="flex-1 min-w-[150px] rounded border border-white/[0.08] bg-[#0a0a0f] px-2.5 py-1 text-xs text-fuchsia-200 font-mono"
                                             placeholder="^[[:space:]]*$"
                                             value={op().pattern || ""}
                                             onInput={(e) => updateOperation(opIdx, { pattern: e.currentTarget.value })}
                                           />
-                                          <label class="inline-flex items-center gap-1 text-[10px] text-[#8b8b9e] cursor-pointer">
+                                          <label class="inline-flex items-center gap-1 text-[11px] text-zinc-400 cursor-pointer">
                                             <input
                                               type="checkbox"
                                               checked={Boolean(op().invert)}
@@ -4400,7 +4489,7 @@ export default function WorkflowBuilder() {
                                         <Show when={op().type === "extract_path"}>
                                           <input
                                             type="text"
-                                            class="flex-1 min-w-[150px] rounded border border-[#2a2a3a] bg-[#0a0a0f] px-2.5 py-1 text-xs text-fuchsia-200 font-mono"
+                                            class="flex-1 min-w-[150px] rounded border border-white/[0.08] bg-[#0a0a0f] px-2.5 py-1 text-xs text-fuchsia-200 font-mono"
                                             placeholder="data.ca_chain"
                                             value={op().path || ""}
                                             onInput={(e) => updateOperation(opIdx, { path: e.currentTarget.value })}
@@ -4410,7 +4499,7 @@ export default function WorkflowBuilder() {
                                         <button
                                           type="button"
                                           onClick={() => removeOperation(opIdx)}
-                                          class="ml-auto px-2 py-0.5 rounded bg-red-500/10 hover:bg-red-500/20 text-red-300 text-[10px]"
+                                          class="ml-auto px-2 py-0.5 rounded bg-red-500/10 hover:bg-red-500/20 text-red-300 text-[11px]"
                                           title="Remove operation"
                                         >
                                           ✕
@@ -4424,19 +4513,19 @@ export default function WorkflowBuilder() {
                           </Show>
 
                           {/* Live Output Preview */}
-                          <div class="pt-2 border-t border-[#2a2a3a]/60">
+                          <div class="pt-2 border-t border-white/[0.08]">
                             <div class="flex items-center justify-between mb-1">
-                              <span class="text-[10px] font-bold text-emerald-400 uppercase tracking-wider flex items-center gap-1.5">
+                              <span class="text-[11px] font-bold text-emerald-400 uppercase tracking-wider flex items-center gap-1.5">
                                 <span>⚡ Live Transformation Preview</span>
-                                <span class="text-[9px] text-[#6b6b80] font-normal">
+                                <span class="text-[11px] text-zinc-500 font-normal">
                                   ({upstreamLog()?.response ? `using ${upstreamStepId()} output` : "using sample OpenBao ca_chain JSON"})
                                 </span>
                               </span>
-                              <span class="text-[9px] text-[#6b6b80] font-mono">
+                              <span class="text-[11px] text-zinc-500 font-mono">
                                 Downstream var: &#123;&#123; steps.{step.id}.response &#125;&#125;
                               </span>
                             </div>
-                            <pre class="text-[11px] font-mono text-emerald-300 bg-[#08080c] p-2.5 rounded-lg border border-emerald-500/20 max-h-[140px] overflow-auto whitespace-pre-wrap break-all custom-scrollbar">
+                            <pre class="text-[11px] font-mono text-emerald-300 bg-[#0a0a0f] p-2.5 rounded-lg border border-emerald-500/20 max-h-[140px] overflow-auto whitespace-pre-wrap break-all custom-scrollbar">
                               {previewOutput()}
                             </pre>
                           </div>
@@ -4458,17 +4547,22 @@ export default function WorkflowBuilder() {
                       return (
                         <div class="mb-4 space-y-4">
                           {/* Connection Mode Toggle */}
-                          <div class="flex flex-wrap items-center justify-between gap-2 p-2 rounded-xl bg-[#141420] border border-[#2a2a3a]">
-                            <div class="flex items-center gap-2">
-                              <span class="text-xs font-semibold text-[#8b8b9e]">Connection Mode:</span>
-                              <span class="text-[10px] text-[#5b5b6e]">
+                          <div class="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-[#101018] border border-white/[0.08]">
+                            <div class="min-w-0">
+                              <span class="text-xs font-semibold text-zinc-200 block">Connection</span>
+                              <span class="text-[11px] text-zinc-500">
                                 {isCustom() ? "Directly configuring host & credentials for this step" : "Using preconfigured profile from /connections"}
                               </span>
                             </div>
-                            <div class="inline-flex rounded-lg border border-[#2a2a3a] bg-[#0a0a0f] p-0.5">
-                              <button
-                                type="button"
-                                onClick={() => {
+                            <SegmentedControl
+                              size="sm"
+                              value={isCustom() ? "custom" : "saved"}
+                              options={[
+                                { value: "saved", label: "Saved connection" },
+                                { value: "custom", label: "Custom" },
+                              ]}
+                              onChange={(mode) => {
+                                if (mode === "saved") {
                                   updateStep(index(), "connectionMode", "saved");
                                   updateStep(index(), "databaseUser", undefined);
                                   updateStep(index(), "databasePass", undefined);
@@ -4476,29 +4570,19 @@ export default function WorkflowBuilder() {
                                     const first = (connections() || []).find((c: any) => c.type === "surrealdb");
                                     if (first) updateStep(index(), "connectionId", first.id);
                                   }
-                                }}
-                                class={`px-3 py-1 text-xs rounded-md font-medium transition-all ${!isCustom() ? "bg-red-600 text-white shadow-sm" : "text-[#8b8b9e] hover:text-white"}`}
-                              >
-                                📦 Saved Connection
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
+                                } else {
                                   updateStep(index(), "connectionMode", "custom");
                                   updateStep(index(), "connectionId", undefined);
-                                }}
-                                class={`px-3 py-1 text-xs rounded-md font-medium transition-all ${isCustom() ? "bg-red-600 text-white shadow-sm" : "text-[#8b8b9e] hover:text-white"}`}
-                              >
-                                ⚙️ Custom Configuration
-                              </button>
-                            </div>
+                                }
+                              }}
+                            />
                           </div>
 
                           {/* Saved Connection View */}
                           <Show when={!isCustom()}>
                             <div class="space-y-3">
                               <div>
-                                <label class="mb-1 block text-xs font-semibold text-[#8b8b9e] uppercase tracking-wider">Select Saved SurrealDB Connection</label>
+                                <label class="mb-1 block text-xs font-semibold text-zinc-400 uppercase tracking-wider">Select Saved SurrealDB Connection</label>
                                 <Show
                                   when={(connections() || []).filter((c: any) => c.type === "surrealdb").length > 0}
                                   fallback={
@@ -4511,7 +4595,7 @@ export default function WorkflowBuilder() {
                                   }
                                 >
                                   <select
-                                    class="w-full rounded-lg border border-[#2a2a3a] bg-[#1e1e2e] p-2.5 text-sm text-white focus:border-red-500 focus:outline-none"
+                                    class="w-full rounded-lg border border-white/[0.08] bg-[#0c0c14] p-2.5 text-sm text-white focus:border-red-500 focus:outline-none"
                                     value={step.connectionId || ""}
                                     onChange={(e) => {
                                       updateStep(index(), "connectionId", e.currentTarget.value);
@@ -4539,7 +4623,7 @@ export default function WorkflowBuilder() {
                                           <span class="flex h-7 w-7 items-center justify-center rounded-lg bg-emerald-500/20 text-emerald-400 text-sm">🛢️</span>
                                           <div>
                                             <div class="font-semibold text-white">{(conn() as any).name}</div>
-                                            <div class="text-[11px] font-mono text-[#8b8b9e]">
+                                            <div class="text-[11px] font-mono text-zinc-400">
                                               {(conn() as any).url}
                                               <Show when={(conn() as any).namespace || (conn() as any).database}>
                                                 <span class="ml-2 text-emerald-400 font-semibold">ns: {(conn() as any).namespace} / db: {(conn() as any).database}</span>
@@ -4570,11 +4654,11 @@ export default function WorkflowBuilder() {
                                     step.databasePass ||
                                     step.timeoutMs
                                 )}
-                                class="group rounded-xl border border-[#2a2a3a]/60 bg-[#12121c] p-3 text-xs"
+                                class="group rounded-xl border border-white/[0.08] bg-[#101018] p-3 text-xs"
                               >
-                                <summary class="cursor-pointer font-medium text-[#8b8b9e] hover:text-white flex items-center justify-between list-none select-none">
+                                <summary class="cursor-pointer font-medium text-zinc-400 hover:text-white flex items-center justify-between list-none select-none">
                                   <span class="flex items-center gap-1.5">
-                                    <span class="text-[10px] group-open:rotate-90 transition-transform">▶</span>
+                                    <span class="text-[11px] group-open:rotate-90 transition-transform">▶</span>
                                     <span>Advanced Connection Overrides (Optional)</span>
                                     <Show
                                       when={Boolean(
@@ -4587,7 +4671,7 @@ export default function WorkflowBuilder() {
                                           step.timeoutMs
                                       )}
                                     >
-                                      <span class="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-500/30 text-[10px] text-amber-300 font-semibold">
+                                      <span class="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-500/30 text-[11px] text-amber-300 font-semibold">
                                         ⚠️ Overrides Active
                                       </span>
                                     </Show>
@@ -4617,40 +4701,40 @@ export default function WorkflowBuilder() {
                                           updateStep(index(), "databasePass", undefined);
                                           updateStep(index(), "timeoutMs", undefined);
                                         }}
-                                        class="px-2 py-0.5 rounded bg-red-500/20 hover:bg-red-500/30 border border-red-500/30 text-[10px] text-red-300 font-semibold"
+                                        class="px-2 py-0.5 rounded bg-red-500/20 hover:bg-red-500/30 border border-red-500/30 text-[11px] text-red-300 font-semibold"
                                       >
                                         Clear Overrides
                                       </button>
                                     </Show>
-                                    <span class="text-[10px] text-[#5b5b6e]">Leave blank to use connection defaults</span>
+                                    <span class="text-[11px] text-zinc-500">Leave blank to use connection defaults</span>
                                   </span>
                                 </summary>
-                                <div class="mt-3 pt-3 border-t border-[#2a2a3a] space-y-3">
+                                <div class="mt-3 pt-3 border-t border-white/[0.08] space-y-3">
                                   <div class="grid grid-cols-3 gap-3">
                                     <div>
-                                      <label class="mb-1 block text-[11px] text-[#8b8b9e]">Override URL</label>
+                                      <label class="mb-1 block text-[11px] text-zinc-400">Override URL</label>
                                       <input
                                         type="text"
-                                        class="w-full rounded-lg border border-[#2a2a3a] bg-[#1a1a26] p-2 text-xs text-white font-mono focus:border-red-500 focus:outline-none"
+                                        class="w-full rounded-lg border border-white/[0.08] bg-[#0c0c14] p-2 text-xs text-white font-mono focus:border-red-500 focus:outline-none"
                                         placeholder="Inherited from connection"
                                         value={step.databaseUrl || ""}
                                         onInput={(e) => updateStep(index(), "databaseUrl", e.currentTarget.value)}
                                       />
                                     </div>
                                     <div>
-                                      <label class="mb-1 block text-[11px] text-[#8b8b9e]">Override Namespace</label>
+                                      <label class="mb-1 block text-[11px] text-zinc-400">Override Namespace</label>
                                       <input
                                         type="text"
-                                        class="w-full rounded-lg border border-[#2a2a3a] bg-[#1a1a26] p-2 text-xs text-white font-mono focus:border-red-500 focus:outline-none"
+                                        class="w-full rounded-lg border border-white/[0.08] bg-[#0c0c14] p-2 text-xs text-white font-mono focus:border-red-500 focus:outline-none"
                                         placeholder="Inherited from connection"
                                         value={step.databaseNs || ""}
                                         onInput={(e) => updateStep(index(), "databaseNs", e.currentTarget.value)}
                                       />
                                     </div>
                                     <div>
-                                      <label class="mb-1 block text-[11px] text-[#8b8b9e]">Override User Scope</label>
+                                      <label class="mb-1 block text-[11px] text-zinc-400">Override User Scope</label>
                                       <select
-                                        class="w-full rounded-lg border border-[#2a2a3a] bg-[#1a1a26] p-2 text-xs text-white focus:border-red-500 focus:outline-none"
+                                        class="w-full rounded-lg border border-white/[0.08] bg-[#0c0c14] p-2 text-xs text-white focus:border-red-500 focus:outline-none"
                                         value={step.databaseAuthLevel || ""}
                                         onChange={(e) =>
                                           updateStep(
@@ -4670,30 +4754,30 @@ export default function WorkflowBuilder() {
                                   </div>
                                   <div class="grid grid-cols-1 md:grid-cols-4 gap-3">
                                     <div>
-                                      <label class="mb-1 block text-[11px] text-[#8b8b9e]">Override Database</label>
+                                      <label class="mb-1 block text-[11px] text-zinc-400">Override Database</label>
                                       <input
                                         type="text"
-                                        class="w-full rounded-lg border border-[#2a2a3a] bg-[#1a1a26] p-2 text-xs text-white font-mono focus:border-red-500 focus:outline-none"
+                                        class="w-full rounded-lg border border-white/[0.08] bg-[#0c0c14] p-2 text-xs text-white font-mono focus:border-red-500 focus:outline-none"
                                         placeholder="Inherited"
                                         value={step.databaseName || ""}
                                         onInput={(e) => updateStep(index(), "databaseName", e.currentTarget.value)}
                                       />
                                     </div>
                                     <div>
-                                      <label class="mb-1 block text-[11px] text-[#8b8b9e]">Override Username</label>
+                                      <label class="mb-1 block text-[11px] text-zinc-400">Override Username</label>
                                       <input
                                         type="text"
-                                        class="w-full rounded-lg border border-[#2a2a3a] bg-[#1a1a26] p-2 text-xs text-white font-mono focus:border-red-500 focus:outline-none"
+                                        class="w-full rounded-lg border border-white/[0.08] bg-[#0c0c14] p-2 text-xs text-white font-mono focus:border-red-500 focus:outline-none"
                                         placeholder="Inherited"
                                         value={step.databaseUser || ""}
                                         onInput={(e) => updateStep(index(), "databaseUser", e.currentTarget.value)}
                                       />
                                     </div>
                                     <div>
-                                      <label class="mb-1 block text-[11px] text-[#8b8b9e]">Override Password</label>
+                                      <label class="mb-1 block text-[11px] text-zinc-400">Override Password</label>
                                       <input
                                         type="password"
-                                        class="w-full rounded-lg border border-[#2a2a3a] bg-[#1a1a26] p-2 text-xs text-white font-mono focus:border-red-500 focus:outline-none"
+                                        class="w-full rounded-lg border border-white/[0.08] bg-[#0c0c14] p-2 text-xs text-white font-mono focus:border-red-500 focus:outline-none"
                                         placeholder="Inherited"
                                         value={step.databasePass || ""}
                                         onInput={(e) => updateStep(index(), "databasePass", e.currentTarget.value)}
@@ -4716,10 +4800,10 @@ export default function WorkflowBuilder() {
                             <div class="space-y-4">
                               <div class="grid grid-cols-3 gap-4">
                                 <div>
-                                  <label class="mb-1 block text-xs text-[#8b8b9e]">Connection URL <span class="text-[10px] text-[#5b5b6e]">(supports {'{{ variables }}'})</span></label>
+                                  <label class="mb-1 block text-xs text-zinc-400">Connection URL <span class="text-[11px] text-zinc-500">(supports {'{{ variables }}'})</span></label>
                                   <input
                                     type="text"
-                                    class="w-full rounded-lg border border-[#2a2a3a] bg-[#1a1a26] p-2.5 text-sm text-white font-mono focus:border-red-500 focus:outline-none placeholder:text-[#5b5b6e]"
+                                    class="w-full rounded-lg border border-white/[0.08] bg-[#0c0c14] p-2.5 text-sm text-white font-mono focus:border-red-500 focus:outline-none placeholder:text-zinc-500"
                                     placeholder="e.g. ws://127.0.0.1:8000/rpc"
                                     value={step.databaseUrl || ""}
                                     onInput={(e) => updateStep(index(), "databaseUrl", e.currentTarget.value)}
@@ -4727,10 +4811,10 @@ export default function WorkflowBuilder() {
                                 </div>
                                 
                                 <div>
-                                  <label class="mb-1 block text-xs text-[#8b8b9e]">Namespace <span class="text-[10px] text-[#5b5b6e]">(supports {'{{ variables }}'})</span></label>
+                                  <label class="mb-1 block text-xs text-zinc-400">Namespace <span class="text-[11px] text-zinc-500">(supports {'{{ variables }}'})</span></label>
                                   <input
                                     type="text"
-                                    class="w-full rounded-lg border border-[#2a2a3a] bg-[#1a1a26] p-2.5 text-sm text-white font-mono focus:border-red-500 focus:outline-none placeholder:text-[#5b5b6e]"
+                                    class="w-full rounded-lg border border-white/[0.08] bg-[#0c0c14] p-2.5 text-sm text-white font-mono focus:border-red-500 focus:outline-none placeholder:text-zinc-500"
                                     placeholder="e.g. solidflow"
                                     value={step.databaseNs || ""}
                                     onInput={(e) => updateStep(index(), "databaseNs", e.currentTarget.value)}
@@ -4738,9 +4822,9 @@ export default function WorkflowBuilder() {
                                 </div>
 
                                 <div>
-                                  <label class="mb-1 block text-xs text-[#8b8b9e]">User Scope / Auth Level</label>
+                                  <label class="mb-1 block text-xs text-zinc-400">User Scope / Auth Level</label>
                                   <select
-                                    class="w-full rounded-lg border border-[#2a2a3a] bg-[#1a1a26] p-2.5 text-sm text-white focus:border-red-500 focus:outline-none"
+                                    class="w-full rounded-lg border border-white/[0.08] bg-[#0c0c14] p-2.5 text-sm text-white focus:border-red-500 focus:outline-none"
                                     value={step.databaseAuthLevel || "auto"}
                                     onChange={(e) => updateStep(index(), "databaseAuthLevel", e.currentTarget.value as any)}
                                   >
@@ -4754,10 +4838,10 @@ export default function WorkflowBuilder() {
 
                               <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
                                 <div>
-                                  <label class="mb-1 block text-xs text-[#8b8b9e]">Database Name <span class="text-[10px] text-[#5b5b6e]">(supports {'{{ variables }}'})</span></label>
+                                  <label class="mb-1 block text-xs text-zinc-400">Database Name <span class="text-[11px] text-zinc-500">(supports {'{{ variables }}'})</span></label>
                                   <input
                                     type="text"
-                                    class="w-full rounded-lg border border-[#2a2a3a] bg-[#1a1a26] p-2.5 text-sm text-white font-mono focus:border-red-500 focus:outline-none placeholder:text-[#5b5b6e]"
+                                    class="w-full rounded-lg border border-white/[0.08] bg-[#0c0c14] p-2.5 text-sm text-white font-mono focus:border-red-500 focus:outline-none placeholder:text-zinc-500"
                                     placeholder="e.g. main"
                                     value={step.databaseName || ""}
                                     onInput={(e) => updateStep(index(), "databaseName", e.currentTarget.value)}
@@ -4765,10 +4849,10 @@ export default function WorkflowBuilder() {
                                 </div>
 
                                 <div>
-                                  <label class="mb-1 block text-xs text-[#8b8b9e]">Username <span class="text-[10px] text-[#5b5b6e]">(supports {'{{ variables }}'})</span></label>
+                                  <label class="mb-1 block text-xs text-zinc-400">Username <span class="text-[11px] text-zinc-500">(supports {'{{ variables }}'})</span></label>
                                   <input
                                     type="text"
-                                    class="w-full rounded-lg border border-[#2a2a3a] bg-[#1a1a26] p-2.5 text-sm text-white font-mono focus:border-red-500 focus:outline-none placeholder:text-[#5b5b6e]"
+                                    class="w-full rounded-lg border border-white/[0.08] bg-[#0c0c14] p-2.5 text-sm text-white font-mono focus:border-red-500 focus:outline-none placeholder:text-zinc-500"
                                     placeholder="e.g. admin"
                                     value={step.databaseUser || ""}
                                     onInput={(e) => updateStep(index(), "databaseUser", e.currentTarget.value)}
@@ -4776,10 +4860,10 @@ export default function WorkflowBuilder() {
                                 </div>
 
                                 <div>
-                                  <label class="mb-1 block text-xs text-[#8b8b9e]">Password <span class="text-[10px] text-[#5b5b6e]">(supports {'{{ variables }}'})</span></label>
+                                  <label class="mb-1 block text-xs text-zinc-400">Password <span class="text-[11px] text-zinc-500">(supports {'{{ variables }}'})</span></label>
                                   <input
                                     type="password"
-                                    class="w-full rounded-lg border border-[#2a2a3a] bg-[#1a1a26] p-2.5 text-sm text-white font-mono focus:border-red-500 focus:outline-none placeholder:text-[#5b5b6e]"
+                                    class="w-full rounded-lg border border-white/[0.08] bg-[#0c0c14] p-2.5 text-sm text-white font-mono focus:border-red-500 focus:outline-none placeholder:text-zinc-500"
                                     placeholder="e.g. admin"
                                     value={step.databasePass || ""}
                                     onInput={(e) => updateStep(index(), "databasePass", e.currentTarget.value)}
@@ -4798,13 +4882,13 @@ export default function WorkflowBuilder() {
                           {/* SurrealQL Query (Common to both modes) */}
                           <div>
                             <div class="flex items-center justify-between mb-1">
-                              <label class="block text-xs font-semibold text-[#8b8b9e] uppercase tracking-wider">SurrealQL Query</label>
-                              <span class="text-[10px] text-blue-400 font-mono">Supports {"{{ variables }}"}</span>
+                              <label class="block text-xs font-semibold text-zinc-400 uppercase tracking-wider">SurrealQL Query</label>
+                              <span class="text-[11px] text-blue-400 font-mono">Supports {"{{ variables }}"}</span>
                             </div>
                             <div class="relative group">
                               <div class="absolute -inset-0.5 rounded-lg bg-gradient-to-r from-red-600 to-orange-500 opacity-20 blur transition group-hover:opacity-40"></div>
                               <textarea
-                                class="relative w-full h-32 rounded-lg border border-[#2a2a3a] bg-[#0a0a0f] p-3 text-sm font-mono text-red-300 focus:border-red-500 outline-none custom-scrollbar"
+                                class="relative w-full h-32 rounded-lg border border-white/[0.08] bg-[#0a0a0f] p-3 text-sm font-mono text-red-300 focus:border-red-500 outline-none custom-scrollbar"
                                 placeholder="SELECT * FROM users WHERE age > {{ steps.auth.response.min_age }};"
                                 value={step.requestBodyTemplate || ""}
                                 onInput={(e) => updateStep(index(), "requestBodyTemplate", e.currentTarget.value)}
@@ -4835,110 +4919,75 @@ export default function WorkflowBuilder() {
 
                       return (
                         <div class="mb-4 space-y-4">
-                          {/* Provider & Enforcement Banner */}
-                          <div class="p-3.5 rounded-xl bg-gradient-to-r from-emerald-500/10 via-teal-500/5 to-indigo-500/10 border border-emerald-500/30 space-y-3">
-                            <div class="flex flex-wrap items-center justify-between gap-2">
-                              <div class="flex items-center gap-2">
-                                <span class="text-base">🛡️</span>
-                                <div>
-                                  <div class="text-xs font-bold text-emerald-300 uppercase tracking-wider">
-                                    Policy Decision Point (PDP) Authorization
-                                  </div>
-                                  <div class="text-[11px] text-[#8b8b9e]">
-                                    Evaluates access for the triggering user (<code class="text-emerald-300 font-mono">{"{{ $user.* }}"}</code>) via OpenID AuthZEN 1.0, RRM, or Cerbos
-                                  </div>
-                                </div>
-                              </div>
-                            </div>
-
-                            <div class="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+                          {/* Provider & Enforcement Callout */}
+                          <Section
+                            title="Policy Decision Point (PDP)"
+                            description="OpenID AuthZEN 1.0, RRM, or Cerbos"
+                            bodyClass="p-3.5"
+                          >
+                            <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
                               <div>
-                                <label class="mb-1 block text-[11px] font-semibold text-emerald-300 uppercase tracking-wider">
-                                  PDP Protocol / Provider
-                                </label>
+                                <label class={`${wf.label} mb-1 block`}>Protocol / Provider</label>
                                 <select
-                                  class="w-full rounded-lg border border-[#2a2a3a] bg-[#141420] p-2 text-xs text-white focus:border-emerald-500 focus:outline-none"
+                                  class={`${wf.select} w-full`}
                                   value={provider()}
                                   onChange={(e) => updateStep(index(), "authzProvider", e.currentTarget.value)}
                                 >
-                                  <option value="authzen_grpc">⚡ AuthZEN 1.0 gRPC (authzen.proto • RRM / PDP)</option>
-                                  <option value="authzen_rest">🌐 AuthZEN 1.0 REST (/access/v1/evaluation)</option>
-                                  <option value="rrm_grpc">🦀 RRM Native gRPC (rrm.v1.AuthorizationService/Authorize)</option>
-                                  <option value="cerbos_rest">🛡️ Cerbos REST (/api/check/resources)</option>
+                                  <option value="authzen_grpc">AuthZEN 1.0 gRPC (authzen.proto · RRM / PDP)</option>
+                                  <option value="authzen_rest">AuthZEN 1.0 REST (/access/v1/evaluation)</option>
+                                  <option value="rrm_grpc">RRM Native gRPC (rrm.v1.AuthorizationService/Authorize)</option>
+                                  <option value="cerbos_rest">Cerbos REST (/api/check/resources)</option>
                                 </select>
                               </div>
 
                               <div>
-                                <label class="mb-1 block text-[11px] font-semibold text-emerald-300 uppercase tracking-wider">
-                                  When Decision is Deny (false)
-                                </label>
-                                <div class="grid grid-cols-2 gap-1.5 rounded-lg border border-[#2a2a3a] bg-[#0a0a0f] p-1">
-                                  <button
-                                    type="button"
-                                    onClick={() => updateStep(index(), "authzOnDeny", "enforce")}
-                                    class={`px-2.5 py-1.5 rounded-md text-xs font-bold transition-all ${
-                                      onDeny() === "enforce"
-                                        ? "bg-red-600/90 text-white shadow-sm"
-                                        : "text-[#8b8b9e] hover:text-white"
-                                    }`}
-                                    title="Abort workflow immediately and mark run as failed when decision is false"
-                                  >
-                                    🛑 Enforce (Abort)
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => updateStep(index(), "authzOnDeny", "continue")}
-                                    class={`px-2.5 py-1.5 rounded-md text-xs font-bold transition-all ${
-                                      onDeny() === "continue"
-                                        ? "bg-amber-600/90 text-white shadow-sm"
-                                        : "text-[#8b8b9e] hover:text-white"
-                                    }`}
-                                    title="Continue workflow and pass steps.<id>.response.decision = false downstream"
-                                  >
-                                    ➡️ Continue Flow
-                                  </button>
-                                </div>
+                                <label class={`${wf.label} mb-1 block`}>When decision is deny (false)</label>
+                                <SegmentedControl
+                                  size="sm"
+                                  value={onDeny() === "continue" ? "continue" : "enforce"}
+                                  options={[
+                                    { value: "enforce", label: "Enforce (abort)", title: "Abort workflow immediately and mark run as failed when decision is false" },
+                                    { value: "continue", label: "Continue flow", title: "Continue workflow and pass steps.<id>.response.decision = false downstream" },
+                                  ]}
+                                  onChange={(val) => updateStep(index(), "authzOnDeny", val)}
+                                  class="w-full grid grid-cols-2"
+                                />
                               </div>
                             </div>
-                          </div>
+                          </Section>
 
                           {/* Connection Mode Toggle */}
-                          <div class="flex flex-wrap items-center justify-between gap-2 p-2 rounded-xl bg-[#141420] border border-[#2a2a3a]">
-                            <div class="flex items-center gap-2">
-                              <span class="text-xs font-semibold text-[#8b8b9e]">PDP Endpoint Connection:</span>
-                              <span class="text-[10px] text-[#5b5b6e]">
+                          <div class="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-[#101018] border border-white/[0.08]">
+                            <div class="min-w-0">
+                              <span class="text-xs font-semibold text-zinc-200 block">PDP endpoint</span>
+                              <span class="text-[11px] text-zinc-500">
                                 {isCustom() ? "Custom PDP endpoint & credentials" : "Saved connection profile from /connections"}
                               </span>
                             </div>
-                            <div class="inline-flex rounded-lg border border-[#2a2a3a] bg-[#0a0a0f] p-0.5">
-                              <button
-                                type="button"
-                                onClick={() => {
+                            <SegmentedControl
+                              size="sm"
+                              value={isCustom() ? "custom" : "saved"}
+                              options={[
+                                { value: "saved", label: "Saved connection" },
+                                { value: "custom", label: "Custom" },
+                              ]}
+                              onChange={(mode) => {
+                                if (mode === "saved") {
                                   updateStep(index(), "connectionMode", "saved");
                                   if (!step.connectionId && matchingConns().length > 0) {
                                     updateStep(index(), "connectionId", matchingConns()[0].id);
                                   }
-                                }}
-                                class={`px-3 py-1 text-xs rounded-md font-medium transition-all ${!isCustom() ? "bg-emerald-600 text-white shadow-sm" : "text-[#8b8b9e] hover:text-white"}`}
-                              >
-                                📦 Saved Connection
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
+                                } else {
                                   updateStep(index(), "connectionMode", "custom");
                                   updateStep(index(), "connectionId", undefined);
-                                }}
-                                class={`px-3 py-1 text-xs rounded-md font-medium transition-all ${isCustom() ? "bg-emerald-600 text-white shadow-sm" : "text-[#8b8b9e] hover:text-white"}`}
-                              >
-                                ⚙️ Custom Endpoint
-                              </button>
-                            </div>
+                                }
+                              }}
+                            />
                           </div>
 
                           <Show when={!isCustom()}>
                             <div class="space-y-2">
-                              <label class="mb-1 block text-xs font-semibold text-[#8b8b9e] uppercase tracking-wider">
+                              <label class="mb-1 block text-xs font-semibold text-zinc-400 uppercase tracking-wider">
                                 Select Saved {isGrpcPdp() ? "gRPC" : "HTTP"} Connection
                               </label>
                               <Show
@@ -4953,7 +5002,7 @@ export default function WorkflowBuilder() {
                                 }
                               >
                                 <select
-                                  class="w-full rounded-lg border border-[#2a2a3a] bg-[#1e1e2e] p-2.5 text-sm text-white focus:border-emerald-500 focus:outline-none"
+                                  class="w-full rounded-lg border border-white/[0.08] bg-[#0c0c14] p-2.5 text-sm text-white focus:border-emerald-500 focus:outline-none"
                                   value={step.connectionId || ""}
                                   onChange={(e) => updateStep(index(), "connectionId", e.currentTarget.value)}
                                 >
@@ -4976,10 +5025,10 @@ export default function WorkflowBuilder() {
                                 when={isGrpcPdp()}
                                 fallback={
                                   <div>
-                                    <label class="mb-1 block text-xs text-[#8b8b9e]">PDP REST Endpoint URL</label>
+                                    <label class="mb-1 block text-xs text-zinc-400">PDP REST Endpoint URL</label>
                                     <input
                                       type="text"
-                                      class="w-full rounded-lg border border-[#2a2a3a] bg-[#1a1a26] p-2.5 text-xs text-white font-mono focus:border-emerald-500 focus:outline-none"
+                                      class="w-full rounded-lg border border-white/[0.08] bg-[#0c0c14] p-2.5 text-xs text-white font-mono focus:border-emerald-500 focus:outline-none"
                                       placeholder={provider() === "cerbos_rest" ? "http://localhost:3592/api/check/resources" : "http://localhost:8080/access/v1/evaluation"}
                                       value={step.restUrl || ""}
                                       onInput={(e) => updateStep(index(), "restUrl", e.currentTarget.value)}
@@ -4988,10 +5037,10 @@ export default function WorkflowBuilder() {
                                 }
                               >
                                 <div>
-                                  <label class="mb-1 block text-xs text-[#8b8b9e]">PDP gRPC Server (host:port)</label>
+                                  <label class="mb-1 block text-xs text-zinc-400">PDP gRPC Server (host:port)</label>
                                   <input
                                     type="text"
-                                    class="w-full rounded-lg border border-[#2a2a3a] bg-[#1a1a26] p-2.5 text-xs text-white font-mono focus:border-emerald-500 focus:outline-none"
+                                    class="w-full rounded-lg border border-white/[0.08] bg-[#0c0c14] p-2.5 text-xs text-white font-mono focus:border-emerald-500 focus:outline-none"
                                     placeholder="localhost:50051"
                                     value={step.serverAddress || ""}
                                     onInput={(e) => updateStep(index(), "serverAddress", e.currentTarget.value)}
@@ -4999,10 +5048,10 @@ export default function WorkflowBuilder() {
                                 </div>
                               </Show>
                               <div>
-                                <label class="mb-1 block text-xs text-[#8b8b9e]">Headers / Metadata JSON (e.g. x-space-token)</label>
+                                <label class="mb-1 block text-xs text-zinc-400">Headers / Metadata JSON (e.g. x-space-token)</label>
                                 <input
                                   type="text"
-                                  class="w-full rounded-lg border border-[#2a2a3a] bg-[#1a1a26] p-2.5 text-xs text-emerald-300 font-mono focus:border-emerald-500 focus:outline-none"
+                                  class="w-full rounded-lg border border-white/[0.08] bg-[#0c0c14] p-2.5 text-xs text-emerald-300 font-mono focus:border-emerald-500 focus:outline-none"
                                   placeholder='{ "x-space-token": "my-secret-token" }'
                                   value={step.headersTemplate || "{}"}
                                   onInput={(e) => updateStep(index(), "headersTemplate", e.currentTarget.value)}
@@ -5012,8 +5061,8 @@ export default function WorkflowBuilder() {
                           </Show>
 
                           {/* Quick-insert $user variable bar */}
-                          <div class="p-2.5 rounded-xl bg-[#101518] border border-emerald-500/20 flex flex-wrap items-center gap-1.5">
-                            <span class="text-[10px] font-bold text-emerald-400 uppercase tracking-wider mr-1">
+                          <div class="p-2.5 rounded-xl bg-[#101018] border border-emerald-500/20 flex flex-wrap items-center gap-1.5">
+                            <span class="text-[11px] font-bold text-emerald-400 uppercase tracking-wider mr-1">
                               👤 Quick Insert $user:
                             </span>
                             <For
@@ -5038,7 +5087,7 @@ export default function WorkflowBuilder() {
                                       navigator.clipboard.writeText(token);
                                     }
                                   }}
-                                  class="px-2 py-0.5 rounded bg-emerald-500/10 hover:bg-emerald-500/25 border border-emerald-500/30 text-[10px] font-mono text-emerald-300 transition-colors"
+                                  class="px-2 py-0.5 rounded bg-emerald-500/10 hover:bg-emerald-500/25 border border-emerald-500/30 text-[11px] font-mono text-emerald-300 transition-colors"
                                   title="Click to insert into focused field (or copy)"
                                 >
                                   {token}
@@ -5048,27 +5097,27 @@ export default function WorkflowBuilder() {
                           </div>
 
                           {/* SARC Fields: Space, Subject, Action, Resource, Context */}
-                          <div class="rounded-xl border border-[#2a2a3a] bg-[#12121c] p-4 space-y-4">
+                          <div class="rounded-xl border border-white/[0.08] bg-[#101018] p-4 space-y-4">
                             <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
                               <div>
-                                <label class="mb-1 block text-xs font-semibold text-[#8b8b9e]">
-                                  Space / Tenant ID <span class="text-[10px] text-[#5b5b6e]">(RRM / AuthZEN)</span>
+                                <label class="mb-1 block text-xs font-semibold text-zinc-400">
+                                  Space / Tenant ID <span class="text-[11px] text-zinc-500">(RRM / AuthZEN)</span>
                                 </label>
                                 <input
                                   type="text"
-                                  class="w-full rounded-lg border border-[#2a2a3a] bg-[#1a1a26] p-2 text-xs text-white font-mono focus:border-emerald-500 focus:outline-none"
+                                  class="w-full rounded-lg border border-white/[0.08] bg-[#0c0c14] p-2 text-xs text-white font-mono focus:border-emerald-500 focus:outline-none"
                                   placeholder="default"
                                   value={step.authzSpaceId ?? "default"}
                                   onInput={(e) => updateStep(index(), "authzSpaceId", e.currentTarget.value)}
                                 />
                               </div>
                               <div>
-                                <label class="mb-1 block text-xs font-semibold text-[#8b8b9e]">
+                                <label class="mb-1 block text-xs font-semibold text-zinc-400">
                                   Subject Type
                                 </label>
                                 <input
                                   type="text"
-                                  class="w-full rounded-lg border border-[#2a2a3a] bg-[#1a1a26] p-2 text-xs text-white font-mono focus:border-emerald-500 focus:outline-none"
+                                  class="w-full rounded-lg border border-white/[0.08] bg-[#0c0c14] p-2 text-xs text-white font-mono focus:border-emerald-500 focus:outline-none"
                                   placeholder="user"
                                   value={step.authzSubjectType ?? "user"}
                                   onInput={(e) => updateStep(index(), "authzSubjectType", e.currentTarget.value)}
@@ -5076,11 +5125,11 @@ export default function WorkflowBuilder() {
                               </div>
                               <div>
                                 <label class="mb-1 block text-xs font-semibold text-emerald-300">
-                                  Subject ID <span class="text-[10px] text-[#5b5b6e]">(Principal)</span>
+                                  Subject ID <span class="text-[11px] text-zinc-500">(Principal)</span>
                                 </label>
                                 <input
                                   type="text"
-                                  class="w-full rounded-lg border border-emerald-500/30 bg-[#1a1a26] p-2 text-xs text-emerald-200 font-mono focus:border-emerald-500 focus:outline-none"
+                                  class="w-full rounded-lg border border-emerald-500/30 bg-[#0c0c14] p-2 text-xs text-emerald-200 font-mono focus:border-emerald-500 focus:outline-none"
                                   placeholder="{{ $user.username }}"
                                   value={step.authzSubjectId ?? "{{ $user.username }}"}
                                   onInput={(e) => updateStep(index(), "authzSubjectId", e.currentTarget.value)}
@@ -5091,7 +5140,7 @@ export default function WorkflowBuilder() {
                             <div>
                               <div class="flex items-center justify-between mb-1">
                                 <label class="text-xs font-semibold text-emerald-300">
-                                  Subject Properties JSON <span class="text-[10px] text-[#8b8b9e] font-normal">(OIDC claims &amp; SolidFlow userdata sent to PDP)</span>
+                                  Subject Properties JSON <span class="text-[11px] text-zinc-400 font-normal">(OIDC claims &amp; SolidFlow userdata sent to PDP)</span>
                                 </label>
                                 <button
                                   type="button"
@@ -5111,13 +5160,13 @@ export default function WorkflowBuilder() {
                                       )
                                     )
                                   }
-                                  class="text-[10px] text-emerald-400 hover:text-emerald-300 underline"
+                                  class="text-[11px] text-emerald-400 hover:text-emerald-300 underline"
                                 >
                                   Reset to $user default
                                 </button>
                               </div>
                               <textarea
-                                class="w-full h-28 rounded-lg border border-[#2a2a3a] bg-[#0a0a0f] p-2.5 text-xs font-mono text-emerald-300 focus:border-emerald-500 outline-none custom-scrollbar"
+                                class="w-full h-28 rounded-lg border border-white/[0.08] bg-[#0a0a0f] p-2.5 text-xs font-mono text-emerald-300 focus:border-emerald-500 outline-none custom-scrollbar"
                                 value={
                                   step.authzSubjectProperties ??
                                   JSON.stringify(
@@ -5137,36 +5186,36 @@ export default function WorkflowBuilder() {
 
                             <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
                               <div>
-                                <label class="mb-1 block text-xs font-semibold text-[#8b8b9e]">
+                                <label class="mb-1 block text-xs font-semibold text-zinc-400">
                                   Action Name
                                 </label>
                                 <input
                                   type="text"
-                                  class="w-full rounded-lg border border-[#2a2a3a] bg-[#1a1a26] p-2 text-xs text-white font-mono focus:border-emerald-500 focus:outline-none"
+                                  class="w-full rounded-lg border border-white/[0.08] bg-[#0c0c14] p-2 text-xs text-white font-mono focus:border-emerald-500 focus:outline-none"
                                   placeholder="e.g. execute, read, write, delete"
                                   value={step.authzActionName ?? "access"}
                                   onInput={(e) => updateStep(index(), "authzActionName", e.currentTarget.value)}
                                 />
                               </div>
                               <div>
-                                <label class="mb-1 block text-xs font-semibold text-[#8b8b9e]">
+                                <label class="mb-1 block text-xs font-semibold text-zinc-400">
                                   Resource Type
                                 </label>
                                 <input
                                   type="text"
-                                  class="w-full rounded-lg border border-[#2a2a3a] bg-[#1a1a26] p-2 text-xs text-white font-mono focus:border-emerald-500 focus:outline-none"
+                                  class="w-full rounded-lg border border-white/[0.08] bg-[#0c0c14] p-2 text-xs text-white font-mono focus:border-emerald-500 focus:outline-none"
                                   placeholder="e.g. workflow, document, account"
                                   value={step.authzResourceType ?? "workflow"}
                                   onInput={(e) => updateStep(index(), "authzResourceType", e.currentTarget.value)}
                                 />
                               </div>
                               <div>
-                                <label class="mb-1 block text-xs font-semibold text-[#8b8b9e]">
+                                <label class="mb-1 block text-xs font-semibold text-zinc-400">
                                   Resource ID
                                 </label>
                                 <input
                                   type="text"
-                                  class="w-full rounded-lg border border-[#2a2a3a] bg-[#1a1a26] p-2 text-xs text-white font-mono focus:border-emerald-500 focus:outline-none"
+                                  class="w-full rounded-lg border border-white/[0.08] bg-[#0c0c14] p-2 text-xs text-white font-mono focus:border-emerald-500 focus:outline-none"
                                   placeholder="e.g. default or {{ form.resource_id }}"
                                   value={step.authzResourceId ?? "default"}
                                   onInput={(e) => updateStep(index(), "authzResourceId", e.currentTarget.value)}
@@ -5176,22 +5225,22 @@ export default function WorkflowBuilder() {
 
                             <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
                               <div>
-                                <label class="mb-1 block text-xs font-semibold text-[#8b8b9e]">
-                                  Resource Properties JSON <span class="text-[10px] text-[#5b5b6e]">(optional)</span>
+                                <label class="mb-1 block text-xs font-semibold text-zinc-400">
+                                  Resource Properties JSON <span class="text-[11px] text-zinc-500">(optional)</span>
                                 </label>
                                 <textarea
-                                  class="w-full h-20 rounded-lg border border-[#2a2a3a] bg-[#0a0a0f] p-2 text-xs font-mono text-cyan-300 focus:border-emerald-500 outline-none custom-scrollbar"
+                                  class="w-full h-20 rounded-lg border border-white/[0.08] bg-[#0a0a0f] p-2 text-xs font-mono text-cyan-300 focus:border-emerald-500 outline-none custom-scrollbar"
                                   placeholder='{ "owner": "{{ $user.sub }}" }'
                                   value={step.authzResourceProperties ?? "{}"}
                                   onInput={(e) => updateStep(index(), "authzResourceProperties", e.currentTarget.value)}
                                 />
                               </div>
                               <div>
-                                <label class="mb-1 block text-xs font-semibold text-[#8b8b9e]">
-                                  Evaluation Context JSON <span class="text-[10px] text-[#5b5b6e]">(optional)</span>
+                                <label class="mb-1 block text-xs font-semibold text-zinc-400">
+                                  Evaluation Context JSON <span class="text-[11px] text-zinc-500">(optional)</span>
                                 </label>
                                 <textarea
-                                  class="w-full h-20 rounded-lg border border-[#2a2a3a] bg-[#0a0a0f] p-2 text-xs font-mono text-purple-300 focus:border-emerald-500 outline-none custom-scrollbar"
+                                  class="w-full h-20 rounded-lg border border-white/[0.08] bg-[#0a0a0f] p-2 text-xs font-mono text-purple-300 focus:border-emerald-500 outline-none custom-scrollbar"
                                   placeholder='{ "department": "{{ $user.userdata.namespace }}" }'
                                   value={step.authzContext ?? "{}"}
                                   onInput={(e) => updateStep(index(), "authzContext", e.currentTarget.value)}
@@ -5206,7 +5255,7 @@ export default function WorkflowBuilder() {
 
                   {/* Human Approval Gate Step */}
                   <Show when={step.type === "approval"}>
-                    <div class="rounded-xl border border-amber-500/25 bg-[#120f08] p-4 space-y-4 mt-2">
+                    <div class="rounded-xl border border-amber-500/25 bg-[#101018] p-4 space-y-4 mt-2">
                       <div class="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/15 pb-3">
                         <div class="flex items-center gap-2">
                           <span class="text-base">✅</span>
@@ -5214,7 +5263,7 @@ export default function WorkflowBuilder() {
                             <h4 class="text-xs font-bold text-amber-300 uppercase tracking-wider">
                               Group Approval Gate
                             </h4>
-                            <p class="text-[11px] text-[#8b8b9e]">
+                            <p class="text-[11px] text-zinc-400">
                               Pauses execution here until a member of the configured group approves in{" "}
                               <a href="/approvals" rel="external" class="text-amber-300 underline hover:text-white">/approvals</a>.
                               Downstream steps wait automatically.
@@ -5225,7 +5274,7 @@ export default function WorkflowBuilder() {
 
                       <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                         <div>
-                          <label class="mb-1 block text-xs font-semibold text-[#c4c4d4]">
+                          <label class="mb-1 block text-xs font-semibold text-zinc-300">
                             Approver Group <span class="text-rose-400">*</span>
                           </label>
                           <input
@@ -5234,21 +5283,21 @@ export default function WorkflowBuilder() {
                             value={step.approvalGroup || ""}
                             onInput={(e) => updateStep(index(), "approvalGroup", e.currentTarget.value)}
                             placeholder="e.g. ops.approvers or managers"
-                            class="w-full rounded-lg border border-[#2a2a3a] bg-[#0a0a0f] px-3 py-2 text-xs font-mono text-amber-200 focus:border-amber-500 focus:outline-none"
+                            class="w-full rounded-lg border border-white/[0.08] bg-[#0a0a0f] px-3 py-2 text-xs font-mono text-amber-200 focus:border-amber-500 focus:outline-none"
                           />
                           <datalist id={`approval-groups-${step.id}`}>
                             <For each={availableGroups()}>
                               {(grp) => <option value={grp} />}
                             </For>
                           </datalist>
-                          <p class="mt-1 text-[10px] text-[#5b5b6e]">
+                          <p class="mt-1 text-[11px] text-zinc-500">
                             Supports parent-group hierarchy (e.g. <code class="font-mono">ops</code> covers <code class="font-mono">ops.approvers</code>). Admins can always approve.
                           </p>
                         </div>
 
                         <div>
-                          <label class="mb-1 block text-xs font-semibold text-[#c4c4d4]">
-                            Expiration Timeout (Minutes) <span class="text-[10px] text-[#5b5b6e]">(optional)</span>
+                          <label class="mb-1 block text-xs font-semibold text-zinc-300">
+                            Expiration Timeout (Minutes) <span class="text-[11px] text-zinc-500">(optional)</span>
                           </label>
                           <input
                             type="number"
@@ -5265,23 +5314,23 @@ export default function WorkflowBuilder() {
                               );
                             }}
                             placeholder="Blank = wait indefinitely"
-                            class="w-full rounded-lg border border-[#2a2a3a] bg-[#0a0a0f] px-3 py-2 text-xs font-mono text-white focus:border-amber-500 focus:outline-none"
+                            class="w-full rounded-lg border border-white/[0.08] bg-[#0a0a0f] px-3 py-2 text-xs font-mono text-white focus:border-amber-500 focus:outline-none"
                           />
-                          <p class="mt-1 text-[10px] text-[#5b5b6e]">
+                          <p class="mt-1 text-[11px] text-zinc-500">
                             If unapproved before timeout, the run automatically fails as expired.
                           </p>
                         </div>
 
                         <div>
-                          <label class="mb-1 block text-xs font-semibold text-[#c4c4d4]">
-                            Prompt Title <span class="text-[10px] text-[#5b5b6e]">(optional, supports {"{{ ... }}"})</span>
+                          <label class="mb-1 block text-xs font-semibold text-zinc-300">
+                            Prompt Title <span class="text-[11px] text-zinc-500">(optional, supports {"{{ ... }}"})</span>
                           </label>
                           <input
                             type="text"
                             value={step.approvalTitle || ""}
                             onInput={(e) => updateStep(index(), "approvalTitle", e.currentTarget.value)}
                             placeholder="e.g. Approve deployment for {{ form.service }}"
-                            class="w-full rounded-lg border border-[#2a2a3a] bg-[#0a0a0f] px-3 py-2 text-xs text-white focus:border-amber-500 focus:outline-none"
+                            class="w-full rounded-lg border border-white/[0.08] bg-[#0a0a0f] px-3 py-2 text-xs text-white focus:border-amber-500 focus:outline-none"
                           />
                         </div>
 
@@ -5291,27 +5340,27 @@ export default function WorkflowBuilder() {
                               type="checkbox"
                               checked={Boolean(step.approvalDisallowSelf)}
                               onChange={(e) => updateStep(index(), "approvalDisallowSelf", e.currentTarget.checked)}
-                              class="rounded bg-[#0a0a0f] border-[#2a2a3a] text-amber-500"
+                              class="rounded bg-[#0a0a0f] border-white/[0.08] text-amber-500"
                             />
                             <span>Disallow self-approval (requester cannot approve own run)</span>
                           </label>
                         </div>
 
                         <div class="md:col-span-2">
-                          <label class="mb-1 block text-xs font-semibold text-[#c4c4d4]">
-                            Message / Context for Approvers <span class="text-[10px] text-[#5b5b6e]">(optional, supports {"{{ ... }}"})</span>
+                          <label class="mb-1 block text-xs font-semibold text-zinc-300">
+                            Message / Context for Approvers <span class="text-[11px] text-zinc-500">(optional, supports {"{{ ... }}"})</span>
                           </label>
                           <textarea
                             rows={3}
                             value={step.approvalMessage || ""}
                             onInput={(e) => updateStep(index(), "approvalMessage", e.currentTarget.value)}
                             placeholder="e.g. Requested by {{ $user.username }} — review target {{ steps.step_1.response.id }} before continuing."
-                            class="w-full rounded-lg border border-[#2a2a3a] bg-[#0a0a0f] p-2.5 text-xs text-zinc-200 focus:border-amber-500 focus:outline-none"
+                            class="w-full rounded-lg border border-white/[0.08] bg-[#0a0a0f] p-2.5 text-xs text-zinc-200 focus:border-amber-500 focus:outline-none"
                           />
                         </div>
                       </div>
 
-                      <div class="rounded-lg border border-amber-500/15 bg-[#0a0a0f] px-3 py-2 text-[10px] text-[#8b8b9e] font-mono">
+                      <div class="rounded-lg border border-amber-500/15 bg-[#0a0a0f] px-3 py-2 text-[11px] text-zinc-400 font-mono">
                         Downstream outputs: <span class="text-amber-300">{`{{ steps.${step.id}.response.decision }}`}</span>,{" "}
                         <span class="text-amber-300">{`{{ steps.${step.id}.response.decidedBy.username }}`}</span>,{" "}
                         <span class="text-amber-300">{`{{ steps.${step.id}.response.comment }}`}</span>
@@ -5321,14 +5370,8 @@ export default function WorkflowBuilder() {
                   
                   {/* Visualization Data Mapping */}
                   <Show when={step.type === "table" || step.type === "chart"}>
-                    <div class="space-y-4 mt-2">
-
-                      {/* Data Source */}
-                      <div class="rounded-lg border border-orange-500/20 bg-[#0f0e08] p-4">
-                        <p class="text-[10px] font-bold text-orange-400 uppercase tracking-wider mb-3 flex items-center gap-1.5">
-                          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="5" rx="9" ry="3"></ellipse><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"></path><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"></path></svg>
-                          Data Source
-                        </p>
+                    <div class="space-y-3 mt-2">
+                      <Section title="Data">
                         <SourceStepSelect
                           steps={steps}
                           currentIndex={index()}
@@ -5336,53 +5379,53 @@ export default function WorkflowBuilder() {
                           onChange={(val) => updateStep(index(), "requestBodyTemplate", val)}
                         />
 
-                        <div class="grid grid-cols-2 gap-3">
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
                           <div>
-                            <label class="mb-1 block text-xs text-[#8b8b9e]">Nested Array Path <span class="text-[10px] text-[#5b5b6e]">(lodash dot path)</span></label>
+                            <label class={`${wf.label} mb-1 block`}>Nested array path <span class="text-zinc-500">(optional dot path)</span></label>
                             <input
                               type="text"
-                              class="w-full rounded-lg border border-[#2a2a3a] bg-[#1a1a26] p-2.5 text-sm text-white font-mono focus:border-orange-500 focus:outline-none"
+                              class={`${wf.input} font-mono`}
                               placeholder="e.g. shares"
                               value={step.dataPath || ""}
                               onInput={(e) => updateStep(index(), "dataPath", e.currentTarget.value)}
                             />
-                            <p class="text-[10px] text-[#5b5b6e] mt-1">Leave empty if the response is already an array. Use dot notation for deeper nesting.</p>
+                            <p class="text-[11px] text-zinc-500 mt-1">Leave empty if the response is already an array.</p>
                           </div>
-                          <div class="bg-[#0d0d14] rounded-lg border border-[#2a2a3a] p-2.5">
-                            <p class="text-[10px] text-[#5b5b6e] font-mono mb-1">Example response:</p>
-                            <pre class="text-[10px] text-orange-300 font-mono overflow-x-auto">{`{ "cash": 98961,\n  "shares": [\n    { "symbol": "ORCL",\n      "count": 271 }\n  ]\n}`}</pre>
-                            <p class="text-[10px] text-[#5b5b6e] mt-1">→ Path: <code class="text-orange-400 font-mono">shares</code></p>
+                          <div class={`${wf.card} p-2.5`}>
+                            <p class="text-[11px] text-zinc-500 font-mono mb-1">Example response:</p>
+                            <pre class="text-[11px] text-zinc-300 font-mono overflow-x-auto">{`{ "cash": 98961, "shares": [{ "symbol": "ORCL", "count": 271 }] }`}</pre>
+                            <p class="text-[11px] text-zinc-500 mt-1">Path: <code class="text-zinc-200 font-mono">shares</code></p>
                           </div>
                         </div>
-                      </div>
+                      </Section>
 
-                      {/* Chart Config */}
                       <Show when={step.type === "chart"}>
-                        <div class="rounded-lg border border-purple-500/20 bg-[#0d0a10] p-4">
-                          <p class="text-[10px] font-bold text-purple-400 uppercase tracking-wider mb-3 flex items-center gap-1.5">
-                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline></svg>
-                            Chart Overrides
-                          </p>
-                          <div class="grid grid-cols-2 gap-3">
+                        <Section
+                          title="Display overrides"
+                          collapsible
+                          defaultOpen={Boolean(step.xKey || step.yKey)}
+                          summary={step.xKey || step.yKey ? `X: ${step.xKey || "auto"} · Y: ${step.yKey || "auto"}` : "Auto-detect"}
+                        >
+                          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                             <div>
-                              <label class="mb-1 block text-xs text-[#8b8b9e]">
-                                {step.chartType?.startsWith("choropleth") ? "Geographic Region Field" : "X-Axis Property"} <span class="text-[10px] text-[#5b5b6e]">(optional)</span>
+                              <label class={`${wf.label} mb-1 block`}>
+                                {step.chartType?.startsWith("choropleth") ? "Geographic region field" : "X-axis property"}
                               </label>
                               <input
                                 type="text"
-                                class="w-full rounded-lg border border-[#2a2a3a] bg-[#1a1a26] p-2.5 text-sm text-white font-mono focus:border-purple-500 focus:outline-none"
+                                class={`${wf.input} font-mono`}
                                 placeholder={step.chartType?.startsWith("choropleth") ? "e.g. state" : "Auto-detect"}
                                 value={step.xKey || ""}
                                 onInput={(e) => updateStep(index(), "xKey", e.currentTarget.value)}
                               />
                             </div>
                             <div>
-                              <label class="mb-1 block text-xs text-[#8b8b9e]">
-                                {step.chartType?.startsWith("choropleth") ? "Value Field" : "Y-Axis Property"} <span class="text-[10px] text-[#5b5b6e]">(optional)</span>
+                              <label class={`${wf.label} mb-1 block`}>
+                                {step.chartType?.startsWith("choropleth") ? "Value field" : "Y-axis property"}
                               </label>
                               <input
                                 type="text"
-                                class="w-full rounded-lg border border-[#2a2a3a] bg-[#1a1a26] p-2.5 text-sm text-white font-mono focus:border-purple-500 focus:outline-none"
+                                class={`${wf.input} font-mono`}
                                 placeholder="Auto-detect"
                                 value={step.yKey || ""}
                                 onInput={(e) => updateStep(index(), "yKey", e.currentTarget.value)}
@@ -5390,32 +5433,32 @@ export default function WorkflowBuilder() {
                             </div>
                           </div>
                           <Show when={step.xKey || step.yKey}>
-                            <div class="mt-2 rounded-md bg-purple-500/10 border border-purple-500/20 px-3 py-1.5 text-[10px] text-purple-300">
+                            <div class={wf.callout}>
                               {step.chartType?.startsWith("choropleth") ? (
-                                <span>Will render: Region = <code class="font-mono">{step.xKey}</code> · Value = <code class="font-mono">{step.yKey}</code></span>
+                                <span>Will render: Region = <code class="font-mono text-white">{step.xKey}</code> · Value = <code class="font-mono text-white">{step.yKey}</code></span>
                               ) : (
-                                <span>Will render: X = <code class="font-mono">{step.xKey || "index"}</code> · Y = <code class="font-mono">{step.yKey || "value"}</code></span>
+                                <span>Will render: X = <code class="font-mono text-white">{step.xKey || "index"}</code> · Y = <code class="font-mono text-white">{step.yKey || "value"}</code></span>
                               )}
                             </div>
                           </Show>
-                        </div>
+                        </Section>
                       </Show>
 
-                      {/* Table Column Config */}
                       <Show when={step.type === "table"}>
-                        <div class="rounded-lg border border-emerald-500/20 bg-[#080f0a] p-4">
-                          <p class="text-[10px] font-bold text-emerald-400 uppercase tracking-wider mb-2 flex items-center gap-1.5">
-                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"></rect><path d="M3 9h18M3 15h18M9 3v18"></path></svg>
-                            Table Column Overrides
-                          </p>
-                          <p class="text-[10px] text-[#5b5b6e] mb-3">Leave empty to show all keys found in the array. Add keys only when you want to limit or order columns.</p>
+                        <Section
+                          title="Display overrides"
+                          description="Limit or order visible columns"
+                          collapsible
+                          defaultOpen={Boolean((step as any).columns && (step as any).columns.length > 0)}
+                          summary={(step as any).columns?.length ? `${(step as any).columns.length} columns` : "All columns"}
+                        >
                           <div class="space-y-2">
                             <Index each={(step as any).columns || []}>
                               {(col, ci) => (
-                                <div class="flex gap-2">
+                                <div class="flex items-center gap-2">
                                   <input
                                     type="text"
-                                    class="flex-1 rounded-lg border border-[#2a2a3a] bg-[#1a1a26] px-3 py-1.5 text-sm text-white font-mono focus:border-emerald-500 focus:outline-none"
+                                    class={`${wf.input} flex-1 font-mono`}
                                     placeholder="key name, e.g. symbol"
                                     value={col()}
                                     onInput={(e) => {
@@ -5424,32 +5467,31 @@ export default function WorkflowBuilder() {
                                       updateStep(index(), "columns", cols);
                                     }}
                                   />
-                                  <button
-                                    type="button"
-                                    class="text-[#5b5b6e] hover:text-red-400 px-2"
+                                  <IconButton
+                                    variant="danger"
+                                    label="Remove column"
                                     onClick={() => {
                                       const cols = [...((step as any).columns || [])];
                                       cols.splice(ci, 1);
                                       updateStep(index(), "columns", cols);
                                     }}
                                   >
-                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg>
-                                  </button>
+                                    <X size={14} />
+                                  </IconButton>
                                 </div>
                               )}
                             </Index>
                             <button
                               type="button"
-                              class="text-xs text-emerald-400 hover:text-emerald-300 flex items-center gap-1 mt-1"
+                              class="inline-flex items-center gap-1.5 text-xs text-zinc-300 hover:text-white transition-colors pt-1"
                               onClick={() => updateStep(index(), "columns", [...((step as any).columns || []), ""])}
                             >
-                              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
-                              Add column
+                              <Plus size={13} />
+                              <span>Add column</span>
                             </button>
                           </div>
-                        </div>
+                        </Section>
                       </Show>
-
                     </div>
                   </Show>
 
@@ -5459,96 +5501,100 @@ export default function WorkflowBuilder() {
                     {/* ── TAB 2: Step Variables ── */}
                     <Show when={activeStepTab() === "variables"}>
                       <div class="space-y-4">
-                        <div class="rounded-xl border border-[#2a2a3a] bg-[#101018] p-4 space-y-3 shadow-lg">
-                          <div class="flex items-center justify-between">
+                        <div class={`${wf.panel} p-4 space-y-3`}>
+                          <div class="flex items-center justify-between gap-2">
                             <div class="flex items-center gap-2">
-                              <span class="text-xs font-bold text-white flex items-center gap-1.5">
-                                <span>📦</span>
-                                <span>Step Variables</span>
-                              </span>
-                              <span class="text-[10px] font-mono text-[#8b8b9e] bg-[#1a1a26] px-1.5 py-0.5 rounded border border-[#2a2a3a]">
+                              <span class="text-xs font-semibold text-zinc-100">Step Variables</span>
+                              <Badge variant="neutral" size="sm" class="font-mono">
                                 {stepVars().length}
-                              </span>
+                              </Badge>
                             </div>
                             <div class="flex items-center gap-1.5">
                               <Show when={upVars().length > 0}>
-                                <span class="text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">
+                                <Badge variant="success" size="sm">
                                   ↑ {upVars().length} Up
-                                </span>
+                                </Badge>
                               </Show>
                               <Show when={downVars().length > 0}>
-                                <span class="text-[9px] font-bold px-1.5 py-0.5 rounded bg-red-500/10 text-red-400 border border-red-500/30">
-                                  ↓ {downVars().length} Down
-                                </span>
+                                <Badge variant="sky" size="sm">
+                                  ↓ {downVars().length} Inputs
+                                </Badge>
                               </Show>
-                              <button
+                              <Button
                                 type="button"
+                                variant="secondary"
+                                size="sm"
                                 onClick={addManualVar}
-                                class="text-[10px] px-2 py-0.5 rounded bg-purple-600/20 text-purple-300 hover:bg-purple-600/40 border border-purple-500/30 transition-colors"
+                                class="h-7 px-2.5 text-xs"
                                 title="Add variable manually"
                               >
-                                + Add
-                              </button>
+                                <Plus size={12} />
+                                <span>Add</span>
+                              </Button>
                             </div>
                           </div>
 
                           <Show when={stepVars().length === 0}>
-                            <div class="rounded-lg border border-dashed border-[#2a2a3a] bg-[#0a0a0f]/60 p-3 text-center">
-                              <p class="text-[11px] text-[#8b8b9e]">No variables in brackets <code class="text-purple-400">{"{{ ... }}"}</code> detected.</p>
-                              <p class="text-[10px] text-[#5b5b6e] mt-1">
-                                Type <span class="text-emerald-400 font-mono">{"{{ count(...) > 0 }}"}</span> for Upstream (Upload) or <span class="text-red-400 font-mono">{"{{ DB_Table }}"}</span> for Downstream (Download).
+                            <div class="rounded-lg border border-dashed border-white/[0.1] bg-[#0a0a0f]/60 p-4 text-center">
+                              <p class="text-xs text-zinc-400">
+                                No variables in brackets <code class="text-purple-300 font-mono">{"{{ ... }}"}</code> detected.
+                              </p>
+                              <p class="text-[11px] text-zinc-500 mt-1">
+                                Type <span class="text-emerald-300 font-mono">{"{{ count(...) > 0 }}"}</span> for upstream outputs or <span class="text-sky-300 font-mono">{"{{ DB_Table }}"}</span> for input variables.
                               </p>
                             </div>
                           </Show>
 
                           <Show when={stepVars().length > 0}>
-                            <div class="space-y-2.5 pr-1">
-                              {/* 🟢 UPSTREAM (Upload / Outgoing to Dashboard) */}
+                            <div class="space-y-3 pr-0.5">
+                              {/* UPSTREAM (Output to Dashboard) */}
                               <Show when={upVars().length > 0}>
                                 <div class="space-y-1.5">
-                                  <div class="flex items-center gap-1.5 text-[10px] font-bold text-emerald-400 uppercase tracking-wider">
-                                    <span class="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
-                                    <span>🟢 Upstream (Upload to Dashboard)</span>
+                                  <div class={`flex items-center gap-1.5 ${wf.sectionLabel}`}>
+                                    <StatusDot status="success" />
+                                    <span>Outputs (Upstream)</span>
                                   </div>
                                   <Index each={upVars()}>
                                     {(v) => (
-                                      <div class="p-2 rounded-lg border border-emerald-500/30 bg-emerald-950/15 space-y-1.5">
+                                      <div class={`${wf.card} p-2.5 space-y-2 border-emerald-500/20`}>
                                         <div class="flex items-center justify-between gap-2">
                                           <div class="flex items-center gap-1.5 overflow-hidden flex-1">
-                                            <button
-                                              type="button"
+                                            <IconButton
+                                              size="sm"
+                                              variant="subtle"
+                                              label="Switch to input (downstream) variable"
                                               onClick={() => toggleVarDirection(v().name)}
-                                              class="text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 hover:bg-red-500/20 hover:text-red-300 transition-colors shrink-0"
-                                              title="Click to toggle to Downstream (Red)"
+                                              class="text-emerald-300 hover:text-sky-300"
                                             >
-                                              ↑ UP
-                                            </button>
-                                            <button
-                                              type="button"
+                                              <ArrowUp size={12} />
+                                            </IconButton>
+                                            <IconButton
+                                              size="sm"
+                                              variant="subtle"
+                                              label="Exclude from dashboard and send literally as {{ variable }}"
                                               onClick={() => toggleVarLiteral(v().name)}
-                                              class="text-[9px] font-medium px-1.5 py-0.5 rounded border border-zinc-700 bg-zinc-800 text-zinc-300 hover:border-purple-500 hover:text-purple-300 transition-colors shrink-0"
-                                              title="Exclude from dashboard and send literally as {{ variable }}"
+                                              class="text-zinc-400 hover:text-purple-300"
                                             >
-                                              🔤 Literal
-                                            </button>
-                                            <span class="text-[11px] font-mono text-emerald-200 truncate" title={v().name}>
+                                              <Type size={12} />
+                                            </IconButton>
+                                            <span class="text-xs font-mono text-emerald-200 truncate" title={v().name}>
                                               {`{{ ${v().name} }}`}
                                             </span>
                                           </div>
-                                          <button
-                                            type="button"
+                                          <IconButton
+                                            size="sm"
+                                            variant="danger"
+                                            label="Remove variable"
                                             onClick={() => removeVar(v().name)}
-                                            class="text-[#5b5b6e] hover:text-red-400 text-xs shrink-0 px-1"
-                                            title="Remove"
                                           >
-                                            ✕
-                                          </button>
+                                            <X size={13} />
+                                          </IconButton>
                                         </div>
                                         <div class="flex items-center gap-2">
-                                          <label class="text-[10px] text-emerald-400/80 font-semibold shrink-0">Alias:</label>
+                                          <label class={`${wf.label} shrink-0 w-10`}>Alias:</label>
                                           <input
                                             type="text"
-                                            class="flex-1 bg-[#0a0a0f] border border-emerald-500/30 rounded px-2 py-0.5 text-xs text-white placeholder-[#5b5b6e] focus:border-emerald-400 outline-none"
+                                            class={`${wf.input} py-1`}
                                             placeholder="e.g. has_incidents"
                                             value={v().alias || ""}
                                             onInput={(e) => updateVar(v().name, { alias: e.currentTarget.value })}
@@ -5560,12 +5606,12 @@ export default function WorkflowBuilder() {
                                 </div>
                               </Show>
 
-                              {/* 📥 DOWNSTREAM INPUTS (Workflow Default / Dashboard Input — Never Red) */}
+                              {/* DOWNSTREAM INPUTS */}
                               <Show when={downVars().length > 0}>
                                 <div class="space-y-1.5 pt-1">
-                                  <div class="flex items-center gap-1.5 text-[10px] font-bold text-sky-300 uppercase tracking-wider">
-                                    <span class="h-1.5 w-1.5 rounded-full bg-sky-400"></span>
-                                    <span>📥 Input Variables (Workflow Default / Dashboard)</span>
+                                  <div class={`flex items-center gap-1.5 ${wf.sectionLabel}`}>
+                                    <StatusDot status="running" class="[&>span]:!bg-sky-400" />
+                                    <span>Inputs (Downstream)</span>
                                   </div>
                                   <Index each={downVars()}>
                                     {(v) => {
@@ -5589,6 +5635,25 @@ export default function WorkflowBuilder() {
                                         varConfigStatus().configuredVars.includes(canonicalName());
                                       const [overrideMode, setOverrideMode] = createSignal(hasStepOverride());
 
+                                      const hasValidationConfig = () =>
+                                        Boolean(
+                                          (v().type && v().type !== "string") ||
+                                          (v().validator && v().validator !== "none") ||
+                                          v().validatorMin !== undefined ||
+                                          v().validatorMax !== undefined ||
+                                          v().validatorPattern?.trim() ||
+                                          v().validatorMessage?.trim() ||
+                                          v().options?.trim() ||
+                                          v().required
+                                        );
+                                      const [validationOpen, setValidationOpen] = createSignal(hasValidationConfig());
+                                      createEffect(
+                                        on(
+                                          () => `${step.id}:${v().name}`,
+                                          () => setValidationOpen(hasValidationConfig())
+                                        )
+                                      );
+
                                       const handleDefaultInput = (raw: string) => {
                                         const nextVal = raw === "" ? undefined : raw;
                                         if (overrideMode()) {
@@ -5605,95 +5670,108 @@ export default function WorkflowBuilder() {
                                         }
                                       };
 
+                                      const validationSummary = () => {
+                                        const badge = formatValidatorBadge(v());
+                                        return `${v().type || "string"}${badge ? ` · ${badge}` : ""}`;
+                                      };
+
                                       return (
                                         <div
-                                          class={`p-2 rounded-lg border space-y-1.5 transition-all ${
+                                          class={`${wf.card} p-2.5 space-y-2 transition-colors ${
                                             hasEffectiveDefault()
-                                              ? "border-emerald-500/35 bg-emerald-950/15"
-                                              : "border-sky-500/30 bg-sky-950/15"
+                                              ? "border-emerald-500/25"
+                                              : "border-sky-500/25"
                                           }`}
                                         >
                                           <div class="flex items-center justify-between gap-2">
                                             <div class="flex items-center gap-1.5 overflow-hidden flex-1">
-                                              <button
-                                                type="button"
+                                              <IconButton
+                                                size="sm"
+                                                variant="subtle"
+                                                label="Switch to output (upstream) variable"
                                                 onClick={() => toggleVarDirection(v().name)}
-                                                class="text-[9px] font-bold px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 hover:bg-emerald-500/20 hover:text-emerald-300 transition-colors shrink-0"
-                                                title="Click to toggle to Upstream (Output)"
+                                                class="text-sky-300 hover:text-emerald-300"
                                               >
-                                                ↓ IN
-                                              </button>
-                                              <button
-                                                type="button"
+                                                <ArrowDown size={12} />
+                                              </IconButton>
+                                              <IconButton
+                                                size="sm"
+                                                variant="subtle"
+                                                label="Exclude from dashboard and send literally as {{ variable }}"
                                                 onClick={() => toggleVarLiteral(v().name)}
-                                                class="text-[9px] font-medium px-1.5 py-0.5 rounded border border-zinc-700 bg-zinc-800 text-zinc-300 hover:border-purple-500 hover:text-purple-300 transition-colors shrink-0"
-                                                title="Exclude from dashboard and send literally as {{ variable }}"
+                                                class="text-zinc-400 hover:text-purple-300"
                                               >
-                                                🔤 Literal
-                                              </button>
+                                                <Type size={12} />
+                                              </IconButton>
                                               <span
-                                                class={`text-[11px] font-mono truncate ${
-                                                  hasEffectiveDefault() ? "text-emerald-200" : "text-sky-200"
-                                                }`}
+                                                class="text-xs font-mono text-zinc-100 truncate"
                                                 title={v().name}
                                               >
                                                 {`{{ ${v().name} }}`}
                                               </span>
                                             </div>
                                             <div class="flex items-center gap-1.5 shrink-0">
+                                              <Show when={isSetInDash()}>
+                                                <StatusDot status="running" title="Configured in Dashboard" />
+                                              </Show>
                                               <Show
                                                 when={hasStepOverride()}
                                                 fallback={
                                                   <Show
                                                     when={hasEffectiveDefault()}
                                                     fallback={
-                                                      <span class="text-[9px] font-semibold px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">
-                                                        Runtime Input
-                                                      </span>
+                                                      <Badge variant="neutral" size="sm">Runtime input</Badge>
                                                     }
                                                   >
-                                                    <span class="text-[9px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                                                      ✓ Workflow Default
-                                                    </span>
+                                                    <Badge variant="success" size="sm">Workflow default</Badge>
                                                   </Show>
                                                 }
                                               >
-                                                <span class="text-[9px] font-semibold px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/35">
-                                                  Step Override
-                                                </span>
+                                                <Badge variant="amber" size="sm">Step override</Badge>
                                               </Show>
-                                              <Show when={isSetInDash()}>
-                                                <span class="text-[9px] font-semibold px-1.5 py-0.5 rounded bg-blue-500/15 text-blue-300 border border-blue-500/30">
-                                                  In Dash
-                                                </span>
-                                              </Show>
-                                              <button
-                                                type="button"
+                                              <IconButton
+                                                size="sm"
+                                                variant="danger"
+                                                label="Remove variable"
                                                 onClick={() => removeVar(v().name)}
-                                                class="text-[#5b5b6e] hover:text-red-400 text-xs shrink-0 px-1"
-                                                title="Remove"
                                               >
-                                                ✕
-                                              </button>
+                                                <X size={13} />
+                                              </IconButton>
                                             </div>
                                           </div>
 
-                                          {/* Default / Test Value Input (Simulated Form Input — Overridden by Dashboard) */}
-                                          <div class="flex items-center gap-2">
-                                            <label class="text-[10px] font-semibold text-indigo-300 shrink-0">
+                                          {/* Default / Test Value Input */}
+                                          <div class="flex items-start gap-2">
+                                            <label class={`${wf.label} shrink-0 pt-1.5 w-20`}>
                                               Test / Default:
                                             </label>
-                                            <input
-                                              type={effectiveType() === "number" ? "number" : "text"}
-                                              class="flex-1 bg-[#0a0a0f] border border-indigo-500/30 rounded px-2 py-0.5 text-xs font-mono text-white placeholder-[#5b5b6e] focus:border-indigo-400 outline-none"
-                                              placeholder={
-                                                overrideMode()
-                                                  ? "Step-only value (Dashboard overwrites)"
-                                                  : "Shared workflow value (Dashboard overwrites)"
+                                            <Show
+                                              when={effectiveType() === "number"}
+                                              fallback={
+                                                <AutoExpandSingleLineInput
+                                                  class="flex-1 min-w-0 bg-[#0a0a0f] border border-white/[0.08] hover:border-white/[0.14] focus:border-purple-500/60 rounded-lg px-2.5 py-1 text-xs font-mono leading-snug text-zinc-100 placeholder-zinc-500 outline-none"
+                                                  placeholder={
+                                                    overrideMode()
+                                                      ? "Step-only value (Dashboard overwrites)"
+                                                      : "Shared workflow value (Dashboard overwrites)"
+                                                  }
+                                                  value={effectiveDefaultVal()}
+                                                  onInput={(val) => handleDefaultInput(val)}
+                                                />
                                               }
-                                              value={effectiveDefaultVal()}
-                                              onInput={(e) => handleDefaultInput(e.currentTarget.value)}
-                                            />
+                                            >
+                                              <input
+                                                type="number"
+                                                class="flex-1 min-w-0 bg-[#0a0a0f] border border-white/[0.08] hover:border-white/[0.14] focus:border-purple-500/60 rounded-lg px-2.5 py-1 text-xs font-mono text-zinc-100 placeholder-zinc-500 outline-none"
+                                                placeholder={
+                                                  overrideMode()
+                                                    ? "Step-only value (Dashboard overwrites)"
+                                                    : "Shared workflow value (Dashboard overwrites)"
+                                                }
+                                                value={effectiveDefaultVal()}
+                                                onInput={(e) => handleDefaultInput(e.currentTarget.value)}
+                                              />
+                                            </Show>
                                             <button
                                               type="button"
                                               onClick={() => {
@@ -5711,21 +5789,21 @@ export default function WorkflowBuilder() {
                                                   ? "Currently overriding only this step. Click to share across the whole workflow."
                                                   : "Shared across all steps using this variable. Click to set a step-only override."
                                               }
-                                              class={`text-[9px] font-semibold px-1.5 py-0.5 rounded border shrink-0 transition-colors ${
+                                              class={`text-[11px] font-medium px-2 py-1 rounded-md border shrink-0 transition-colors ${
                                                 overrideMode()
-                                                  ? "bg-amber-500/20 text-amber-200 border-amber-500/40 hover:bg-amber-500/30"
-                                                  : "bg-indigo-500/15 text-indigo-300 border-indigo-500/30 hover:bg-indigo-500/30"
+                                                  ? "bg-amber-500/15 text-amber-200 border-amber-500/35 hover:bg-amber-500/25"
+                                                  : "bg-white/[0.04] text-zinc-300 border-white/[0.08] hover:bg-white/[0.08] hover:text-white"
                                               }`}
                                             >
-                                              {overrideMode() ? "Step only ✕" : "Shared"}
+                                              {overrideMode() ? "Step only" : "Shared"}
                                             </button>
                                           </div>
 
                                           <div class="flex items-center gap-2">
-                                            <label class="text-[10px] font-semibold shrink-0 text-sky-300/80">Alias:</label>
+                                            <label class={`${wf.label} shrink-0 w-20`}>Alias:</label>
                                             <input
                                               type="text"
-                                              class="flex-1 bg-[#0a0a0f] border border-sky-500/30 focus:border-sky-400 rounded px-2 py-0.5 text-xs text-white placeholder-[#5b5b6e] outline-none"
+                                              class={`${wf.input} py-1 flex-1`}
                                               placeholder="e.g. Target Table"
                                               value={effectiveAlias()}
                                               onInput={(e) => {
@@ -5737,110 +5815,141 @@ export default function WorkflowBuilder() {
                                               }}
                                             />
                                           </div>
-                                          <div class="grid grid-cols-2 gap-2 pt-0.5">
-                                            <div class="flex items-center gap-1.5">
-                                              <label class="text-[10px] text-[#8b8b9e] font-semibold shrink-0">Type:</label>
-                                              <select
-                                                class="flex-1 bg-[#0a0a0f] border border-[#2a2a3a] rounded px-1.5 py-0.5 text-[11px] text-white outline-none focus:border-purple-400"
-                                                value={v().type || "string"}
-                                                onChange={(e) => updateVar(v().name, { type: e.currentTarget.value as any })}
-                                              >
-                                                <option value="string">String</option>
-                                                <option value="password">Password (Masked)</option>
-                                                <option value="number">Number</option>
-                                                <option value="boolean">Boolean</option>
-                                                <option value="select">Select</option>
-                                                <option value="list">List</option>
-                                                <option value="textarea">Textarea</option>
-                                              </select>
-                                            </div>
-                                            <div class="flex items-center gap-1.5">
-                                              <label class="text-[10px] text-[#8b8b9e] font-semibold shrink-0">Validator:</label>
-                                              <select
-                                                class="flex-1 bg-[#0a0a0f] border border-[#2a2a3a] rounded px-1.5 py-0.5 text-[11px] text-amber-200 outline-none focus:border-amber-400"
-                                                value={v().validator || "none"}
-                                                onChange={(e) => {
-                                                  const nextValidator = e.currentTarget.value as FormValidatorType;
-                                                  updateVar(v().name, {
-                                                    validator: nextValidator,
-                                                    required: nextValidator === "required" ? true : v().required,
-                                                  });
-                                                }}
-                                              >
-                                                <For each={FORM_VALIDATOR_OPTIONS}>
-                                                  {(opt) => <option value={opt.value}>{opt.label}</option>}
-                                                </For>
-                                              </select>
-                                            </div>
+
+                                          {/* Collapsible Validation Disclosure (auto-opens when configured) */}
+                                          <div class="pt-1 border-t border-white/[0.06]">
+                                            <button
+                                              type="button"
+                                              onClick={() => setValidationOpen((prev) => !prev)}
+                                              aria-expanded={validationOpen()}
+                                              class="w-full flex items-center justify-between gap-2 py-0.5 text-[11px] text-zinc-400 hover:text-zinc-200 transition-colors"
+                                            >
+                                              <span class="inline-flex items-center gap-1 font-medium">
+                                                <Show when={validationOpen()} fallback={<ChevronRight size={13} />}>
+                                                  <ChevronDown size={13} />
+                                                </Show>
+                                                <span>Validation</span>
+                                              </span>
+                                              <Show when={!validationOpen()}>
+                                                <span class="text-[11px] text-zinc-500 font-mono truncate">
+                                                  {validationSummary()}
+                                                </span>
+                                              </Show>
+                                            </button>
+
+                                            <Show when={validationOpen()}>
+                                              <div class="mt-2 space-y-2">
+                                                <div class="grid grid-cols-2 gap-2">
+                                                  <div class="flex items-center gap-1.5">
+                                                    <label class={`${wf.label} shrink-0`}>Type:</label>
+                                                    <select
+                                                      class={`${wf.select} flex-1 py-1 text-[11px]`}
+                                                      value={v().type || "string"}
+                                                      onChange={(e) => updateVar(v().name, { type: e.currentTarget.value as any })}
+                                                    >
+                                                      <option value="string">String</option>
+                                                      <option value="password">Password (Masked)</option>
+                                                      <option value="number">Number</option>
+                                                      <option value="boolean">Boolean</option>
+                                                      <option value="select">Select</option>
+                                                      <option value="list">List</option>
+                                                      <option value="textarea">Textarea</option>
+                                                    </select>
+                                                  </div>
+                                                  <div class="flex items-center gap-1.5">
+                                                    <label class={`${wf.label} shrink-0`}>Validator:</label>
+                                                    <select
+                                                      class={`${wf.select} flex-1 py-1 text-[11px]`}
+                                                      value={v().validator || "none"}
+                                                      onChange={(e) => {
+                                                        const nextValidator = e.currentTarget.value as FormValidatorType;
+                                                        const clearBounds =
+                                                          nextValidator === "none" ||
+                                                          (validatorDemandsMinMax(v().validator) && !validatorDemandsMinMax(nextValidator));
+                                                        updateVar(v().name, {
+                                                          validator: nextValidator,
+                                                          required: nextValidator === "required" ? true : v().required,
+                                                          ...(clearBounds ? { validatorMin: undefined, validatorMax: undefined } : {}),
+                                                        });
+                                                      }}
+                                                    >
+                                                      <For each={FORM_VALIDATOR_OPTIONS}>
+                                                        {(opt) => <option value={opt.value}>{opt.label}</option>}
+                                                      </For>
+                                                    </select>
+                                                  </div>
+                                                </div>
+                                                <Show when={v().type === "select"}>
+                                                  <div class="flex items-center gap-2">
+                                                    <label class={`${wf.label} shrink-0`}>Options:</label>
+                                                    <input
+                                                      type="text"
+                                                      class={`${wf.input} flex-1 py-1 text-[11px]`}
+                                                      placeholder="comma-separated, e.g. US, UK, DE"
+                                                      value={v().options || ""}
+                                                      onInput={(e) => updateVar(v().name, { options: e.currentTarget.value })}
+                                                    />
+                                                  </div>
+                                                </Show>
+                                                <Show when={v().validator === "regex"}>
+                                                  <div class="flex items-center gap-2">
+                                                    <label class="text-[11px] text-amber-300 font-medium shrink-0">Regex:</label>
+                                                    <input
+                                                      type="text"
+                                                      class={`${wf.input} flex-1 py-1 text-[11px] font-mono text-amber-200`}
+                                                      placeholder="e.g. ^[a-z0-9_]+$"
+                                                      value={v().validatorPattern || ""}
+                                                      onInput={(e) => updateVar(v().name, { validatorPattern: e.currentTarget.value })}
+                                                    />
+                                                  </div>
+                                                </Show>
+                                                <Show when={shouldShowVariableMinMax(v())}>
+                                                  <div class="grid grid-cols-2 gap-2">
+                                                    <div class="flex items-center gap-1.5">
+                                                      <label class={`${wf.label} shrink-0`}>Min:</label>
+                                                      <input
+                                                        type="number"
+                                                        class={`${wf.input} py-1 text-[11px] font-mono`}
+                                                        placeholder={v().type === "number" ? "Min val" : v().type === "list" ? "Min items" : "Min len"}
+                                                        value={v().validatorMin ?? ""}
+                                                        onInput={(e) =>
+                                                          updateVar(v().name, {
+                                                            validatorMin: e.currentTarget.value === "" ? undefined : Number(e.currentTarget.value),
+                                                          })
+                                                        }
+                                                      />
+                                                    </div>
+                                                    <div class="flex items-center gap-1.5">
+                                                      <label class={`${wf.label} shrink-0`}>Max:</label>
+                                                      <input
+                                                        type="number"
+                                                        class={`${wf.input} py-1 text-[11px] font-mono`}
+                                                        placeholder={v().type === "number" ? "Max val" : v().type === "list" ? "Max items" : "Max len"}
+                                                        value={v().validatorMax ?? ""}
+                                                        onInput={(e) =>
+                                                          updateVar(v().name, {
+                                                            validatorMax: e.currentTarget.value === "" ? undefined : Number(e.currentTarget.value),
+                                                          })
+                                                        }
+                                                      />
+                                                    </div>
+                                                  </div>
+                                                </Show>
+                                                <Show when={(v().validator && v().validator !== "none") || v().validatorMin !== undefined || v().validatorMax !== undefined}>
+                                                  <div class="flex items-center gap-2">
+                                                    <label class={`${wf.label} shrink-0`}>Error msg:</label>
+                                                    <input
+                                                      type="text"
+                                                      class={`${wf.input} flex-1 py-1 text-[11px]`}
+                                                      placeholder="Custom error message (optional)"
+                                                      value={v().validatorMessage || ""}
+                                                      onInput={(e) => updateVar(v().name, { validatorMessage: e.currentTarget.value })}
+                                                    />
+                                                  </div>
+                                                </Show>
+                                              </div>
+                                            </Show>
                                           </div>
-                                          <Show when={v().type === "select"}>
-                                            <div class="flex items-center gap-2">
-                                              <label class="text-[10px] text-[#8b8b9e] font-semibold shrink-0">Options:</label>
-                                              <input
-                                                type="text"
-                                                class="flex-1 bg-[#0a0a0f] border border-[#2a2a3a] rounded px-2 py-0.5 text-[11px] text-white placeholder-[#5b5b6e] outline-none focus:border-purple-400"
-                                                placeholder="comma-separated, e.g. US, UK, DE"
-                                                value={v().options || ""}
-                                                onInput={(e) => updateVar(v().name, { options: e.currentTarget.value })}
-                                              />
-                                            </div>
-                                          </Show>
-                                          <Show when={v().validator === "regex"}>
-                                            <div class="flex items-center gap-2">
-                                              <label class="text-[10px] text-amber-300 font-semibold shrink-0">Regex:</label>
-                                              <input
-                                                type="text"
-                                                class="flex-1 bg-[#0a0a0f] border border-amber-500/30 rounded px-2 py-0.5 text-[11px] font-mono text-amber-200 placeholder-[#5b5b6e] outline-none focus:border-amber-400"
-                                                placeholder="e.g. ^[a-z0-9_]+$"
-                                                value={v().validatorPattern || ""}
-                                                onInput={(e) => updateVar(v().name, { validatorPattern: e.currentTarget.value })}
-                                              />
-                                            </div>
-                                          </Show>
-                                          <Show when={(v().type || "string") !== "boolean" && (v().type || "string") !== "select"}>
-                                            <div class="grid grid-cols-2 gap-2">
-                                              <div class="flex items-center gap-1.5">
-                                                <label class="text-[10px] text-[#8b8b9e] font-semibold shrink-0">Min:</label>
-                                                <input
-                                                  type="number"
-                                                  class="w-full bg-[#0a0a0f] border border-[#2a2a3a] rounded px-2 py-0.5 text-[11px] font-mono text-white placeholder-[#5b5b6e] outline-none focus:border-purple-400"
-                                                  placeholder={v().type === "number" ? "Min val" : v().type === "list" ? "Min items" : "Min len"}
-                                                  value={v().validatorMin ?? ""}
-                                                  onInput={(e) =>
-                                                    updateVar(v().name, {
-                                                      validatorMin: e.currentTarget.value === "" ? undefined : Number(e.currentTarget.value),
-                                                    })
-                                                  }
-                                                />
-                                              </div>
-                                              <div class="flex items-center gap-1.5">
-                                                <label class="text-[10px] text-[#8b8b9e] font-semibold shrink-0">Max:</label>
-                                                <input
-                                                  type="number"
-                                                  class="w-full bg-[#0a0a0f] border border-[#2a2a3a] rounded px-2 py-0.5 text-[11px] font-mono text-white placeholder-[#5b5b6e] outline-none focus:border-purple-400"
-                                                  placeholder={v().type === "number" ? "Max val" : v().type === "list" ? "Max items" : "Max len"}
-                                                  value={v().validatorMax ?? ""}
-                                                  onInput={(e) =>
-                                                    updateVar(v().name, {
-                                                      validatorMax: e.currentTarget.value === "" ? undefined : Number(e.currentTarget.value),
-                                                    })
-                                                  }
-                                                />
-                                              </div>
-                                            </div>
-                                          </Show>
-                                          <Show when={(v().validator && v().validator !== "none") || v().validatorMin !== undefined || v().validatorMax !== undefined}>
-                                            <div class="flex items-center gap-2">
-                                              <label class="text-[10px] text-[#8b8b9e] font-semibold shrink-0">Error Msg:</label>
-                                              <input
-                                                type="text"
-                                                class="flex-1 bg-[#0a0a0f] border border-[#2a2a3a] rounded px-2 py-0.5 text-[11px] text-white placeholder-[#5b5b6e] outline-none focus:border-amber-400"
-                                                placeholder="Custom error message (optional)"
-                                                value={v().validatorMessage || ""}
-                                                onInput={(e) => updateVar(v().name, { validatorMessage: e.currentTarget.value })}
-                                              />
-                                            </div>
-                                          </Show>
                                         </div>
                                       );
                                     }}
@@ -5848,49 +5957,48 @@ export default function WorkflowBuilder() {
                                 </div>
                               </Show>
 
-                              {/* 🔤 LITERAL (Pass-Through / Excluded from Dashboard) */}
+                              {/* LITERAL (Pass-Through / Excluded from Dashboard) */}
                               <Show when={literalVars().length > 0}>
                                 <div class="space-y-1.5 pt-1">
-                                  <div class="flex items-center gap-1.5 text-[10px] font-bold text-purple-400 uppercase tracking-wider">
-                                    <span class="h-1.5 w-1.5 rounded-full bg-purple-400"></span>
-                                    <span>🔤 Literal (Sent As-Is / Excluded from Dashboard)</span>
+                                  <div class={`flex items-center gap-1.5 ${wf.sectionLabel}`}>
+                                    <span class="h-2 w-2 rounded-full bg-purple-400 shrink-0" />
+                                    <span>Literal (Sent as-is)</span>
                                   </div>
                                   <Index each={literalVars()}>
                                     {(v) => (
-                                      <div class="p-2 rounded-lg border border-purple-500/30 bg-purple-950/20 space-y-1.5">
+                                      <div class={`${wf.card} p-2.5 space-y-2 border-purple-500/20`}>
                                         <div class="flex items-center justify-between gap-2">
                                           <div class="flex items-center gap-1.5 overflow-hidden flex-1">
-                                            <button
-                                              type="button"
+                                            <IconButton
+                                              size="sm"
+                                              variant="subtle"
+                                              label="Restore to configurable variable"
                                               onClick={() => toggleVarLiteral(v().name)}
-                                              class="text-[9px] font-bold px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-300 hover:bg-purple-500/40 transition-colors shrink-0 border border-purple-500/40"
-                                              title="Click to restore to configurable variable"
+                                              class="text-purple-300"
                                             >
-                                              🔤 Literal
-                                            </button>
-                                            <span class="text-[11px] font-mono text-purple-200 truncate" title={v().name}>
+                                              <Type size={12} />
+                                            </IconButton>
+                                            <span class="text-xs font-mono text-purple-200 truncate" title={v().name}>
                                               {`{{ ${v().name} }}`}
                                             </span>
                                           </div>
                                           <div class="flex items-center gap-1.5 shrink-0">
-                                            <span class="text-[9px] font-semibold px-1.5 py-0.5 rounded bg-purple-500/10 text-purple-300 border border-purple-500/30">
-                                              Pass-through
-                                            </span>
-                                            <button
-                                              type="button"
+                                            <Badge variant="purple" size="sm">Pass-through</Badge>
+                                            <IconButton
+                                              size="sm"
+                                              variant="danger"
+                                              label="Remove variable"
                                               onClick={() => removeVar(v().name)}
-                                              class="text-[#5b5b6e] hover:text-red-400 text-xs shrink-0 px-1"
-                                              title="Remove"
                                             >
-                                              ✕
-                                            </button>
+                                              <X size={13} />
+                                            </IconButton>
                                           </div>
                                         </div>
                                         <div class="flex items-center gap-2">
-                                          <label class="text-[10px] text-purple-400/80 font-semibold shrink-0">Alias:</label>
+                                          <label class={`${wf.label} shrink-0 w-10`}>Alias:</label>
                                           <input
                                             type="text"
-                                            class="flex-1 bg-[#0a0a0f] border border-purple-500/30 rounded px-2 py-0.5 text-xs text-white placeholder-[#5b5b6e] focus:border-purple-400 outline-none"
+                                            class={`${wf.input} py-1`}
                                             placeholder="Optional alias"
                                             value={v().alias || ""}
                                             onInput={(e) => updateVar(v().name, { alias: e.currentTarget.value })}
@@ -5909,65 +6017,65 @@ export default function WorkflowBuilder() {
 
                     {/* ── TAB 3: Output / Dry Run Payload Preview ── */}
                     <Show when={activeStepTab() === "output"}>
-                        <div class={`rounded-xl border bg-[#101018] p-4 flex flex-col min-h-[260px] shadow-lg ${
-                          isDryRunView() ? "border-amber-500/45 border-dashed" : "border-[#2a2a3a]"
+                        <div class={`${wf.panel} p-4 flex flex-col min-h-[260px] ${
+                          isDryRunView() ? "border-amber-500/40 border-dashed" : ""
                         }`}>
                           <Show when={runData()} fallback={
-                            <div class="flex-1 flex flex-col items-center justify-center py-6 text-center text-[#5b5b6e]">
+                            <div class="flex-1 flex flex-col items-center justify-center py-8 text-center text-zinc-500">
                               <Show when={isDryRunStep()} fallback={
                                 <>
-                                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" class="mb-1 text-[#3a3a4e]">
-                                    <circle cx="12" cy="12" r="10"></circle>
-                                    <line x1="12" y1="16" x2="12" y2="12"></line>
-                                    <line x1="12" y1="8" x2="12.01" y2="8"></line>
-                                  </svg>
-                                  <span class="text-[11px] font-medium text-[#7a7a8e]">Response Window</span>
-                                  <span class="text-[10px] text-[#4a4a5e] mt-0.5">Click "Run" or "Stream Run" above to execute</span>
+                                  <Info size={20} class="mb-2 text-zinc-600" />
+                                  <span class="text-xs font-medium text-zinc-300">No output yet</span>
+                                  <span class="text-[11px] text-zinc-500 mt-1">Click &quot;Run&quot; above to execute this step</span>
                                 </>
                               }>
-                                <span class="text-lg mb-1">🧪</span>
-                                <span class="text-[11px] font-bold text-amber-300">Dry Run — Outgoing Payload Preview</span>
-                                <span class="text-[10px] text-amber-200/70 mt-0.5 max-w-[260px]">
+                                <FlaskConical size={20} class="mb-2 text-amber-400" />
+                                <span class="text-xs font-semibold text-amber-300">Dry Run — Outgoing Payload Preview</span>
+                                <span class="text-[11px] text-amber-200/70 mt-1 max-w-[260px]">
                                   External call skipped. Click &quot;Run&quot; above to inspect the exact payload(s) that would be sent.
                                 </span>
                               </Show>
                             </div>
                           }>
                             <Show when={log()} fallback={
-                              <div class="flex flex-col items-center justify-center flex-1 py-4 text-center text-[#5b5b6e]">
+                              <div class="flex flex-col items-center justify-center flex-1 py-6 text-center text-zinc-500">
                                 <Show when={isRunning()} fallback={
                                   <span class="text-xs italic">Step not executed in this run</span>
                                 }>
-                                  <svg class="animate-spin h-5 w-5 text-blue-500 mb-1" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>
-                                  <span class="text-xs text-blue-400 animate-pulse font-medium">Executing step...</span>
+                                  <Loader2 size={20} class="animate-spin text-blue-400 mb-2" />
+                                  <span class="text-xs text-blue-300 font-medium">Executing step...</span>
                                 </Show>
                               </div>
                             }>
-                              <div class="flex flex-wrap items-center justify-between gap-2 mb-2 border-b border-[#2a2a3a]/30 pb-1.5">
+                              <div class="flex flex-wrap items-center justify-between gap-2 mb-3 border-b border-white/[0.06] pb-2">
                                 <div class="flex items-center gap-2">
                                   <Show
                                     when={log()!.dryRun || log()!.meta?.dryRun}
                                     fallback={
-                                      <span class={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
-                                        log()!.status === "success"
-                                          ? "bg-emerald-500/20 text-emerald-400"
-                                          : log()!.status === "waiting_approval"
-                                            ? "bg-amber-500/20 text-amber-300"
-                                            : "bg-red-500/20 text-red-400"
-                                      }`}>
-                                        {log()!.status === "waiting_approval" ? "waiting approval" : log()!.status}
+                                      <span class="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-zinc-200">
+                                        <StatusDot
+                                          status={
+                                            log()!.status === "success"
+                                              ? "success"
+                                              : log()!.status === "waiting_approval"
+                                                ? "warning"
+                                                : "error"
+                                          }
+                                        />
+                                        {log()!.status === "waiting_approval" ? "Waiting approval" : log()!.status}
                                       </span>
                                     }
                                   >
-                                    <span class="px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-amber-500/20 text-amber-200 border border-amber-500/40">
-                                      🧪 DRY RUN · NOT SENT
-                                    </span>
+                                    <Badge variant="amber" size="sm">
+                                      <FlaskConical size={11} />
+                                      Dry run · not sent
+                                    </Badge>
                                   </Show>
                                   <Show when={log()!.latencyMs && !(log()!.dryRun || log()!.meta?.dryRun)}>
-                                    <span class="text-[10px] text-[#5b5b6e] font-mono">{log()!.latencyMs}ms</span>
+                                    <span class="text-[11px] text-zinc-400 font-mono">· {log()!.latencyMs}ms</span>
                                   </Show>
                                   <Show when={log()!.timestamp || runData()?.endTime || runData()?.startTime}>
-                                    <span class="text-[10px] text-[#7a7a8e] font-mono">
+                                    <span class="text-[11px] text-zinc-500 font-mono">
                                       {formatTraceTimestamp(log()!.timestamp || runData()?.endTime || runData()?.startTime)}
                                     </span>
                                   </Show>
@@ -5977,45 +6085,35 @@ export default function WorkflowBuilder() {
                                   when={isDryRunView()}
                                   fallback={
                                     <Show when={!step.type || step.type === "grpc" || step.type === "grpc_stream" || step.type === "rest" || step.type === "rest_stream" || step.type === "database" || step.type === "surreal_live" || step.type === "transform" || step.type === "text_transform" || step.type === "loop" || step.type === "join" || step.type === "timer" || step.type === "s3" || step.type === "authz" || step.type === "oauth_token" || step.type === "approval"}>
-                                      <div class="flex p-0.5 bg-[#12121a] border border-[#2a2a3a] rounded-lg shadow-sm">
-                                        <button
-                                          type="button"
-                                          onClick={() => setResultTab("response")}
-                                          class={`px-2 py-0.5 text-[10px] font-bold rounded-md transition-all ${
-                                            resultTab() === "response" ? "bg-emerald-500/10 text-emerald-400" : "text-[#5b5b6e] hover:text-[#8b8b9e]"
-                                          }`}
-                                        >
-                                          Response
-                                        </button>
-                                        <button
-                                          type="button"
-                                          onClick={() => setResultTab("payload")}
-                                          class={`px-2 py-0.5 text-[10px] font-bold rounded-md transition-all ${
-                                            resultTab() === "payload" ? "bg-blue-500/10 text-blue-400" : "text-[#5b5b6e] hover:text-[#8b8b9e]"
-                                          }`}
-                                        >
-                                          Payload
-                                        </button>
-                                      </div>
+                                      <SegmentedControl
+                                        size="xs"
+                                        value={resultTab()}
+                                        options={[
+                                          { value: "response", label: "Response" },
+                                          { value: "payload", label: "Payload" },
+                                        ]}
+                                        onChange={(val) => setResultTab(val)}
+                                      />
                                     </Show>
                                   }
                                 >
                                   <div class="flex items-center gap-1.5">
-                                    <span class="px-2 py-0.5 text-[10px] font-bold rounded-md bg-blue-500/15 text-blue-300 border border-blue-500/30">
-                                      Payload Only
-                                    </span>
+                                    <Badge variant="blue" size="sm">Payload only</Badge>
                                     <button
                                       type="button"
                                       onClick={copyDryRunPayload}
-                                      class="px-2 py-0.5 text-[10px] font-semibold rounded-md bg-[#181826] hover:bg-blue-500/20 text-[#cbd5e1] border border-[#2a2a3a] transition-colors"
+                                      class="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded-md bg-white/[0.06] hover:bg-white/[0.12] text-zinc-200 border border-white/[0.08] transition-colors"
                                     >
-                                      {copiedDryPayload() ? "✓ Copied" : "Copy"}
+                                      <Show when={copiedDryPayload()} fallback={<Copy size={11} />}>
+                                        <Check size={11} class="text-emerald-400" />
+                                      </Show>
+                                      {copiedDryPayload() ? "Copied" : "Copy"}
                                     </button>
                                   </div>
                                 </Show>
                                 
                                 <Show when={step.type === "table" || step.type === "chart"}>
-                                  <span class="text-[10px] text-[#5b5b6e] font-mono">
+                                  <span class="text-[11px] text-zinc-400 font-mono">
                                     {stepData().length} rows
                                   </span>
                                 </Show>
@@ -6025,38 +6123,41 @@ export default function WorkflowBuilder() {
                                 <Show when={isDryRunView()} fallback={
                                 <Show when={!step.type || step.type === "grpc" || step.type === "grpc_stream" || step.type === "rest" || step.type === "rest_stream" || step.type === "database" || step.type === "surreal_live" || step.type === "transform" || step.type === "text_transform" || step.type === "loop" || step.type === "join" || step.type === "timer" || step.type === "s3" || step.type === "authz" || step.type === "oauth_token" || step.type === "approval"}>
                                   <Show when={resultTab() === "payload"}>
-                                    <pre class="text-xs text-blue-300 font-mono overflow-auto max-h-[55vh] bg-[#0a0a0f] p-3 rounded-lg border border-[#2a2a3a]/40 custom-scrollbar whitespace-pre-wrap break-all flex-1">
+                                    <pre class="text-xs text-blue-200 font-mono overflow-auto max-h-[55vh] bg-[#0a0a0f] p-3 rounded-lg border border-white/[0.08] custom-scrollbar whitespace-pre-wrap break-all flex-1">
                                       {typeof log()!.request === "string" ? log()!.request : JSON.stringify(log()!.request, null, 2)}
                                     </pre>
                                   </Show>
                                   <Show when={resultTab() === "response"}>
-                                    <pre class={`text-xs font-mono overflow-auto max-h-[55vh] bg-[#0a0a0f] p-3 rounded-lg border border-[#2a2a3a]/40 custom-scrollbar whitespace-pre-wrap break-all flex-1 ${
-                                      log()!.error ? "text-red-300 border-red-500/20 bg-red-950/5" : "text-emerald-300"
+                                    <pre class={`text-xs font-mono overflow-auto max-h-[55vh] bg-[#0a0a0f] p-3 rounded-lg border custom-scrollbar whitespace-pre-wrap break-all flex-1 ${
+                                      log()!.error ? "text-rose-300 border-rose-500/25 bg-rose-950/10" : "text-emerald-200 border-white/[0.08]"
                                     }`}>
                                       {log()!.error || (typeof log()!.response === "string" ? log()!.response : JSON.stringify(log()!.response, null, 2))}
                                     </pre>
                                     <Show when={responseFields().length > 0}>
-                                      <div class="mt-2 pt-2 border-t border-[#2a2a3a]/50">
+                                      <div class="mt-2.5 pt-2.5 border-t border-white/[0.06]">
                                         <div class="flex items-center justify-between mb-1.5">
-                                          <span class="text-[10px] font-semibold text-[#8b8b9e] flex items-center gap-1.5">
-                                            <span class="text-emerald-400">⚡</span>
-                                            <span>Usable values ({responseFields().length}):</span>
+                                          <span class="text-[11px] font-medium text-zinc-400 flex items-center gap-1.5">
+                                            <Zap size={12} class="text-emerald-400" />
+                                            <span>Usable values ({responseFields().length})</span>
                                           </span>
-                                          <span class="text-[9px] text-[#5b5b6e]">Click to copy variable</span>
+                                          <span class="text-[11px] text-zinc-500">Click to copy</span>
                                         </div>
-                                        <div class="flex flex-wrap gap-1.5 max-h-[72px] overflow-y-auto custom-scrollbar">
+                                        <div class="flex flex-wrap gap-1.5 max-h-[84px] overflow-y-auto custom-scrollbar">
                                           <For each={responseFields()}>
                                             {(f) => (
                                               <button
                                                 type="button"
                                                 onClick={() => copyFieldVar(f.path)}
                                                 title={`Sample: ${f.sample !== undefined ? JSON.stringify(f.sample) : "n/a"}\nClick to copy: {{ steps.${step.id}.response.${f.path} }}`}
-                                                class="group inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#161622] hover:bg-emerald-500/20 border border-[#2a2a3a] hover:border-emerald-500/40 text-[10px] font-mono text-emerald-300 transition-colors"
+                                                class="group inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#0c0c14] hover:bg-emerald-500/15 border border-white/[0.08] hover:border-emerald-500/40 text-[11px] font-mono text-emerald-300 transition-colors"
                                               >
                                                 <span>{f.path}</span>
-                                                <span class="text-[8px] text-[#6b6b80] group-hover:text-emerald-400">({f.type})</span>
+                                                <span class="text-[11px] text-zinc-500 group-hover:text-emerald-400">({f.type})</span>
                                                 <Show when={copiedField() === f.path}>
-                                                  <span class="text-[8px] font-bold text-cyan-300 animate-pulse ml-0.5">✓ Copied</span>
+                                                  <span class="inline-flex items-center gap-0.5 text-[11px] font-sans font-medium text-emerald-300 ml-0.5">
+                                                    <Check size={11} />
+                                                    Copied
+                                                  </span>
                                                 </Show>
                                               </button>
                                             )}
@@ -6069,18 +6170,18 @@ export default function WorkflowBuilder() {
                                 }>
                                   <div class="flex flex-col gap-2 flex-1 overflow-hidden">
                                     <Show when={dryRunTargetSummary() || Array.isArray(log()!.request?.payloads)}>
-                                      <div class="flex flex-wrap items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-lg bg-amber-950/25 border border-amber-500/25 text-[10px]">
+                                      <div class="flex flex-wrap items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-lg bg-amber-500/10 border border-amber-500/25 text-[11px]">
                                         <Show when={dryRunTargetSummary()}>
                                           <span class="font-mono text-amber-200 truncate">{dryRunTargetSummary()}</span>
                                         </Show>
                                         <Show when={Array.isArray(log()!.request?.payloads)}>
-                                          <span class="px-1.5 py-0.5 rounded bg-blue-500/20 text-blue-200 font-bold shrink-0">
+                                          <Badge variant="blue" size="sm" class="shrink-0">
                                             {log()!.request.payloads.length} payload{log()!.request.payloads.length === 1 ? "" : "s"} would be sent
-                                          </span>
+                                          </Badge>
                                         </Show>
                                       </div>
                                     </Show>
-                                    <pre class="text-xs text-blue-300 font-mono overflow-auto max-h-[55vh] bg-[#0a0a0f] p-3 rounded-lg border border-amber-500/25 custom-scrollbar whitespace-pre-wrap break-all flex-1">
+                                    <pre class="text-xs text-blue-200 font-mono overflow-auto max-h-[55vh] bg-[#0a0a0f] p-3 rounded-lg border border-amber-500/25 custom-scrollbar whitespace-pre-wrap break-all flex-1">
                                       {dryRunPayloadText()}
                                     </pre>
                                   </div>
@@ -6089,7 +6190,7 @@ export default function WorkflowBuilder() {
                                 <Show when={step.type === "table"}>
                                   <div class="flex-1 overflow-auto flex flex-col max-h-[420px]">
                                     <Show when={stepData().length > 0} fallback={
-                                      <div class="text-[11px] text-[#5b5b6e] italic py-4 text-center border border-dashed border-[#2a2a3a] rounded-lg flex-1 flex items-center justify-center">
+                                      <div class="text-[11px] text-zinc-500 italic py-4 text-center border border-dashed border-white/[0.08] rounded-lg flex-1 flex items-center justify-center">
                                         No table rows found
                                       </div>
                                     }>
@@ -6097,13 +6198,13 @@ export default function WorkflowBuilder() {
                                     </Show>
                                   </div>
                                   <Show when={responseFields().length > 0}>
-                                    <div class="mt-2 pt-2 border-t border-[#2a2a3a]/50">
+                                    <div class="mt-2 pt-2 border-t border-white/[0.08]">
                                       <div class="flex items-center justify-between mb-1.5">
-                                        <span class="text-[10px] font-semibold text-[#8b8b9e] flex items-center gap-1.5">
+                                        <span class="text-[11px] font-semibold text-zinc-400 flex items-center gap-1.5">
                                           <span class="text-emerald-400">⚡</span>
                                           <span>Columns / values ({responseFields().length}):</span>
                                         </span>
-                                        <span class="text-[9px] text-[#5b5b6e]">Click to copy variable</span>
+                                        <span class="text-[11px] text-zinc-500">Click to copy variable</span>
                                       </div>
                                       <div class="flex flex-wrap gap-1.5 max-h-[72px] overflow-y-auto custom-scrollbar">
                                         <For each={responseFields()}>
@@ -6112,12 +6213,12 @@ export default function WorkflowBuilder() {
                                               type="button"
                                               onClick={() => copyFieldVar(f.path)}
                                               title={`Sample: ${f.sample !== undefined ? JSON.stringify(f.sample) : "n/a"}\nClick to copy: {{ steps.${step.id}.response.${f.path} }}`}
-                                              class="group inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#161622] hover:bg-emerald-500/20 border border-[#2a2a3a] hover:border-emerald-500/40 text-[10px] font-mono text-emerald-300 transition-colors"
+                                              class="group inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#0c0c14] hover:bg-emerald-500/20 border border-white/[0.08] hover:border-emerald-500/40 text-[11px] font-mono text-emerald-300 transition-colors"
                                             >
                                               <span>{f.path}</span>
-                                              <span class="text-[8px] text-[#6b6b80] group-hover:text-emerald-400">({f.type})</span>
+                                              <span class="text-[11px] text-zinc-500 group-hover:text-emerald-400">({f.type})</span>
                                               <Show when={copiedField() === f.path}>
-                                                <span class="text-[8px] font-bold text-cyan-300 animate-pulse ml-0.5">✓ Copied</span>
+                                                <span class="text-[11px] font-bold text-cyan-300 animate-pulse ml-0.5">✓ Copied</span>
                                               </Show>
                                             </button>
                                           )}
@@ -6130,12 +6231,12 @@ export default function WorkflowBuilder() {
                                 <Show when={step.type === "chart"}>
                                   <div class="flex-1 overflow-hidden flex flex-col justify-center min-h-[300px]">
                                     <Show when={stepData().length > 0} fallback={
-                                      <div class="text-[11px] text-[#5b5b6e] italic py-4 text-center border border-dashed border-[#2a2a3a] rounded-lg flex-1 flex items-center justify-center">
+                                      <div class="text-[11px] text-zinc-500 italic py-4 text-center border border-dashed border-white/[0.08] rounded-lg flex-1 flex items-center justify-center">
                                         No chart points found
                                       </div>
                                     }>
                                       <Show when={step.chartType === "timeline"} fallback={
-                                        <Suspense fallback={<div class="h-[250px] animate-pulse rounded bg-[#101015]" />}>
+                                        <Suspense fallback={<div class="h-[250px] animate-pulse rounded bg-[#101018]" />}>
                                           <DashChart
                                             data={stepData()}
                                             xKey={log()!.meta?.xKey || step.xKey}
@@ -6147,7 +6248,7 @@ export default function WorkflowBuilder() {
                                           />
                                         </Suspense>
                                       }>
-                                        <Suspense fallback={<div class="h-[250px] animate-pulse rounded bg-[#101015]" />}>
+                                        <Suspense fallback={<div class="h-[250px] animate-pulse rounded bg-[#101018]" />}>
                                           <DashTimeline
                                             data={stepData()}
                                             xKey={log()!.meta?.xKey || step.xKey}
@@ -6163,7 +6264,7 @@ export default function WorkflowBuilder() {
 
                                 <Show when={step.type === "infographic"}>
                                   <div class="flex-1 overflow-hidden flex flex-col">
-                                    <Suspense fallback={<div class="h-[220px] animate-pulse rounded bg-[#101015]" />}>
+                                    <Suspense fallback={<div class="h-[220px] animate-pulse rounded bg-[#101018]" />}>
                                       <InfographicWidget
                                         syntax={log()!.meta?.infographicSyntax || step.infographicSyntax}
                                         data={log()!.response}
@@ -6192,26 +6293,23 @@ export default function WorkflowBuilder() {
       </div>
       {/* Settings Modal */}
       <Show when={showSettings()}>
-        <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 text-left">
-          <div class="card max-w-lg w-full p-6 space-y-6 shadow-2xl border border-[#2a2a3a] bg-[#0c0c12]">
-            <div class="flex items-center justify-between border-b border-[#2a2a3a] pb-4">
-              <h2 class="text-xl font-bold text-white flex items-center gap-2">
-                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
+        <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-sm p-4 text-left">
+          <div class="max-w-lg w-full rounded-2xl p-6 space-y-5 shadow-2xl border border-white/[0.1] bg-[#101018]">
+            <div class="flex items-center justify-between border-b border-white/[0.08] pb-3.5">
+              <h2 class="text-base font-semibold text-white flex items-center gap-2">
+                <Settings size={18} class="text-zinc-400" />
                 Workflow Settings
               </h2>
-              <button 
-                onClick={() => setShowSettings(false)}
-                class="text-[#8b8b9e] hover:text-white transition-colors"
-              >
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
-              </button>
+              <IconButton label="Close settings" onClick={() => setShowSettings(false)}>
+                <X size={16} />
+              </IconButton>
             </div>
 
             <div class="space-y-4">
               <div>
-                <label class="mb-1 block text-sm font-medium text-[#8b8b9e]">Proto File</label>
+                <label class={`${wf.label} mb-1.5 block`}>Proto File</label>
                 <select
-                  class="w-full rounded-lg border border-[#2a2a3a] bg-[#1e1e2e] p-3 text-sm text-white focus:border-blue-500 focus:outline-none"
+                  class={`${wf.select} w-full py-2 text-xs`}
                   value={protoId()}
                   onChange={(e) => setProtoId(e.currentTarget.value)}
                 >
@@ -6224,70 +6322,65 @@ export default function WorkflowBuilder() {
                     </For>
                   </Show>
                 </select>
-                <p class="mt-2 text-[10px] text-[#5b5b6e]">
+                <p class="mt-1.5 text-[11px] text-zinc-500">
                   Select a saved proto definition file from registry to enable autocomplete and service selectors in steps.
                 </p>
               </div>
 
               <div>
-                <label class="mb-1 block text-sm font-medium text-[#8b8b9e]">Server Address</label>
+                <label class={`${wf.label} mb-1.5 block`}>Server Address</label>
                 <input
                   type="text"
-                  class="w-full rounded-lg border border-[#2a2a3a] bg-[#1e1e2e] p-3 text-sm text-white focus:border-blue-500 focus:outline-none"
+                  class={`${wf.input} py-2`}
                   placeholder="e.g. localhost:50051"
                   value={serverAddress()}
                   onInput={(e) => setServerAddress(e.currentTarget.value)}
                 />
               </div>
 
-              <div class="rounded-lg bg-[#0a0a12] border border-emerald-500/15 p-3 space-y-2">
-                  <label class="block text-xs font-medium text-emerald-400/80">
-                    <span class="inline-flex items-center gap-1.5">
-                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-                      Trusted CA Certificate
-                    </span>
-                  </label>
-                  <select
-                    class="w-full rounded-lg border border-[#2a2a3a] bg-[#1e1e2e] p-2.5 text-sm text-white focus:border-emerald-500 focus:outline-none"
-                    value={caId()}
-                    onChange={(e) => setCaId(e.currentTarget.value)}
-                  >
-                    <option value="">None</option>
-                    <option value={ACCEPT_ALL_CA}>Accept All</option>
-                    <Show when={!savedCas.loading}>
-                      <For each={savedCas()}>
-                        {(ca) => (
-                          <option value={ca.id}>{ca.name}</option>
-                        )}
-                      </For>
-                    </Show>
-                  </select>
-                  <p class="text-[10px] text-[#5a5a6e]">
-                    None uses plaintext. Accept All uses TLS without certificate validation. A selected CA uses TLS and validates the server certificate. <a href="/TrustedCA" class="text-emerald-400/70 hover:text-emerald-400 underline" target="_blank">Manage CAs →</a>
-                  </p>
+              <div class={`${wf.card} p-3 space-y-2`}>
+                <label class={`${wf.label} block`}>Trusted CA Certificate</label>
+                <select
+                  class={`${wf.select} w-full py-2`}
+                  value={caId()}
+                  onChange={(e) => setCaId(e.currentTarget.value)}
+                >
+                  <option value="">None</option>
+                  <option value={ACCEPT_ALL_CA}>Accept All</option>
+                  <Show when={!savedCas.loading}>
+                    <For each={savedCas()}>
+                      {(ca) => (
+                        <option value={ca.id}>{ca.name}</option>
+                      )}
+                    </For>
+                  </Show>
+                </select>
+                <p class="text-[11px] text-zinc-500">
+                  None uses plaintext. Accept All uses TLS without certificate validation. A selected CA uses TLS and validates the server certificate.{" "}
+                  <a href="/TrustedCA" class="text-purple-300 hover:text-purple-200 underline" target="_blank">Manage CAs →</a>
+                </p>
               </div>
 
-              <div class="border-t border-[#2a2a3a]/60 pt-4">
-                <label class="mb-1 block text-sm font-medium text-[#8b8b9e]">
-                  Schedule (Cron)
-                  <span class="ml-1 text-[10px] text-[#5b5b6e]">e.g. */5 * * * *</span>
+              <div class="border-t border-white/[0.06] pt-4">
+                <label class={`${wf.label} mb-1.5 block`}>
+                  Schedule (Cron) <span class="text-zinc-500 font-normal ml-1">e.g. */5 * * * *</span>
                 </label>
                 <input
                   type="text"
-                  class="w-full rounded-lg border border-[#2a2a3a] bg-[#1e1e2e] p-3 text-sm text-white focus:border-blue-500 focus:outline-none placeholder:text-[#5b5b6e]"
+                  class={`${wf.input} py-2 font-mono`}
                   placeholder="Leave empty for manual only"
                   value={schedule()}
                   onInput={(e) => setSchedule(e.currentTarget.value)}
                 />
-                <p class="mt-2 text-[10px] text-[#5b5b6e]">
+                <p class="mt-1.5 text-[11px] text-zinc-500">
                   Uses standard cron syntax (min hour day month weekday).
                 </p>
               </div>
 
-              <div class="border-t border-[#2a2a3a]/60 pt-4">
-                <label class="mb-1 block text-sm font-medium text-[#8b8b9e]">OAuth Connection</label>
+              <div class="border-t border-white/[0.06] pt-4">
+                <label class={`${wf.label} mb-1.5 block`}>OAuth Connection</label>
                 <select
-                  class="w-full rounded-lg border border-[#2a2a3a] bg-[#1e1e2e] p-3 text-sm text-white focus:border-blue-500 focus:outline-none"
+                  class={`${wf.select} w-full py-2`}
                   value={connectionId() || ""}
                   onChange={(e) => setConnectionId(e.currentTarget.value)}
                 >
@@ -6300,19 +6393,16 @@ export default function WorkflowBuilder() {
                     </For>
                   </Show>
                 </select>
-                <p class="mt-2 text-[10px] text-[#5b5b6e]">
-                  Selected connection will retrieve an OAuth token and inject it as <code class="text-[#8b8b9e] font-mono">Authorization: Bearer &lt;token&gt;</code>.
+                <p class="mt-1.5 text-[11px] text-zinc-500">
+                  Selected connection will retrieve an OAuth token and inject it as <code class="text-zinc-300 font-mono">Authorization: Bearer &lt;token&gt;</code>.
                 </p>
               </div>
             </div>
 
-            <div class="pt-4 border-t border-[#2a2a3a] flex justify-end">
-              <button 
-                onClick={() => setShowSettings(false)}
-                class="btn-primary px-6 py-2.5"
-              >
+            <div class="pt-3.5 border-t border-white/[0.08] flex justify-end">
+              <Button type="button" variant="primary" size="sm" onClick={() => setShowSettings(false)}>
                 Close Settings
-              </button>
+              </Button>
             </div>
           </div>
         </div>
@@ -6391,7 +6481,7 @@ function IdpTokenInsertBar(props: {
             <span class="font-bold text-amber-300">IDP / OAuth Access Token (Prefetch &amp; Insert)</span>
             <Show when={oauthConnections().length > 1}>
               <select
-                class="rounded border border-amber-500/30 bg-[#141420] px-2 py-0.5 text-[11px] text-amber-200 focus:outline-none"
+                class="rounded border border-amber-500/30 bg-[#101018] px-2 py-0.5 text-[11px] text-amber-200 focus:outline-none"
                 value={activeOauthConn()?.id || ""}
                 onChange={(e) => {
                   const id = e.currentTarget.value;
@@ -6417,15 +6507,15 @@ function IdpTokenInsertBar(props: {
 
           <div class="flex items-center gap-2">
             <Show when={tokenState()?.loading}>
-              <span class="text-[10px] font-mono text-amber-300 animate-pulse">Prefetching access_token...</span>
+              <span class="text-[11px] font-mono text-amber-300 animate-pulse">Prefetching access_token...</span>
             </Show>
             <Show when={!tokenState()?.loading && tokenState()?.token}>
-              <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/30 text-emerald-300">
+              <span class="text-[11px] font-mono px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/30 text-emerald-300">
                 ✓ Token Prefetched {tokenState()?.latencyMs !== undefined ? `(${tokenState()?.latencyMs}ms)` : ""}
               </span>
             </Show>
             <Show when={!tokenState()?.loading && tokenState()?.error}>
-              <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-red-500/20 border border-red-500/30 text-red-300" title={tokenState()?.error}>
+              <span class="text-[11px] font-mono px-2 py-0.5 rounded bg-red-500/20 border border-red-500/30 text-red-300" title={tokenState()?.error}>
                 ⚠️ Prefetch failed
               </span>
             </Show>
@@ -6433,7 +6523,7 @@ function IdpTokenInsertBar(props: {
               type="button"
               onClick={() => activeOauthConn() && props.onPrefetch(activeOauthConn().id)}
               disabled={tokenState()?.loading}
-              class="px-2 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/30 text-amber-200 text-[10px] font-semibold transition-colors disabled:opacity-40"
+              class="px-2 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/30 text-amber-200 text-[11px] font-semibold transition-colors disabled:opacity-40"
             >
               ↻ Prefetch Token
             </button>
@@ -6449,7 +6539,7 @@ function IdpTokenInsertBar(props: {
         <Show when={tokenState()?.token}>
           <div class="flex items-center justify-between gap-2 bg-black/40 border border-emerald-500/20 rounded-lg px-2.5 py-1.5 font-mono text-[11px] text-emerald-300">
             <div class="break-all">
-              <span class="text-[#8b8b9e] mr-1.5">access_token:</span>
+              <span class="text-zinc-400 mr-1.5">access_token:</span>
               {showFullToken()
                 ? tokenState()!.token
                 : `${tokenState()!.token!.slice(0, 36)}...${tokenState()!.token!.slice(-8)}`}
@@ -6458,7 +6548,7 @@ function IdpTokenInsertBar(props: {
               <button
                 type="button"
                 onClick={() => setShowFullToken(!showFullToken())}
-                class="px-1.5 py-0.5 rounded bg-[#1e1e2e] hover:bg-[#2a2a3e] text-[#c8c8d8] text-[10px]"
+                class="px-1.5 py-0.5 rounded bg-[#0c0c14] hover:bg-white/[0.08] text-zinc-300 text-[11px]"
               >
                 {showFullToken() ? "Hide" : "Show"}
               </button>
@@ -6469,7 +6559,7 @@ function IdpTokenInsertBar(props: {
                   setCopied(true);
                   setTimeout(() => setCopied(false), 1800);
                 }}
-                class="px-1.5 py-0.5 rounded bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 text-[10px] font-semibold"
+                class="px-1.5 py-0.5 rounded bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 text-[11px] font-semibold"
               >
                 {copied() ? "✓ Copied" : "Copy"}
               </button>
@@ -6484,7 +6574,7 @@ function IdpTokenInsertBar(props: {
             class="px-2.5 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/30 text-emerald-200 text-[11px] font-semibold transition-colors"
             title={`Sets "Authorization": "Bearer ${authTokenPlaceholder()}" in Step Headers`}
           >
-            + Insert Bearer Header (<code class="font-mono text-[10px]">{authTokenPlaceholder()}</code>)
+            + Insert Bearer Header (<code class="font-mono text-[11px]">{authTokenPlaceholder()}</code>)
           </button>
 
           <Show when={tokenState()?.token}>
@@ -6535,12 +6625,12 @@ function SavedStepAuthTokenBar(props: {
       <div class="flex items-center gap-2 min-w-0">
         <span class="text-sm">🔐</span>
         <span class="font-semibold text-rose-200 shrink-0">Token Source:</span>
-        <span class="text-[10px] text-[#8b8b9e] hidden sm:inline">
+        <span class="text-[11px] text-zinc-400 hidden sm:inline">
           Reuse a token from an Authentication step instead of the connection's default auth
         </span>
       </div>
       <select
-        class="rounded-lg border border-rose-500/35 bg-[#12121d] px-2.5 py-1 text-xs text-white font-mono focus:border-rose-400 focus:outline-none"
+        class="rounded-lg border border-rose-500/35 bg-[#101018] px-2.5 py-1 text-xs text-white font-mono focus:border-rose-400 focus:outline-none"
         value={selectedValue()}
         onChange={(e) => {
           const val = e.currentTarget.value;
@@ -6630,17 +6720,17 @@ function StepAuthSettings(props: {
   };
 
   return (
-    <div class="mt-4 border-t border-[#2a2a3a]/60 pt-4 text-left">
-      <label class="mb-2 block text-xs font-semibold text-[#8b8b9e] uppercase tracking-wider">Authentication</label>
+    <div class="mt-4 border-t border-white/[0.08] pt-4 text-left">
+      <label class="mb-2 block text-xs font-semibold text-zinc-400 uppercase tracking-wider">Authentication</label>
       
-      <div class="flex flex-wrap p-1 bg-[#151520] rounded-lg max-w-md mb-3 gap-0.5">
+      <div class="flex flex-wrap p-1 bg-[#101018] rounded-lg max-w-md mb-3 gap-0.5">
         <button
           type="button"
           onClick={() => {
             props.updateStep(props.index, "authType", "none");
             props.updateStep(props.index, "authConnectionId", undefined);
           }}
-          class={`flex-1 px-2 py-1 text-xs font-bold rounded transition-all ${currentAuthType() === "none" ? "bg-blue-600 text-white shadow" : "text-[#8b8b9e] hover:text-white"}`}
+          class={`flex-1 px-2 py-1 text-xs font-bold rounded transition-all ${currentAuthType() === "none" ? "bg-blue-600 text-white shadow" : "text-zinc-400 hover:text-white"}`}
         >
           {props.isSavedConnection ? "Inherit" : "None"}
         </button>
@@ -6666,7 +6756,7 @@ function StepAuthSettings(props: {
             props.updateStep(props.index, "authType", "basic");
             props.updateStep(props.index, "authConnectionId", undefined);
           }}
-          class={`flex-1 px-2 py-1 text-xs font-bold rounded transition-all ${currentAuthType() === "basic" ? "bg-blue-600 text-white shadow" : "text-[#8b8b9e] hover:text-white"}`}
+          class={`flex-1 px-2 py-1 text-xs font-bold rounded transition-all ${currentAuthType() === "basic" ? "bg-blue-600 text-white shadow" : "text-zinc-400 hover:text-white"}`}
         >
           Basic
         </button>
@@ -6676,14 +6766,14 @@ function StepAuthSettings(props: {
             props.updateStep(props.index, "authType", "bearer");
             props.updateStep(props.index, "authConnectionId", undefined);
           }}
-          class={`flex-1 px-2 py-1 text-xs font-bold rounded transition-all ${currentAuthType() === "bearer" ? "bg-blue-600 text-white shadow" : "text-[#8b8b9e] hover:text-white"}`}
+          class={`flex-1 px-2 py-1 text-xs font-bold rounded transition-all ${currentAuthType() === "bearer" ? "bg-blue-600 text-white shadow" : "text-zinc-400 hover:text-white"}`}
         >
           Bearer
         </button>
         <button
           type="button"
           onClick={() => props.updateStep(props.index, "authType", "oauth")}
-          class={`flex-1 px-2 py-1 text-xs font-bold rounded transition-all ${currentAuthType() === "oauth" ? "bg-amber-600 text-white shadow" : "text-[#8b8b9e] hover:text-white"}`}
+          class={`flex-1 px-2 py-1 text-xs font-bold rounded transition-all ${currentAuthType() === "oauth" ? "bg-amber-600 text-white shadow" : "text-zinc-400 hover:text-white"}`}
         >
           OAuth
         </button>
@@ -6691,7 +6781,7 @@ function StepAuthSettings(props: {
 
       <Show when={currentAuthType() === "auth_step"}>
         <div class="max-w-md space-y-2 p-3 rounded-lg bg-rose-500/5 border border-rose-500/25">
-          <label class="block text-[10px] font-semibold text-rose-200 uppercase tracking-wider">
+          <label class="block text-[11px] font-semibold text-rose-200 uppercase tracking-wider">
             Select Workflow Authentication Step
           </label>
           <Show
@@ -6703,7 +6793,7 @@ function StepAuthSettings(props: {
             }
           >
             <select
-              class="w-full rounded border border-rose-500/35 bg-[#1a1a26] p-2 text-xs text-white font-mono focus:border-rose-400 focus:outline-none"
+              class="w-full rounded border border-rose-500/35 bg-[#0c0c14] p-2 text-xs text-white font-mono focus:border-rose-400 focus:outline-none"
               value={props.step?.authStepId || ""}
               onChange={(e) => {
                 const val = e.currentTarget.value;
@@ -6727,7 +6817,7 @@ function StepAuthSettings(props: {
                 }}
               </For>
             </select>
-            <p class="text-[10px] text-[#8b8b9e]">
+            <p class="text-[11px] text-zinc-400">
               The Authentication step automatically runs first; its extracted token is sent as <code class="font-mono text-emerald-300">Authorization: Bearer &lt;token&gt;</code> on this step.
             </p>
           </Show>
@@ -6737,10 +6827,10 @@ function StepAuthSettings(props: {
       <Show when={currentAuthType() === "bearer"}>
         <div class="max-w-md space-y-1.5">
           <div class="flex items-center justify-between">
-            <label class="text-[10px] text-[#8b8b9e]">Bearer Token (Static, Vault Ref, or {`{{ variable }}`})</label>
+            <label class="text-[11px] text-zinc-400">Bearer Token (Static, Vault Ref, or {`{{ variable }}`})</label>
             <Show when={(props.step?.bearerToken || "").trim() && !isBearerTemplate()}>
               <div class="flex items-center gap-1.5">
-                <span class={`text-[9px] font-bold px-1.5 py-0.5 rounded border ${
+                <span class={`text-[11px] font-bold px-1.5 py-0.5 rounded border ${
                   isVaultSecretRef(props.step?.bearerToken)
                     ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
                     : "bg-amber-500/15 text-amber-300 border-amber-500/30"
@@ -6752,7 +6842,7 @@ function StepAuthSettings(props: {
                     type="button"
                     onClick={() => offloadStepSecret("bearerToken", props.step?.bearerToken)}
                     disabled={offloadingField() === "bearerToken"}
-                    class="text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/30"
+                    class="text-[11px] font-bold px-1.5 py-0.5 rounded bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/30"
                   >
                     {offloadingField() === "bearerToken" ? "Saving..." : "🔒 Move to OpenBao"}
                   </button>
@@ -6760,21 +6850,21 @@ function StepAuthSettings(props: {
               </div>
             </Show>
             <Show when={isBearerTemplate()}>
-              <span class="text-[9px] font-bold px-1.5 py-0.5 rounded border bg-emerald-500/15 text-emerald-300 border-emerald-500/30">
+              <span class="text-[11px] font-bold px-1.5 py-0.5 rounded border bg-emerald-500/15 text-emerald-300 border-emerald-500/30">
                 ✓ Dynamic Variable
               </span>
             </Show>
           </div>
           <input
             type={isVaultSecretRef(props.step?.bearerToken) || isBearerTemplate() ? "text" : "password"}
-            class="w-full rounded border border-[#2a2a3a] bg-[#1a1a26] p-2 text-xs text-white focus:border-blue-500 focus:outline-none font-mono"
+            class="w-full rounded border border-white/[0.08] bg-[#0c0c14] p-2 text-xs text-white focus:border-blue-500 focus:outline-none font-mono"
             placeholder="eyJhbGciOi..., {{ auth_token }}, or bao:secret/path#token"
             value={props.step?.bearerToken || ""}
             onInput={(e) => props.updateStep(props.index, "bearerToken", e.currentTarget.value)}
           />
           <Show when={authSteps().length > 0}>
             <div class="flex flex-wrap items-center gap-1 pt-0.5">
-              <span class="text-[9px] text-[#8b8b9e]">Quick insert:</span>
+              <span class="text-[11px] text-zinc-400">Quick insert:</span>
               <For each={authSteps()}>
                 {(as: any) => {
                   const v = as.tokenOutputVar || "auth_token";
@@ -6782,7 +6872,7 @@ function StepAuthSettings(props: {
                     <button
                       type="button"
                       onClick={() => props.updateStep(props.index, "bearerToken", `{{ ${v} }}`)}
-                      class="px-1.5 py-0.5 rounded text-[9px] font-mono bg-emerald-500/10 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30"
+                      class="px-1.5 py-0.5 rounded text-[11px] font-mono bg-emerald-500/10 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30"
                     >
                       {`{{ ${v} }}`}
                     </button>
@@ -6797,10 +6887,10 @@ function StepAuthSettings(props: {
       <Show when={currentAuthType() === "basic"}>
         <div class="grid grid-cols-2 gap-3 max-w-md">
           <div>
-            <label class="mb-1 block text-[10px] text-[#8b8b9e]">Username</label>
+            <label class="mb-1 block text-[11px] text-zinc-400">Username</label>
             <input
               type="text"
-              class="w-full rounded border border-[#2a2a3a] bg-[#1a1a26] p-2 text-xs text-white focus:border-blue-500 focus:outline-none"
+              class="w-full rounded border border-white/[0.08] bg-[#0c0c14] p-2 text-xs text-white focus:border-blue-500 focus:outline-none"
               placeholder="Username"
               value={props.step?.authUsername || ""}
               onInput={(e) => props.updateStep(props.index, "authUsername", e.currentTarget.value)}
@@ -6808,10 +6898,10 @@ function StepAuthSettings(props: {
           </div>
           <div>
             <div class="mb-1 flex items-center justify-between">
-              <label class="text-[10px] text-[#8b8b9e]">Password</label>
+              <label class="text-[11px] text-zinc-400">Password</label>
               <Show when={(props.step?.authPassword || "").trim()}>
                 <div class="flex items-center gap-1">
-                  <span class={`text-[9px] font-bold px-1 py-0.5 rounded border ${
+                  <span class={`text-[11px] font-bold px-1 py-0.5 rounded border ${
                     isVaultSecretRef(props.step?.authPassword)
                       ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
                       : "bg-amber-500/15 text-amber-300 border-amber-500/30"
@@ -6823,7 +6913,7 @@ function StepAuthSettings(props: {
                       type="button"
                       onClick={() => offloadStepSecret("authPassword", props.step?.authPassword)}
                       disabled={offloadingField() === "authPassword"}
-                      class="text-[9px] font-bold px-1 py-0.5 rounded bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/30"
+                      class="text-[11px] font-bold px-1 py-0.5 rounded bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/30"
                       title="Offload password to OpenBao KV v2"
                     >
                       {offloadingField() === "authPassword" ? "..." : "🔒"}
@@ -6834,7 +6924,7 @@ function StepAuthSettings(props: {
             </div>
             <input
               type={isVaultSecretRef(props.step?.authPassword) ? "text" : "password"}
-              class="w-full rounded border border-[#2a2a3a] bg-[#1a1a26] p-2 text-xs text-white focus:border-blue-500 focus:outline-none"
+              class="w-full rounded border border-white/[0.08] bg-[#0c0c14] p-2 text-xs text-white focus:border-blue-500 focus:outline-none"
               placeholder="Password or bao:secret/..."
               value={props.step?.authPassword || ""}
               onInput={(e) => props.updateStep(props.index, "authPassword", e.currentTarget.value)}
@@ -6846,12 +6936,12 @@ function StepAuthSettings(props: {
       <Show when={currentAuthType() === "oauth"}>
         <div class="max-w-md space-y-2">
           <div class="flex items-center justify-between mb-1">
-            <label class="block text-[10px] text-[#8b8b9e]">Select OAuth Provider Connection</label>
+            <label class="block text-[11px] text-zinc-400">Select OAuth Provider Connection</label>
             <Show when={props.onRefresh}>
               <button
                 type="button"
                 onClick={() => props.onRefresh?.()}
-                class="px-1.5 py-0.5 rounded text-[9px] font-semibold bg-[#1e1e2e] hover:bg-[#2a2a3e] text-[#8b8b9e] hover:text-white border border-[#2a2a3a] transition-colors flex items-center gap-1"
+                class="px-1.5 py-0.5 rounded text-[11px] font-semibold bg-[#0c0c14] hover:bg-white/[0.08] text-zinc-400 hover:text-white border border-white/[0.08] transition-colors flex items-center gap-1"
                 title="Reload connections from server"
               >
                 ↻ Refresh
@@ -6870,12 +6960,12 @@ function StepAuthSettings(props: {
                     <button
                       type="button"
                       onClick={() => props.onRefresh?.()}
-                      class="px-2 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 text-[10px] font-medium"
+                      class="px-2 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 text-[11px] font-medium"
                     >
                       ↻ Refresh
                     </button>
                   </Show>
-                  <a href="/connections" target="_blank" class="px-2 py-0.5 rounded bg-amber-500/20 text-amber-200 text-[10px] underline">
+                  <a href="/connections" target="_blank" class="px-2 py-0.5 rounded bg-amber-500/20 text-amber-200 text-[11px] underline">
                     + Create Connection ↗
                   </a>
                 </div>
@@ -6883,7 +6973,7 @@ function StepAuthSettings(props: {
             }
           >
             <select
-              class="w-full rounded border border-[#2a2a3a] bg-[#1a1a26] p-2 text-xs text-white focus:border-amber-500 focus:outline-none"
+              class="w-full rounded border border-white/[0.08] bg-[#0c0c14] p-2 text-xs text-white focus:border-amber-500 focus:outline-none"
               value={currentAuthConnId() || ""}
               onChange={(e) => {
                 const val = e.currentTarget.value;
@@ -6905,13 +6995,13 @@ function StepAuthSettings(props: {
           <Show when={selectedConnection()}>
             <div class="space-y-1 pt-1">
               <Show when={selectedConnection()?.oauthVerifiedAt}>
-                <div class="text-[10px] text-emerald-400 font-mono flex items-center gap-1.5">
+                <div class="text-[11px] text-emerald-400 font-mono flex items-center gap-1.5">
                   <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
                   Verified IDP connection (Token path: <span class="font-bold text-white">{selectedConnection()?.tokenPath || "access_token"}</span>)
                 </div>
               </Show>
               <Show when={!selectedConnection()?.oauthVerifiedAt}>
-                <div class="text-[10px] text-amber-400 font-mono flex items-center gap-1.5 bg-amber-500/10 p-1.5 rounded border border-amber-500/20">
+                <div class="text-[11px] text-amber-400 font-mono flex items-center gap-1.5 bg-amber-500/10 p-1.5 rounded border border-amber-500/20">
                   <span>⚠</span>
                   <span>Warning: This OAuth connection has not been tested in <code>/connections</code> yet.</span>
                 </div>
@@ -6946,17 +7036,17 @@ function TimeoutOverrideField(props: {
   return (
     <div>
       <div class="mb-1 flex items-center justify-between gap-1">
-        <label class="block text-[11px] text-[#8b8b9e]">{props.label || "Override Timeout (ms)"}</label>
+        <label class="block text-[11px] text-zinc-400">{props.label || "Override Timeout (ms)"}</label>
         <div class="flex items-center gap-1">
           <For each={TIMEOUT_PRESETS}>
             {(preset) => (
               <button
                 type="button"
                 onClick={() => props.onChange(preset.ms)}
-                class={`px-1.5 py-0.2 rounded text-[9px] font-mono border transition-colors ${
+                class={`px-1.5 py-0.5 rounded text-[11px] font-mono border transition-colors ${
                   Number(props.value) === preset.ms
                     ? "bg-blue-500/25 border-blue-400/50 text-blue-200"
-                    : "bg-[#1a1a26] border-[#2a2a3a] text-[#8b8b9e] hover:text-white"
+                    : "bg-[#0c0c14] border-white/[0.08] text-zinc-400 hover:text-white"
                 }`}
               >
                 {preset.label}
@@ -6969,7 +7059,7 @@ function TimeoutOverrideField(props: {
         type="number"
         min="100"
         step="1000"
-        class="w-full rounded-lg border border-[#2a2a3a] bg-[#1a1a26] p-2 text-xs text-white font-mono focus:border-blue-500 focus:outline-none"
+        class="w-full rounded-lg border border-white/[0.08] bg-[#0c0c14] p-2 text-xs text-white font-mono focus:border-blue-500 focus:outline-none"
         placeholder={props.placeholder || "Inherited / Default"}
         value={props.value ?? ""}
         onInput={(e) => {

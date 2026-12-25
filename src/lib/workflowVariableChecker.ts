@@ -1094,3 +1094,8 @@ export function extractUpstreamVariables(workflow: any): UpstreamVariable[] {
   return results;
 }
 
+/** Removes all CR/LF line breaks so single-line/JSON default inputs stay compact and valid. */
+export function stripLineBreaks(value: string): string {
+  return value.replace(/[\r\n]+/g, "");
+}
+

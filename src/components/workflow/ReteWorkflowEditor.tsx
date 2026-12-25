@@ -24,6 +24,22 @@ import {
   VERTICAL_NODE_WIDTH,
   type GraphOrientation,
 } from "~/lib/workflowGraphLayout";
+import { Badge } from "~/components/ui/badge";
+import { IconButton, Menu, MenuItem, MenuLabel, MenuSeparator, StatusDot } from "~/components/workflow/editorUi";
+import {
+  Check,
+  ChevronDown,
+  Columns3,
+  Download,
+  GitFork,
+  Inbox,
+  LayoutGrid,
+  Maximize2,
+  Plus,
+  Rows3,
+  Trash2,
+  Zap,
+} from "lucide-solid";
 
 const dataSocket = new ClassicPreset.Socket("data");
 
@@ -1817,7 +1833,7 @@ export default function ReteWorkflowEditor(props: ReteWorkflowEditorProps) {
     >
       {/* Pinned Windmill-Style Flow Inputs Bar */}
       <Show when={props.onSelectFlowInputs}>
-        <div class="shrink-0 px-3 pt-2.5 pb-1.5 border-b border-[#1e1e2e] bg-[#0e0e18]/95 z-20">
+        <div class="shrink-0 px-3 pt-2.5 pb-1.5 border-b border-white/[0.06] bg-[#0e0e16]/95 z-20">
           <button
             type="button"
             onClick={() => {
@@ -1827,43 +1843,41 @@ export default function ReteWorkflowEditor(props: ReteWorkflowEditorProps) {
             }}
             class={`w-full rounded-xl px-3 py-2 border text-left transition-all flex items-center justify-between gap-2 cursor-pointer ${
               props.isFlowInputsSelected
-                ? "border-indigo-400/80 bg-indigo-950/40 ring-1 ring-indigo-500/50 shadow-lg shadow-indigo-500/15"
-                : "border-[#2a2a3a] bg-[#13131f] hover:border-indigo-500/45 hover:bg-[#171726]"
+                ? "border-purple-500/60 bg-purple-500/10 ring-1 ring-purple-500/30"
+                : "border-white/[0.08] bg-[#101018] hover:border-white/[0.16] hover:bg-white/[0.04]"
             }`}
           >
             <div class="flex items-center gap-2 min-w-0 flex-wrap">
-              <span class="text-sm leading-none shrink-0">📥</span>
-              <span class="text-xs font-bold text-white shrink-0">Flow Inputs &amp; Triggers</span>
-              <span class="px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-indigo-500/20 text-indigo-200 border border-indigo-500/35 shrink-0">
+              <Inbox size={14} class={props.isFlowInputsSelected ? "text-purple-300 shrink-0" : "text-zinc-400 shrink-0"} />
+              <span class="text-xs font-semibold text-zinc-100 shrink-0">Flow Inputs &amp; Triggers</span>
+              <Badge variant="neutral" size="sm" class="shrink-0">
                 {props.flowInputsCount || 0} {(props.flowInputsCount || 0) === 1 ? "input" : "inputs"}
-              </span>
+              </Badge>
               <Show when={(props.linkedDashboardsCount || 0) > 0}>
-                <span class="px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-blue-500/15 text-blue-300 border border-blue-500/30 shrink-0">
+                <Badge variant="blue" size="sm" class="shrink-0">
                   {props.linkedDashboardsCount} dash
-                </span>
+                </Badge>
               </Show>
               <Show when={props.webhookEnabled}>
-                <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/20 text-emerald-200 border border-emerald-500/40 shrink-0">
-                  <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                <Badge variant="success" size="sm" class="shrink-0">
+                  <StatusDot status="success" pulse={true} />
                   Webhook
-                </span>
+                </Badge>
               </Show>
             </div>
             <span
-              class={`text-[10px] font-bold shrink-0 px-2 py-0.5 rounded-md ${
-                props.isFlowInputsSelected
-                  ? "bg-indigo-500/30 text-indigo-100 border border-indigo-400/50"
-                  : "text-[#8b8b9e]"
+              class={`text-[11px] font-medium shrink-0 ${
+                props.isFlowInputsSelected ? "text-purple-300" : "text-zinc-500"
               }`}
             >
-              {props.isFlowInputsSelected ? "Editing →" : "Configure →"}
+              {props.isFlowInputsSelected ? "Editing" : "Configure →"}
             </span>
           </button>
         </div>
       </Show>
 
       {/* Compact Canvas Toolbar */}
-      <div class="shrink-0 z-20 px-3 py-2 border-b border-[#1e1e2e] bg-[#101019]/95 flex flex-wrap items-center justify-between gap-2">
+      <div class="shrink-0 z-20 px-3 py-2 border-b border-white/[0.06] bg-[#0e0e16]/95 flex flex-wrap items-center justify-between gap-2">
         {/* Left Action Buttons */}
         <div class="flex flex-wrap items-center gap-1.5">
           {/* Add Node Dropdown */}
@@ -1874,10 +1888,11 @@ export default function ReteWorkflowEditor(props: ReteWorkflowEditorProps) {
                 setShowForkMenu(false);
                 setShowAddMenu(!showAddMenu());
               }}
-              class="px-2.5 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold flex items-center gap-1 shadow-md shadow-purple-600/25 transition-all"
+              class="h-8 px-2.5 rounded-lg bg-purple-600 hover:bg-purple-500 text-white text-xs font-semibold flex items-center gap-1 shadow-sm shadow-purple-600/25 transition-colors"
             >
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
-              <span>Add Step</span>
+              <Plus size={14} />
+              <span>Add step</span>
+              <ChevronDown size={13} class="opacity-80" />
             </button>
 
             <Show when={showAddMenu()}>
@@ -2048,70 +2063,64 @@ export default function ReteWorkflowEditor(props: ReteWorkflowEditorProps) {
             </Show>
           </div>
 
-          {/* Orientation Toggle: Vertical (Top-to-Bottom) / Horizontal (Left-to-Right) */}
-          <div class="inline-flex rounded-lg border border-[#2a2a3a] bg-[#0b0b12] p-0.5" title="Switch graph flow direction">
-            <button
-              type="button"
-              onClick={() => handleSetOrientation("vertical")}
-              class={`px-2 py-1 rounded-md text-[11px] font-bold transition-all ${
-                currentOrientation() === "vertical"
-                  ? "bg-purple-600/85 text-white shadow-sm"
-                  : "text-[#8b8b9e] hover:text-white"
-              }`}
-              title="Top-to-Bottom vertical flow (Windmill-style)"
+          {/* Grouped View Menu: Orientation, Auto arrange, Fit, Export SVG */}
+          <Menu
+            align="start"
+            preserveFocus={false}
+            trigger={(api) => (
+              <button
+                type="button"
+                onClick={api.toggle}
+                class="h-8 px-2.5 rounded-lg bg-[#0c0c14] hover:bg-white/[0.06] text-zinc-300 hover:text-white text-xs font-medium flex items-center gap-1.5 border border-white/[0.08] hover:border-white/[0.16] transition-colors"
+                title="Graph layout, orientation, and export options"
+              >
+                <LayoutGrid size={13} />
+                <span>View</span>
+                <ChevronDown size={13} class="text-zinc-500" />
+              </button>
+            )}
+          >
+            <MenuLabel>Orientation</MenuLabel>
+            <MenuItem
+              icon={<Rows3 size={13} />}
+              right={currentOrientation() === "vertical" ? <Check size={12} class="text-purple-400" /> : undefined}
+              title="Top-to-Bottom vertical flow"
+              onSelect={() => handleSetOrientation("vertical")}
             >
-              ↕
-            </button>
-            <button
-              type="button"
-              onClick={() => handleSetOrientation("horizontal")}
-              class={`px-2 py-1 rounded-md text-[11px] font-bold transition-all ${
-                currentOrientation() === "horizontal"
-                  ? "bg-purple-600/85 text-white shadow-sm"
-                  : "text-[#8b8b9e] hover:text-white"
-              }`}
+              Vertical (top to bottom)
+            </MenuItem>
+            <MenuItem
+              icon={<Columns3 size={13} />}
+              right={currentOrientation() === "horizontal" ? <Check size={12} class="text-purple-400" /> : undefined}
               title="Left-to-Right horizontal flow"
+              onSelect={() => handleSetOrientation("horizontal")}
             >
-              ↔
-            </button>
-          </div>
-
-          {/* Auto Arrange */}
-          <button
-            type="button"
-            onClick={() => handleAutoArrange()}
-            class="px-2 py-1.5 rounded-lg bg-[#1a1a24] hover:bg-[#252535] text-[#c8c8d8] text-xs font-medium flex items-center gap-1 border border-[#2a2a3a]/60 transition-colors"
-            title="Automatically arrange nodes in the active orientation"
-          >
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polyline></svg>
-            <span class="hidden sm:inline">Layout</span>
-          </button>
-
-          {/* Fit View */}
-          <button
-            type="button"
-            onClick={handleFitView}
-            class="px-2 py-1.5 rounded-lg bg-[#1a1a24] hover:bg-[#252535] text-[#c8c8d8] text-xs font-medium flex items-center gap-1 border border-[#2a2a3a]/60 transition-colors"
-            title="Fit graph to view"
-          >
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"></path></svg>
-            <span class="hidden sm:inline">Fit</span>
-          </button>
-
-          {/* Export SVG */}
-          <button
-            type="button"
-            onClick={handleExportSvg}
-            class="px-2 py-1.5 rounded-lg bg-[#1a1a24] hover:bg-[#252535] text-purple-300 hover:text-white text-xs font-medium flex items-center gap-1 border border-purple-500/30 transition-colors"
-            title="Export workflow diagram as vector SVG"
-          >
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-              <polyline points="7 10 12 15 17 10" />
-              <line x1="12" y1="15" x2="12" y2="3" />
-            </svg>
-            <span>SVG</span>
-          </button>
+              Horizontal (left to right)
+            </MenuItem>
+            <MenuSeparator />
+            <MenuItem
+              icon={<Zap size={13} />}
+              title="Automatically arrange nodes in the active orientation"
+              onSelect={() => handleAutoArrange()}
+            >
+              Auto arrange
+            </MenuItem>
+            <MenuItem
+              icon={<Maximize2 size={13} />}
+              title="Fit graph to view"
+              onSelect={handleFitView}
+            >
+              Fit to view
+            </MenuItem>
+            <MenuSeparator />
+            <MenuItem
+              icon={<Download size={13} />}
+              title="Export workflow diagram as vector SVG"
+              onSelect={handleExportSvg}
+            >
+              Export SVG
+            </MenuItem>
+          </Menu>
 
           <Show when={selectedNodeId()}>
             <Show when={selectedNodeCategory() !== "target"}>
@@ -2122,74 +2131,74 @@ export default function ReteWorkflowEditor(props: ReteWorkflowEditorProps) {
                     setShowAddMenu(false);
                     setShowForkMenu((prev) => !prev);
                   }}
-                  class="px-2 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 text-xs font-semibold flex items-center gap-1 border border-emerald-500/40 transition-colors"
+                  class="h-8 px-2.5 rounded-lg bg-[#0c0c14] hover:bg-emerald-500/15 text-emerald-300 text-xs font-medium flex items-center gap-1.5 border border-white/[0.08] hover:border-emerald-500/40 transition-colors"
                   title="Fork a new parallel branch from the selected node"
                 >
-                  <span>⑂</span>
+                  <GitFork size={13} />
                   <span>Fork</span>
                 </button>
                 <Show when={showForkMenu()}>
-                  <div class="absolute left-0 mt-2 w-56 rounded-xl bg-[#181824] border border-emerald-500/35 shadow-2xl z-50 p-1.5 space-y-0.5">
-                    <div class="px-2.5 py-1 text-[10px] font-bold text-emerald-300 uppercase tracking-wider truncate">
+                  <div class="absolute left-0 mt-2 w-56 rounded-xl bg-[#14141f] border border-white/[0.1] shadow-2xl shadow-black/60 z-50 p-1.5 space-y-0.5">
+                    <div class="px-2.5 py-1 text-[11px] font-semibold text-zinc-400 uppercase tracking-wider truncate">
                       Split from {selectedNodeId()}
                     </div>
                     <button
                       type="button"
                       onClick={() => handleAddNode("grpc", "transform", selectedNodeId() || undefined)}
-                      class="w-full text-left px-2.5 py-1.5 hover:bg-[#222234] text-xs text-blue-300 rounded-lg flex items-center gap-2"
+                      class="w-full text-left px-2.5 py-1.5 hover:bg-white/[0.06] text-xs text-zinc-200 rounded-lg flex items-center gap-2"
                     >
-                      <span>⚡</span> <span>gRPC Call</span>
+                      <span>gRPC Call</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => handleAddNode("rest", "transform", selectedNodeId() || undefined)}
-                      class="w-full text-left px-2.5 py-1.5 hover:bg-[#222234] text-xs text-cyan-300 rounded-lg flex items-center gap-2"
+                      class="w-full text-left px-2.5 py-1.5 hover:bg-white/[0.06] text-xs text-zinc-200 rounded-lg flex items-center gap-2"
                     >
-                      <span>🌐</span> <span>HTTP / REST Call</span>
+                      <span>HTTP / REST Call</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => handleAddNode("database", "transform", selectedNodeId() || undefined)}
-                      class="w-full text-left px-2.5 py-1.5 hover:bg-[#222234] text-xs text-teal-300 rounded-lg flex items-center gap-2"
+                      class="w-full text-left px-2.5 py-1.5 hover:bg-white/[0.06] text-xs text-zinc-200 rounded-lg flex items-center gap-2"
                     >
-                      <span>🗄️</span> <span>Database Query / Mutation</span>
+                      <span>Database Query / Mutation</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => handleAddNode("transform", "transform", selectedNodeId() || undefined)}
-                      class="w-full text-left px-2.5 py-1.5 hover:bg-[#222234] text-xs text-purple-300 rounded-lg flex items-center gap-2"
+                      class="w-full text-left px-2.5 py-1.5 hover:bg-white/[0.06] text-xs text-zinc-200 rounded-lg flex items-center gap-2"
                     >
-                      <span>🔀</span> <span>Data Transformer</span>
+                      <span>Data Transformer</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => handleAddNode("timer", "transform", selectedNodeId() || undefined)}
-                      class="w-full text-left px-2.5 py-1.5 hover:bg-[#222234] text-xs text-sky-300 rounded-lg flex items-center gap-2"
+                      class="w-full text-left px-2.5 py-1.5 hover:bg-white/[0.06] text-xs text-zinc-200 rounded-lg flex items-center gap-2"
                     >
-                      <span>⏱️</span> <span>Timer / Delay</span>
+                      <span>Timer / Delay</span>
                     </button>
                   </div>
                 </Show>
               </div>
             </Show>
-            <button
-              type="button"
+            <IconButton
+              variant="subtle"
+              label="Delete selected step"
               onClick={handleDeleteSelected}
-              class="px-2 py-1.5 rounded-lg bg-red-500/10 hover:bg-red-500/20 text-red-300 text-xs font-medium flex items-center gap-1 border border-red-500/30 transition-colors"
-              title="Delete selected step"
+              class="text-zinc-400 hover:text-rose-400 hover:border-rose-500/40 hover:bg-rose-500/10"
             >
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
-            </button>
+              <Trash2 size={14} />
+            </IconButton>
           </Show>
         </div>
 
-        {/* Right Info: Compact 3 Category Counts */}
-        <div class="flex items-center gap-1.5 bg-[#0b0b12] border border-[#2a2a3a] rounded-lg px-2 py-1 text-[10.5px] font-semibold">
-          <span class="text-blue-400" title="Sources">{getCategoryCounts().sources}S</span>
-          <span class="text-[#5b5b6e]">·</span>
-          <span class="text-purple-400" title="Transforms">{getCategoryCounts().transforms}T</span>
-          <span class="text-[#5b5b6e]">·</span>
-          <span class="text-emerald-400" title="Targets">{getCategoryCounts().targets}🎯</span>
+        {/* Right Info: Quiet 3-Category Counts */}
+        <div class="flex items-center gap-1.5 text-[11px] font-medium text-zinc-400 px-1.5">
+          <span title="Sources">{getCategoryCounts().sources} src</span>
+          <span class="text-zinc-600">·</span>
+          <span title="Transforms">{getCategoryCounts().transforms} trf</span>
+          <span class="text-zinc-600">·</span>
+          <span title="Targets">{getCategoryCounts().targets} out</span>
         </div>
       </div>
 
@@ -2204,20 +2213,25 @@ export default function ReteWorkflowEditor(props: ReteWorkflowEditorProps) {
           }}
         />
 
-        {/* Compact Bottom Protocol & Archetype Legend Banner */}
-        <div class="absolute bottom-2.5 left-2.5 right-2.5 z-10 flex flex-wrap items-center justify-between gap-2 pointer-events-none text-[10px] text-[#8b8b9e]">
-          <div class="flex flex-wrap items-center gap-2 bg-[#0a0a0f]/90 backdrop-blur px-2.5 py-1 rounded-lg border border-[#2a2a3a]/60">
-            <span class="text-blue-400 font-bold">⚡ gRPC</span>
-            <span class="text-cyan-400 font-bold">🌐 HTTP</span>
-            <span class="text-teal-400 font-bold">🗄️ DB</span>
-            <span class="text-orange-400 font-bold">🪣 S3</span>
-            <span class="text-[#3a3a4e]">|</span>
-            <span class="text-purple-400 font-bold">🔀 Transform</span>
-            <span class="text-amber-400 font-bold">🔁 Loop</span>
-            <span class="text-emerald-300 font-bold">⑂ Fork/⑃ Join</span>
-            <span class="text-sky-300 font-bold">⏱️ Timer</span>
-            <span class="text-emerald-400 font-bold">🎯 Target</span>
-            <span class="text-amber-300 font-bold">🧪 Dry</span>
+        {/* Quiet Bottom Category Legend */}
+        <div class="absolute bottom-2.5 left-2.5 z-10 pointer-events-none">
+          <div class="inline-flex flex-wrap items-center gap-3 bg-[#0a0a0f]/85 backdrop-blur px-2.5 py-1 rounded-lg border border-white/[0.08] text-[11px] text-zinc-400">
+            <span class="inline-flex items-center gap-1.5">
+              <span class="w-2 h-2 rounded-full bg-blue-400" />
+              Source
+            </span>
+            <span class="inline-flex items-center gap-1.5">
+              <span class="w-2 h-2 rounded-full bg-purple-400" />
+              Transform
+            </span>
+            <span class="inline-flex items-center gap-1.5">
+              <span class="w-2 h-2 rounded-full bg-emerald-400" />
+              Target
+            </span>
+            <span class="inline-flex items-center gap-1.5">
+              <span class="w-2 h-2 rounded-full bg-amber-400" />
+              Dry run
+            </span>
           </div>
         </div>
       </div>

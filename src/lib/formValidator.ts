@@ -8,6 +8,7 @@ import {
 export type FormValidatorType =
   | "none"
   | "required"
+  | "range"
   | "email"
   | "url"
   | "uuid"
@@ -24,6 +25,7 @@ export const FORM_VALIDATOR_OPTIONS: Array<{
 }> = [
   { value: "none", label: "None" },
   { value: "required", label: "Required (Non-empty)" },
+  { value: "range", label: "Min / Max (Range / Length)" },
   { value: "email", label: "Email Address" },
   { value: "url", label: "URL (http/https/ws/grpc/s3)" },
   { value: "uuid", label: "UUID" },
@@ -126,9 +128,31 @@ export function hasActiveValidator(config?: FormValidatorConfig): boolean {
   return false;
 }
 
+/** Returns true if the selected validator explicitly demands Min / Max bounds. */
+export function validatorDemandsMinMax(validator?: FormValidatorType): boolean {
+  return validator === "range";
+}
+
+/**
+ * Returns true when the workflow variable editor should show Min / Max bound inputs:
+ * never for boolean/select, otherwise when the validator demands it or bounds are already set.
+ */
+export function shouldShowVariableMinMax(config?: {
+  type?: string;
+  validator?: FormValidatorType;
+  validatorMin?: number;
+  validatorMax?: number;
+}): boolean {
+  const effectiveType = config?.type || "string";
+  if (effectiveType === "boolean" || effectiveType === "select") return false;
+  if (validatorDemandsMinMax(config?.validator)) return true;
+  return parseBound(config?.validatorMin) !== undefined || parseBound(config?.validatorMax) !== undefined;
+}
+
 const BADGE_LABELS: Record<FormValidatorType, string> = {
   none: "",
   required: "Required",
+  range: "Range",
   email: "Email",
   url: "URL",
   uuid: "UUID",
@@ -145,10 +169,13 @@ export function formatValidatorBadge(config?: FormValidatorConfig): string | nul
   const validator = config.validator || "none";
   const min = parseBound(config.validatorMin);
   const max = parseBound(config.validatorMax);
+  const hasBounds = min !== undefined || max !== undefined;
 
   const parts: string[] = [];
   if (validator !== "none") {
-    parts.push(BADGE_LABELS[validator] || validator);
+    if (!(validator === "range" && hasBounds)) {
+      parts.push(BADGE_LABELS[validator] || validator);
+    }
   } else if (config.required) {
     parts.push("Required");
   }
@@ -174,6 +201,7 @@ function validatePresetOrRegex(
   switch (validator) {
     case "none":
     case "required":
+    case "range":
       return { valid: true };
     case "email":
       return EMAIL_RE.test(val) ? { valid: true } : fail(`${label} must be a valid email address.`);

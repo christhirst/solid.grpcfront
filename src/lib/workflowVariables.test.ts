@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { parseBracketTokens, detectStepVariables, extractFormVariables } from "./workflowVariableChecker";
+import { parseBracketTokens, detectStepVariables, extractFormVariables, stripLineBreaks } from "./workflowVariableChecker";
 import type { WorkflowStep } from "./stepCategories";
 
 describe("parseBracketTokens", () => {
@@ -748,6 +748,17 @@ describe("Authentication step variable detection & tokenOutputVar exclusion", ()
     const passDown = downstream.find((v) => v.name === "login_pass")!;
     const formField = buildFormFieldFromVariable(passDown);
     expect(formField.type).toBe("password");
+  });
+});
+
+describe("stripLineBreaks", () => {
+  it("removes LF, CRLF, and CR line breaks across JSON, URLs, and plain text", () => {
+    expect(stripLineBreaks("")).toBe("");
+    expect(stripLineBreaks("hello")).toBe("hello");
+    expect(stripLineBreaks("line1\nline2")).toBe("line1line2");
+    expect(stripLineBreaks("line1\r\nline2\rline3")).toBe("line1line2line3");
+    expect(stripLineBreaks('{\n  "a": 1,\r\n  "b": "two"\n}')).toBe('{  "a": 1,  "b": "two"}');
+    expect(stripLineBreaks("https://example.com/\napi/\nv1")).toBe("https://example.com/api/v1");
   });
 });
 

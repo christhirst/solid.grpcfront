@@ -39,6 +39,7 @@
     "ioredis": "^6.0.0",
     "jsonata": "^2.2.2",
     "lodash.get": "^4.4.2",
+    "lucide-solid": "^1.96.0",
     "next-auth": "^4.24.14",
     "nitropack": "^2.13.4",
     "node-cron": "^4.2.1",

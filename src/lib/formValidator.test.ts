@@ -4,9 +4,11 @@ import {
   formatValidatorBadge,
   hasActiveValidator,
   mergeWorkflowAndFormValidatorConfigs,
+  shouldShowVariableMinMax,
   validateFormFieldValue,
   validateFormPayload,
   validateWorkflowFormPayload,
+  validatorDemandsMinMax,
 } from "./formValidator";
 import { buildFormFieldFromVariable, checkWidgetVariablesConfigured } from "./workflowVariableChecker";
 
@@ -332,5 +334,46 @@ describe("survey field types", () => {
     const v = createModularFieldValidator({ name: "e", label: "Email", type: "string", validator: "email" });
     expect(v("a@b.co")).toBe("");
     expect(v("bad")).toContain("Email");
+  });
+});
+
+describe("range validator & Min/Max visibility helpers", () => {
+  it("validatorDemandsMinMax only returns true for range validator", () => {
+    expect(validatorDemandsMinMax("range")).toBe(true);
+    expect(validatorDemandsMinMax("none")).toBe(false);
+    expect(validatorDemandsMinMax("required")).toBe(false);
+    expect(validatorDemandsMinMax("email")).toBe(false);
+    expect(validatorDemandsMinMax("regex")).toBe(false);
+    expect(validatorDemandsMinMax(undefined)).toBe(false);
+  });
+
+  it("shouldShowVariableMinMax hides bounds unless range validator or legacy bounds exist, and never for boolean/select", () => {
+    expect(shouldShowVariableMinMax({ type: "string", validator: "none" })).toBe(false);
+    expect(shouldShowVariableMinMax({ type: "string", validator: "email" })).toBe(false);
+    expect(shouldShowVariableMinMax({ type: "number", validator: "required" })).toBe(false);
+    expect(shouldShowVariableMinMax({ type: "string", validator: "range" })).toBe(true);
+    expect(shouldShowVariableMinMax({ type: "number", validator: "range" })).toBe(true);
+    expect(shouldShowVariableMinMax({ type: "list", validator: "range" })).toBe(true);
+    expect(shouldShowVariableMinMax({ type: "string", validator: "none", validatorMin: 2 })).toBe(true);
+    expect(shouldShowVariableMinMax({ type: "number", validator: "email", validatorMax: 10 })).toBe(true);
+    expect(shouldShowVariableMinMax({ type: "boolean", validator: "range" })).toBe(false);
+    expect(shouldShowVariableMinMax({ type: "select", validator: "range", validatorMin: 1 })).toBe(false);
+  });
+
+  it("validates range validator bounds and formats range badge cleanly", () => {
+    expect(formatValidatorBadge({ validator: "range" })).toBe("Range");
+    expect(formatValidatorBadge({ validator: "range", validatorMin: 1, validatorMax: 10 })).toBe("1..10");
+    expect(formatValidatorBadge({ validator: "range", validatorMin: 3 })).toBe("Min 3");
+    expect(formatValidatorBadge({ validator: "range", validatorMax: 20 })).toBe("Max 20");
+
+    const numCfg = { name: "retries", label: "Retries", type: "number", validator: "range" as const, validatorMin: 1, validatorMax: 5 };
+    expect(validateFormFieldValue(numCfg, 0).valid).toBe(false);
+    expect(validateFormFieldValue(numCfg, 3).valid).toBe(true);
+    expect(validateFormFieldValue(numCfg, 6).valid).toBe(false);
+
+    const strCfg = { name: "name", label: "Name", type: "string", validator: "range" as const, validatorMin: 2, validatorMax: 4 };
+    expect(validateFormFieldValue(strCfg, "a").valid).toBe(false);
+    expect(validateFormFieldValue(strCfg, "abc").valid).toBe(true);
+    expect(validateFormFieldValue(strCfg, "abcde").valid).toBe(false);
   });
 });
