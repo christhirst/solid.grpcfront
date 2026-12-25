@@ -1,5 +1,6 @@
 import { createSignal, onMount, onCleanup, For, Show } from "solid-js";
 import { isServer } from "solid-js/web";
+import { AlertTriangle, Check, Lock, Plus, Trash2, Upload } from "lucide-solid";
 import { createClientResource } from "~/lib/clientResource";
 import { ResourceTagEditor } from "~/components/ResourceTagEditor";
 
@@ -144,10 +145,7 @@ export default function CaCerts() {
           <div>
             <div class="flex items-center gap-3 mb-2">
               <div class="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-500 to-teal-600 shadow-lg shadow-emerald-500/20">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-                  <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
-                  <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
-                </svg>
+                <Lock size={18} class="text-white" aria-hidden="true" />
               </div>
               <h1 class="text-2xl font-bold tracking-tight text-white">CA Certificates</h1>
             </div>
@@ -161,10 +159,7 @@ export default function CaCerts() {
               onClick={startCreate}
               class="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 px-4 py-2 text-sm font-semibold text-white shadow-lg shadow-emerald-500/25 transition-all hover:-translate-y-px hover:shadow-emerald-500/40"
             >
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-                <line x1="12" y1="5" x2="12" y2="19" />
-                <line x1="5" y1="12" x2="19" y2="12" />
-              </svg>
+              <Plus size={18} aria-hidden="true" />
               New Certificate
             </button>
           </Show>
@@ -209,8 +204,10 @@ export default function CaCerts() {
                 <div class="flex items-center justify-between mb-1.5">
                   <label class="block text-xs font-medium text-[#5a5a6e]">PEM Content</label>
                   <Show when={editing()?.content}>
-                    <span class={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${isPemValid(editing()!.content!) ? "bg-emerald-500/10 text-emerald-400" : "bg-yellow-500/10 text-yellow-400"}`}>
-                      {isPemValid(editing()!.content!) ? "✓ Valid PEM" : "⚠ Invalid PEM"}
+                    <span class={`inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full ${isPemValid(editing()!.content!) ? "bg-emerald-500/10 text-emerald-400" : "bg-yellow-500/10 text-yellow-400"}`}>
+                      <Show when={isPemValid(editing()!.content!)} fallback={<><AlertTriangle size={10} aria-hidden="true" /> Invalid PEM</>}>
+                        <Check size={10} aria-hidden="true" /> Valid PEM
+                      </Show>
                     </span>
                   </Show>
                 </div>
@@ -232,7 +229,7 @@ export default function CaCerts() {
                   {/* File upload button */}
                   <div class="absolute left-3 top-3 pointer-events-auto">
                     <label class="cursor-pointer inline-flex items-center gap-1.5 text-[10px] font-semibold text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 rounded px-2 py-1 hover:bg-emerald-500/20 transition-colors">
-                      <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+                      <Upload size={11} aria-hidden="true" />
                       Browse file
                       <input
                         type="file"
@@ -288,10 +285,7 @@ export default function CaCerts() {
               when={certs()?.length}
               fallback={
                 <div class="col-span-full flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-[#1e1e2e] bg-[#12121a]/50 py-16">
-                  <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="#2a2a3e" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="mb-4">
-                    <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
-                    <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
-                  </svg>
+                  <Lock size={48} class="mb-4 text-[#2a2a3e]" aria-hidden="true" />
                   <h3 class="text-lg font-medium text-white mb-2">No CA Certificates</h3>
                   <p class="text-[#5a5a6e] text-center max-w-sm text-sm px-4">
                     Upload your root CA or intermediate CA certificates here to use them in TLS-enabled gRPC workflows.
@@ -307,10 +301,7 @@ export default function CaCerts() {
                   >
                     <div class="flex items-start justify-between mb-2">
                       <div class="flex items-center gap-2 min-w-0">
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#10b981" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="shrink-0">
-                          <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
-                          <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
-                        </svg>
+                        <Lock size={16} class="shrink-0 text-emerald-500" aria-hidden="true" />
                         <h3 class="font-semibold text-white truncate max-w-[160px]">{cert.name}</h3>
                       </div>
                       <div class="flex items-center gap-1 shrink-0">
@@ -323,10 +314,7 @@ export default function CaCerts() {
                             class="p-1 rounded bg-[#1e1e2e] text-[#5a5a6e] opacity-0 group-hover:opacity-100 transition-opacity hover:text-red-400 hover:bg-red-500/10"
                             title="Delete CA Certificate"
                           >
-                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                              <path d="M3 6h18"/>
-                              <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
-                            </svg>
+                            <Trash2 size={14} aria-hidden="true" />
                           </button>
                         </Show>
                       </div>

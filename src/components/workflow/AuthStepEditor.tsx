@@ -1,4 +1,5 @@
 import { createMemo, createSignal, For, Show } from "solid-js";
+import { ArrowUpRight, Check, Lock, RefreshCw, Zap } from "lucide-solid";
 import { isOAuthProvider } from "~/lib/stepCategories";
 import { isVaultSecretRef } from "~/lib/vaultRef";
 
@@ -88,7 +89,7 @@ export default function AuthStepEditor(props: AuthStepEditorProps) {
     <div class="mb-4 space-y-4">
       {/* Header Banner */}
       <div class="p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-100 flex items-start gap-3">
-        <span class="text-lg leading-none mt-0.5">🔐</span>
+        <Lock size={18} class="shrink-0 text-rose-300 mt-0.5" aria-hidden="true" />
         <div class="space-y-1.5 flex-1 min-w-0">
           <div class="font-bold text-rose-200 flex flex-wrap items-center gap-2">
             <span>Authentication Step (One Login → Many Steps)</span>
@@ -115,14 +116,16 @@ export default function AuthStepEditor(props: AuthStepEditorProps) {
               class="px-2 py-0.5 text-[10px] font-semibold rounded bg-[#1e1e2e] hover:bg-[#2a2a3a] text-[#8b8b9e] hover:text-white border border-[#2a2a3a] transition-colors flex items-center gap-1"
               title="Reload connections from server"
             >
-              ↻ Refresh
+              <RefreshCw size={11} class="shrink-0" aria-hidden="true" />
+              <span>Refresh</span>
             </button>
             <a
               href="/connections"
               target="_blank"
-              class="px-2 py-0.5 text-[10px] font-semibold rounded bg-rose-500/15 hover:bg-rose-500/25 text-rose-200 border border-rose-500/30 transition-colors"
+              class="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold rounded bg-rose-500/15 hover:bg-rose-500/25 text-rose-200 border border-rose-500/30 transition-colors"
             >
-              + New Auth Connection ↗
+              <span>+ New Auth Connection</span>
+              <ArrowUpRight size={11} class="shrink-0" aria-hidden="true" />
             </a>
           </div>
         </div>
@@ -153,14 +156,14 @@ export default function AuthStepEditor(props: AuthStepEditorProps) {
             }
           }}
         >
-          <option value="__custom__">⚙️ Custom Inline OAuth (No Saved Connection)</option>
+          <option value="__custom__">Custom Inline OAuth (No Saved Connection)</option>
           <For each={authConnections()}>
             {(conn: any) => (
               <option value={conn.id}>
-                {conn.type === "oauth" ? "🔐" : "🔑"} {conn.name}{" "}
+                {conn.name}{" "}
                 {conn.type === "oauth" ? "[Auth]" : `[${String(conn.type || "http").toUpperCase()}]`}{" "}
                 {conn.oauthVerifiedAt
-                  ? "(✓ Verified)"
+                  ? "(Verified)"
                   : !conn.tokenUsername && !conn.tokenPassword && conn.tokenGrantType !== "client_credentials"
                     ? "(Template — Empty Creds)"
                     : "(Not tested)"}
@@ -184,8 +187,8 @@ export default function AuthStepEditor(props: AuthStepEditorProps) {
                   </span>
                 </Show>
                 <Show when={selectedConn()?.tokenClientSecret}>
-                  <span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/25 text-emerald-300">
-                    client_secret: 🔒 Saved
+                  <span class="inline-flex items-center gap-1 text-[10px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/25 text-emerald-300">
+                    client_secret: <Lock size={10} class="shrink-0" aria-hidden="true" /> Saved
                   </span>
                 </Show>
                 <Show
@@ -212,8 +215,8 @@ export default function AuthStepEditor(props: AuthStepEditorProps) {
                     </Show>
                   }
                 >
-                  <span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/25 text-emerald-300">
-                    password: 🔒 Saved
+                  <span class="inline-flex items-center gap-1 text-[10px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/25 text-emerald-300">
+                    password: <Lock size={10} class="shrink-0" aria-hidden="true" /> Saved
                   </span>
                 </Show>
               </div>
@@ -254,7 +257,7 @@ export default function AuthStepEditor(props: AuthStepEditorProps) {
               Extract Access Token Into Variable
             </label>
             <p class="text-[10px] text-[#8b8b9e]">
-              Later steps can reuse this login by selecting <strong>Authentication → 🔐 Auth Step</strong> or pasting the variable below.
+              Later steps can reuse this login by selecting <strong>Authentication → Auth Step</strong> or pasting the variable below.
             </p>
           </div>
           <div class="flex items-center gap-1.5">
@@ -280,10 +283,13 @@ export default function AuthStepEditor(props: AuthStepEditorProps) {
               <button
                 type="button"
                 onClick={() => copySnippet(chip)}
-                class="px-2 py-0.5 rounded bg-black/40 hover:bg-emerald-500/20 border border-emerald-500/30 text-emerald-300 transition-colors"
+                class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-black/40 hover:bg-emerald-500/20 border border-emerald-500/30 text-emerald-300 transition-colors"
                 title="Click to copy template variable"
               >
-                {copiedChip() === chip ? "✓ Copied" : chip}
+                <Show when={copiedChip() === chip} fallback={chip}>
+                  <Check size={10} class="shrink-0" aria-hidden="true" />
+                  <span>Copied</span>
+                </Show>
               </button>
             )}
           </For>
@@ -317,10 +323,11 @@ export default function AuthStepEditor(props: AuthStepEditorProps) {
                   props.onUpdate("tokenPassword", "{{ password }}");
                 }
               }}
-              class="px-2.5 py-1 rounded-lg bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/35 text-indigo-200 text-[10px] font-bold transition-colors"
+              class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/35 text-indigo-200 text-[10px] font-bold transition-colors"
               title="Bind username & password to {{ username }} and {{ password }} for end-user Dashboard login"
             >
-              ⚡ Bind Dashboard User Login
+              <Zap size={11} class="shrink-0" aria-hidden="true" />
+              <span>Bind Dashboard User Login</span>
             </button>
           </div>
         </div>
@@ -422,7 +429,7 @@ export default function AuthStepEditor(props: AuthStepEditorProps) {
                 onInput={(e) => props.onUpdate("tokenPassword", e.currentTarget.value)}
                 placeholder={
                   selectedConn()?.tokenPassword
-                    ? "Inherit (🔒 saved) or {{ password }}"
+                    ? "Inherit (saved) or {{ password }}"
                     : "{{ password }} or bao:..."
                 }
               />
@@ -478,7 +485,7 @@ export default function AuthStepEditor(props: AuthStepEditorProps) {
               onInput={(e) => props.onUpdate("tokenClientSecret", e.currentTarget.value)}
               placeholder={
                 selectedConn()?.tokenClientSecret
-                  ? "Inherit (🔒 saved) or {{ client_secret }}"
+                  ? "Inherit (saved) or {{ client_secret }}"
                   : "Optional secret, {{ client_secret }}, or bao:..."
               }
             />

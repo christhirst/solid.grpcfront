@@ -1,4 +1,5 @@
 import { createMemo, createSignal, For, Show } from "solid-js";
+import { Lock, Shuffle, Sparkles, X } from "lucide-solid";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import {
@@ -404,7 +405,7 @@ export default function TransformStepEditor(props: TransformStepEditorProps) {
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="flex items-center gap-2">
           <p class="text-[11px] font-bold text-purple-300 uppercase tracking-wider flex items-center gap-1.5">
-            <span>🔀</span>
+            <Shuffle size={13} class="shrink-0" aria-hidden="true" />
             <span>Data Transformer</span>
           </p>
           <Show when={upstreamEntries().length === 0}>
@@ -501,9 +502,10 @@ export default function TransformStepEditor(props: TransformStepEditorProps) {
                       "$toPem(source.data.ca_chain ? source.data.ca_chain : source)"
                     )
                   }
-                  class="px-2 py-1 rounded bg-fuchsia-950/60 hover:bg-fuchsia-900/60 border border-fuchsia-500/30 text-[10px] text-fuchsia-200"
+                  class="inline-flex items-center gap-1 px-2 py-1 rounded bg-fuchsia-950/60 hover:bg-fuchsia-900/60 border border-fuchsia-500/30 text-[10px] text-fuchsia-200"
                 >
-                  🔐 OpenBao Cert ($toPem)
+                  <Lock size={10} class="shrink-0" aria-hidden="true" />
+                  <span>OpenBao Cert ($toPem)</span>
                 </button>
               </div>
             </div>
@@ -711,10 +713,7 @@ export default function TransformStepEditor(props: TransformStepEditorProps) {
                         title="Remove filter"
                         class="p-1 rounded text-[#6b6b80] hover:text-rose-400 hover:bg-rose-500/10 transition-colors"
                       >
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                          <path d="M18 6 6 18" />
-                          <path d="m6 6 12 12" />
-                        </svg>
+                        <X size={14} class="shrink-0" aria-hidden="true" />
                       </button>
                     </div>
                   </div>
@@ -742,10 +741,11 @@ export default function TransformStepEditor(props: TransformStepEditorProps) {
               <button
                 type="button"
                 onClick={addCleanRecordIdPreset}
-                class="px-2 py-1 rounded bg-[#1b152a] hover:bg-purple-500/20 border border-purple-500/30 text-[10px] font-medium text-purple-200 transition-colors"
+                class="inline-flex items-center gap-1 px-2 py-1 rounded bg-[#1b152a] hover:bg-purple-500/20 border border-purple-500/30 text-[10px] font-medium text-purple-200 transition-colors"
                 title="Strip table prefix (e.g. workflow:) and surrounding backticks/brackets from ID"
               >
-                ✨ Clean Record ID
+                <Sparkles size={10} class="shrink-0" aria-hidden="true" />
+                <span>Clean Record ID</span>
               </button>
               <Button
                 type="button"
@@ -952,10 +952,7 @@ export default function TransformStepEditor(props: TransformStepEditorProps) {
                             title="Remove text edit"
                             class="p-1 rounded text-[#6b6b80] hover:text-rose-400 hover:bg-rose-500/10 transition-colors"
                           >
-                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                              <path d="M18 6 6 18" />
-                              <path d="m6 6 12 12" />
-                            </svg>
+                            <X size={14} class="shrink-0" aria-hidden="true" />
                           </button>
                         </div>
                       </div>
@@ -1158,7 +1155,7 @@ export default function TransformStepEditor(props: TransformStepEditorProps) {
                         class="p-1 text-[#6b6b80] hover:text-rose-400"
                         title="Remove mapping"
                       >
-                        ✕
+                        <X size={13} class="shrink-0" aria-hidden="true" />
                       </button>
                     </div>
                   )}

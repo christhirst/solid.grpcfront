@@ -1,33 +1,9 @@
 import { onCleanup, For, Show, JSX, createEffect, createMemo } from "solid-js";
 import { isServer } from "solid-js/web";
 import type { GridStack as GridStackType } from "gridstack";
-
-export function getDefaultWidgetDimensions(widgetType?: string, hasExpandedContent?: boolean) {
-  switch (widgetType) {
-    case "table":
-      return { w: 12, h: 5, minW: 4, minH: 3 };
-    case "chart":
-      return { w: 6, h: 4, minW: 3, minH: 3 };
-    case "form":
-      return { w: 6, h: 4, minW: 3, minH: 2 };
-    case "survey":
-      return { w: 6, h: 6, minW: 4, minH: 4 };
-    case "news":
-      return { w: 6, h: 3, minW: 3, minH: 2 };
-    case "toggle":
-      return { w: 3, h: 1, minW: 1, minH: 1 };
-    case "infographic":
-      return { w: 12, h: 5, minW: 4, minH: 3 };
-    case "pipeline":
-      return { w: 12, h: 4, minW: 4, minH: 3 };
-    case "button":
-    default:
-      if (hasExpandedContent) {
-        return { w: 4, h: 3, minW: 2, minH: 2 };
-      }
-      return { w: 3, h: 1, minW: 1, minH: 1 };
-  }
-}
+import { GripVertical } from "lucide-solid";
+export { getDefaultWidgetDimensions } from "~/lib/dashboard/widgetTypes";
+import { getDefaultWidgetDimensions } from "~/lib/dashboard/widgetTypes";
 
 export interface DashboardGridProps {
   buttons: any[];
@@ -181,14 +157,7 @@ export default function DashboardGrid(props: DashboardGridProps) {
                 <Show when={!props.isStatic}>
                   <div class="grid-stack-drag-handle flex items-center justify-between px-3 py-1.5 bg-[#181824] border-b border-[#2a2a3a] text-xs text-[#8b8b9e] select-none shrink-0">
                     <div class="flex items-center gap-2 font-medium truncate">
-                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="text-purple-400">
-                        <circle cx="9" cy="12" r="1"></circle>
-                        <circle cx="9" cy="5" r="1"></circle>
-                        <circle cx="9" cy="19" r="1"></circle>
-                        <circle cx="15" cy="12" r="1"></circle>
-                        <circle cx="15" cy="5" r="1"></circle>
-                        <circle cx="15" cy="19" r="1"></circle>
-                      </svg>
+                      <GripVertical size={14} class="text-purple-400 shrink-0" aria-hidden="true" />
                       <span class="text-white font-semibold truncate">{btn.label || "Widget"}</span>
                       <span class="text-[10px] text-[#5b5b6e] font-mono shrink-0">
                         ({w()}×{h()})

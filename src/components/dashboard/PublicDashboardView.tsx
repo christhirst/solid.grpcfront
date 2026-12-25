@@ -1,6 +1,7 @@
 import { createEffect, createSignal, lazy, Match, onCleanup, onMount, Show, Suspense, Switch, type Accessor } from "solid-js";
 import { createStore } from "solid-js/store";
 import { isServer } from "solid-js/web";
+import { BarChart3, Check, Loader2, Table2, XCircle } from "lucide-solid";
 
 import DashboardGrid from "~/components/dashboard/DashboardGrid";
 import { DashboardPublicButtonFormWidget } from "~/components/dashboard/DashboardPublicWidget";
@@ -209,14 +210,14 @@ function AutoWidget(props: {
     <div class="w-full">
       {/* Header */}
       <div class={`flex items-center justify-between mb-3 pb-2 border-b ${kind() === "table" ? "border-emerald-500/20" : "border-purple-500/20"}`}>
-        <h3 class={`text-sm font-bold ${kind() === "table" ? "text-emerald-400" : "text-purple-400"}`}>
-          {kind() === "table" ? "📊" : "📈"} {props.btn.label}
+        <h3 class={`inline-flex items-center gap-1.5 text-sm font-bold ${kind() === "table" ? "text-emerald-400" : "text-purple-400"}`}>
+          <Show when={kind() === "table"} fallback={<BarChart3 size={14} class="shrink-0" aria-hidden="true" />}>
+            <Table2 size={14} class="shrink-0" aria-hidden="true" />
+          </Show>
+          <span>{props.btn.label}</span>
         </h3>
         <Show when={status() === "loading"}>
-          <svg class="animate-spin h-4 w-4 text-[#8b8b9e]" viewBox="0 0 24 24" fill="none">
-            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
-            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
-          </svg>
+          <Loader2 size={16} class="shrink-0 animate-spin text-[#8b8b9e]" aria-hidden="true" />
         </Show>
       </div>
 
@@ -229,8 +230,9 @@ function AutoWidget(props: {
       </Show>
 
       <Show when={status() === "error"}>
-        <div class="rounded-xl border border-red-500/20 bg-red-500/10 p-4 text-sm text-red-400">
-          ✗ {errorMsg()}
+        <div class="rounded-xl border border-red-500/20 bg-red-500/10 p-4 text-sm text-red-400 flex items-center gap-2">
+          <XCircle size={15} class="shrink-0" aria-hidden="true" />
+          <span>{errorMsg()}</span>
         </div>
       </Show>
 
@@ -427,7 +429,9 @@ export default function PublicDashboardView(props: PublicDashboardViewProps) {
               >
                 <Match when={kind() === "__chain_complete__"}>
                   <div class="w-full h-full rounded-2xl border border-emerald-500/30 bg-emerald-950/20 p-5 flex flex-col items-center justify-center gap-3 text-center">
-                    <div class="w-10 h-10 rounded-full bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center text-emerald-300">✓</div>
+                    <div class="w-10 h-10 rounded-full bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center text-emerald-300">
+                      <Check size={18} class="shrink-0" aria-hidden="true" />
+                    </div>
                     <p class="text-sm text-white font-semibold">{btn.message}</p>
                     <Show when={btn.allowRestart}>
                       <button

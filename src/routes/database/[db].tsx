@@ -3,6 +3,7 @@ import { createClientResource } from "~/lib/clientResource";
 import { useParams, A } from "@solidjs/router";
 import { isServer } from "solid-js/web";
 import { createSolidTable, getCoreRowModel, flexRender } from "@tanstack/solid-table";
+import { Check, ChevronLeft, Copy, List, Loader2, Plus, Radio, Type } from "lucide-solid";
 
 export default function DatabaseViewer() {
   const params = useParams();
@@ -201,7 +202,7 @@ export default function DatabaseViewer() {
       <div class="mb-8 flex items-center justify-between">
         <div class="flex items-center gap-4">
           <A href="/database" class="text-[#8b8b9e] hover:text-white flex items-center gap-1 transition-colors">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m15 18-6-6 6-6"></path></svg>
+            <ChevronLeft size={18} aria-hidden="true" />
             Back
           </A>
           <h1 class="text-3xl font-extrabold tracking-tight">
@@ -215,7 +216,7 @@ export default function DatabaseViewer() {
         <div class="col-span-1 space-y-4">
           <div class="card p-4">
             <h2 class="text-sm font-bold text-[#8b8b9e] uppercase tracking-wider mb-4 flex items-center gap-2">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="8" y1="6" x2="21" y2="6"></line><line x1="8" y1="12" x2="21" y2="12"></line><line x1="8" y1="18" x2="21" y2="18"></line><line x1="3" y1="6" x2="3.01" y2="6"></line><line x1="3" y1="12" x2="3.01" y2="12"></line><line x1="3" y1="18" x2="3.01" y2="18"></line></svg>
+              <List size={16} aria-hidden="true" />
               Tables
             </h2>
             <Show when={tables.loading}>
@@ -278,7 +279,7 @@ export default function DatabaseViewer() {
                       : "bg-[#3b82f6] hover:bg-[#2563eb] shadow-[#3b82f6]/20"
                   }`}
                 >
-                  <span>📡</span>
+                  <Radio size={15} aria-hidden="true" />
                   {isLive() ? "Live Stream ON" : "Start Live Stream"}
                 </button>
                 <button
@@ -290,10 +291,8 @@ export default function DatabaseViewer() {
                   }}
                   class="btn-primary text-sm flex items-center gap-2 bg-[#4b5563] hover:bg-[#374151] shadow-[#4b5563]/20"
                 >
-                  <Show when={copied()} fallback={
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
-                  }>
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" class="text-emerald-400" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                  <Show when={copied()} fallback={<Copy size={16} aria-hidden="true" />}>
+                    <Check size={16} class="text-emerald-400" aria-hidden="true" />
                   </Show>
                   {copied() ? "Copied!" : "Copy All"}
                 </button>
@@ -301,7 +300,7 @@ export default function DatabaseViewer() {
                   onClick={() => setIsAdding(!isAdding())}
                   class="btn-primary text-sm flex items-center gap-2 bg-[#10b981] hover:bg-[#059669] shadow-[#10b981]/20"
                 >
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+                  <Plus size={16} aria-hidden="true" />
                   {isAdding() ? "Cancel" : "Add/Execute Record (Raw)"}
                 </button>
               </div>
@@ -338,7 +337,7 @@ export default function DatabaseViewer() {
             <Show when={isAdding()}>
               <div class="card p-5 border border-[#10b981]/30 bg-[#10b981]/5">
                 <h3 class="text-sm font-bold text-[#10b981] mb-2 flex items-center gap-2">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 7 4 4 20 4 20 7"></polyline><line x1="9" y1="20" x2="15" y2="20"></line><line x1="12" y1="4" x2="12" y2="20"></line></svg>
+                  <Type size={16} aria-hidden="true" />
                   New Record (SurrealQL)
                 </h3>
                 <p class="text-xs text-[#8b8b9e] mb-3">
@@ -360,7 +359,7 @@ export default function DatabaseViewer() {
                     class="btn-primary bg-[#10b981] hover:bg-[#059669] text-sm flex items-center gap-2"
                   >
                     <Show when={isSubmitting()} fallback="Execute Query">
-                      <svg class="animate-spin h-4 w-4 text-white" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>
+                      <Loader2 size={16} class="animate-spin text-white" aria-hidden="true" />
                       Inserting...
                     </Show>
                   </button>
@@ -370,7 +369,7 @@ export default function DatabaseViewer() {
 
             <Show when={records.loading}>
               <div class="flex justify-center p-12">
-                <svg class="animate-spin h-8 w-8 text-blue-500" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>
+                <Loader2 size={32} class="animate-spin text-blue-500" aria-hidden="true" />
               </div>
             </Show>
             <Show when={!records.loading && records()}>

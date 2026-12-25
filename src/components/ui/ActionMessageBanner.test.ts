@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { ActionMessage } from "./ActionMessageBanner";
+import type { ActionMessage } from "./ActionMessageBanner";
 
 describe("ActionMessageBanner", () => {
   test("ActionMessage type definitions support success and error", () => {

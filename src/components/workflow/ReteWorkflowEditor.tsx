@@ -26,18 +26,27 @@ import {
 } from "~/lib/workflowGraphLayout";
 import { Badge } from "~/components/ui/badge";
 import { IconButton, Menu, MenuItem, MenuLabel, MenuSeparator, StatusDot } from "~/components/workflow/editorUi";
+import StepTypeIcon from "~/components/workflow/StepTypeIcon";
 import {
   Check,
   ChevronDown,
   Columns3,
   Download,
+  FlaskConical,
   GitFork,
+  GitMerge,
+  Hourglass,
   Inbox,
   LayoutGrid,
   Maximize2,
   Plus,
+  Repeat,
   Rows3,
+  Shuffle,
+  SkipForward,
+  Target,
   Trash2,
+  X,
   Zap,
 } from "lucide-solid";
 
@@ -45,6 +54,7 @@ const dataSocket = new ClassicPreset.Socket("data");
 
 export interface ConnectedTargetBadge {
   id: string;
+  stepType?: string;
   icon: string;
   label: string;
   color: string;
@@ -83,9 +93,9 @@ export class StepNode extends ClassicPreset.Node {
   constructor(step: WorkflowStep) {
     const cat = getStepCategory(step.type, step.category, step.sourceStepIds);
     const typeInfo = getStepDisplayInfo(step.type || "grpc", cat);
-    const directionTag = step.direction === "write" ? " [📤 Write]" : step.direction === "read" ? " [📥 Read]" : "";
+    const directionTag = step.direction === "write" ? " [Write]" : step.direction === "read" ? " [Read]" : "";
     const categoryTag = cat === "target" ? " (Target)" : cat === "transform" ? " (Transform)" : " (Source)";
-    super(`${typeInfo.icon} ${step.id || "Step"}${directionTag}${categoryTag}`);
+    super(`${step.id || "Step"}${directionTag}${categoryTag}`);
     this.stepId = step.id;
     this.stepType = step.type || "grpc";
     this.category = cat;
@@ -176,6 +186,7 @@ export class StepNode extends ClassicPreset.Node {
         const edgeColor = topo.edges[`${this.stepId}->${bStep.id}`]?.color || t.accentHex;
         this.loopBodyTargets.push({
           id: bStep.id,
+          stepType: bStep.type,
           icon: t.icon,
           label: `${t.shortTag}${detail && detail !== t.shortTag ? ` · ${detail}` : ""}`,
           color: edgeColor,
@@ -198,6 +209,7 @@ export class StepNode extends ClassicPreset.Node {
         const edgeColor = topo.edges[`${this.stepId}->${candidate.id}`]?.color || t.accentHex;
         this.outgoingTargets.push({
           id: candidate.id,
+          stepType: candidate.type,
           icon: t.icon,
           label: detail ? `${t.shortTag} · ${detail}` : t.shortTag,
           color: edgeColor,
@@ -228,13 +240,13 @@ export class StepNode extends ClassicPreset.Node {
   }
 
   getOutputSocketLabel(): string {
-    if (this.stepType === "loop") return "For Each Item ➔";
-    if (this.stepType === "join") return this.isFork ? `⑂ Fork Merged ×${this.forkCount} ➔` : "Merged Output ➔";
-    if (this.stepType === "timer") return this.isFork ? `⑂ Fork After Delay ×${this.forkCount} ➔` : "After Delay ➔";
-    if (this.isFork) return `⑂ Fork ×${this.forkCount} ➔`;
-    if (this.stepType === "transform" || this.stepType === "text_transform") return "Transformed Data ➔";
-    if (isExternalStepType(this.stepType)) return this.category === "source" ? "Data Output ➔" : "Response ➔";
-    return "Output ➔";
+    if (this.stepType === "loop") return "For Each Item →";
+    if (this.stepType === "join") return this.isFork ? `Fork Merged ×${this.forkCount} →` : "Merged Output →";
+    if (this.stepType === "timer") return this.isFork ? `Fork After Delay ×${this.forkCount} →` : "After Delay →";
+    if (this.isFork) return `Fork ×${this.forkCount} →`;
+    if (this.stepType === "transform" || this.stepType === "text_transform") return "Transformed Data →";
+    if (isExternalStepType(this.stepType)) return this.category === "source" ? "Data Output →" : "Response →";
+    return "Output →";
   }
 
   setupSocketsByCategory() {
@@ -410,7 +422,9 @@ function createWorkflowStepNodeCard(opts: {
                 #{stepNumber()}
               </span>
             </Show>
-            <span class="text-sm leading-none shrink-0">{theme().icon}</span>
+            <span class="shrink-0 flex items-center" style={{ color: theme().badgeText }}>
+              <StepTypeIcon type={props.data.stepType} size={14} />
+            </span>
             <span
               class="px-1.5 py-0.5 rounded text-[9px] font-extrabold tracking-wider uppercase shrink-0"
               style={{ background: theme().badgeBg, color: theme().badgeText }}
@@ -421,18 +435,20 @@ function createWorkflowStepNodeCard(opts: {
           <div class="flex items-center gap-1 shrink-0">
             <Show when={props.data.isFork}>
               <span
-                class="px-1.5 py-0.5 rounded text-[9px] font-extrabold uppercase tracking-wider bg-emerald-500/20 text-emerald-200 border border-emerald-400/45"
+                class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9px] font-extrabold uppercase tracking-wider bg-emerald-500/20 text-emerald-200 border border-emerald-400/45"
                 title={`Splits into ${props.data.forkCount} parallel branches`}
               >
-                ⑂ ×{props.data.forkCount}
+                <GitFork size={9} class="shrink-0" aria-hidden="true" />
+                <span>×{props.data.forkCount}</span>
               </span>
             </Show>
             <Show when={props.data.isJoin && props.data.joinCount >= 2}>
               <span
-                class="px-1.5 py-0.5 rounded text-[9px] font-extrabold uppercase tracking-wider bg-teal-500/20 text-teal-200 border border-teal-400/45"
+                class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9px] font-extrabold uppercase tracking-wider bg-teal-500/20 text-teal-200 border border-teal-400/45"
                 title={`Joins ${props.data.joinCount} incoming branches`}
               >
-                ⑃ ×{props.data.joinCount}
+                <GitMerge size={9} class="shrink-0" aria-hidden="true" />
+                <span>×{props.data.joinCount}</span>
               </span>
             </Show>
             <Show when={props.data.step?.skipFailure || props.data.step?.joinSkipFailure}>
@@ -444,13 +460,14 @@ function createWorkflowStepNodeCard(opts: {
               </span>
             </Show>
             <Show when={isDryRun()}>
-              <span class="px-1.5 py-0.5 rounded text-[9px] font-extrabold uppercase tracking-wider bg-amber-500/25 text-amber-200 border border-amber-400/50">
-                🧪 DRY
+              <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-extrabold uppercase tracking-wider bg-amber-500/25 text-amber-200 border border-amber-400/50">
+                <FlaskConical size={9} class="shrink-0" aria-hidden="true" />
+                <span>DRY</span>
               </span>
             </Show>
             <Show when={!isDryRun() && props.data.lastRunStatus}>
               <span
-                class={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
+                class={`inline-flex items-center justify-center px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
                   props.data.lastRunStatus === "dry_run"
                     ? "bg-amber-500/20 text-amber-200"
                     : props.data.lastRunStatus === "success"
@@ -467,13 +484,26 @@ function createWorkflowStepNodeCard(opts: {
                       : props.data.lastRunStatus
                 }
               >
-                {props.data.lastRunStatus === "dry_run"
-                  ? "🧪"
-                  : props.data.lastRunStatus === "success"
-                    ? "✓"
-                    : props.data.lastRunStatus === "waiting_approval"
-                      ? "⏳"
-                      : "✗"}
+                <Show
+                  when={props.data.lastRunStatus === "dry_run"}
+                  fallback={
+                    <Show
+                      when={props.data.lastRunStatus === "success"}
+                      fallback={
+                        <Show
+                          when={props.data.lastRunStatus === "waiting_approval"}
+                          fallback={<X size={10} class="shrink-0" aria-hidden="true" />}
+                        >
+                          <Hourglass size={10} class="shrink-0" aria-hidden="true" />
+                        </Show>
+                      }
+                    >
+                      <Check size={10} class="shrink-0" aria-hidden="true" />
+                    </Show>
+                  }
+                >
+                  <FlaskConical size={10} class="shrink-0" aria-hidden="true" />
+                </Show>
               </span>
             </Show>
             <Show
@@ -494,13 +524,13 @@ function createWorkflowStepNodeCard(opts: {
         {/* Inside-Loop Ribbon */}
         <Show when={props.data.insideLoopId}>
           <div class="px-3 py-1 bg-amber-500/15 border-b border-amber-500/30 flex items-center gap-1.5 text-[10px] font-semibold text-amber-200">
-            <span>🔁</span>
+            <Repeat size={11} class="shrink-0" aria-hidden="true" />
             <span class="truncate">Runs inside Loop ({props.data.insideLoopId})</span>
           </div>
         </Show>
         <Show when={!props.data.insideLoopId && props.data.runAfterLoopId}>
           <div class="px-3 py-1 bg-emerald-500/12 border-b border-emerald-500/25 flex items-center gap-1.5 text-[10px] font-semibold text-emerald-200">
-            <span>⏭</span>
+            <SkipForward size={11} class="shrink-0" aria-hidden="true" />
             <span class="truncate">Runs once after Loop ({props.data.runAfterLoopId})</span>
           </div>
         </Show>
@@ -533,7 +563,10 @@ function createWorkflowStepNodeCard(opts: {
           <Show when={isLoop()}>
             <div class="rounded-lg border border-dashed border-amber-500/45 bg-amber-950/25 px-2 py-1.5 space-y-1">
               <div class="text-[9px] font-bold uppercase tracking-wider text-amber-300 flex items-center justify-between">
-                <span>🔁 Loop Body Steps</span>
+                <span class="inline-flex items-center gap-1">
+                  <Repeat size={10} class="shrink-0" aria-hidden="true" />
+                  <span>Loop Body Steps</span>
+                </span>
                 <span>{props.data.loopBodyTargets.length}</span>
               </div>
               <Show
@@ -555,10 +588,10 @@ function createWorkflowStepNodeCard(opts: {
                           color: "#f8fafc",
                         }}
                       >
-                        <span>{bt.icon}</span>
+                        <StepTypeIcon type={bt.stepType} size={10} />
                         <span class="truncate max-w-[140px]">{bt.label}</span>
                         <Show when={bt.dryRun}>
-                          <span class="text-amber-300">🧪</span>
+                          <FlaskConical size={10} class="shrink-0 text-amber-300" aria-hidden="true" />
                         </Show>
                       </span>
                     )}
@@ -640,10 +673,10 @@ function createWorkflowStepNodeCard(opts: {
                   title={`Connected to ${tgt.id}`}
                 >
                   <span class="inline-block w-1.5 h-1.5 rounded-full shrink-0" style={{ background: tgt.color }} />
-                  <span>{tgt.icon}</span>
+                  <StepTypeIcon type={tgt.stepType} size={10} />
                   <span class="truncate max-w-[120px]">{tgt.label}</span>
                   <Show when={tgt.dryRun}>
-                    <span class="text-amber-300">🧪</span>
+                    <FlaskConical size={10} class="shrink-0 text-amber-300" aria-hidden="true" />
                   </Show>
                 </span>
               )}
@@ -830,26 +863,26 @@ export function getStepDisplayInfo(type: string, category?: StepCategory) {
   const cat = category || getStepCategory(type);
   switch (type) {
     case "table":
-      return { category: "target" as StepCategory, label: "Table Target", icon: "📊", color: "emerald", border: "border-emerald-500", text: "text-emerald-400", bg: "bg-emerald-500/10" };
+      return { category: "target" as StepCategory, label: "Table Target", icon: "table", color: "emerald", border: "border-emerald-500", text: "text-emerald-400", bg: "bg-emerald-500/10" };
     case "chart":
-      return { category: "target" as StepCategory, label: "Chart Target", icon: "📈", color: "pink", border: "border-pink-500", text: "text-pink-400", bg: "bg-pink-500/10" };
+      return { category: "target" as StepCategory, label: "Chart Target", icon: "chart", color: "pink", border: "border-pink-500", text: "text-pink-400", bg: "bg-pink-500/10" };
     case "infographic":
-      return { category: "target" as StepCategory, label: "Infographic Target", icon: "🦋", color: "rose", border: "border-rose-500", text: "text-rose-400", bg: "bg-rose-500/10" };
+      return { category: "target" as StepCategory, label: "Infographic Target", icon: "infographic", color: "rose", border: "border-rose-500", text: "text-rose-400", bg: "bg-rose-500/10" };
     case "transform":
-      return { category: "transform" as StepCategory, label: "Data Transformer", icon: "🔀", color: "purple", border: "border-purple-500", text: "text-purple-400", bg: "bg-purple-500/10" };
+      return { category: "transform" as StepCategory, label: "Data Transformer", icon: "transform", color: "purple", border: "border-purple-500", text: "text-purple-400", bg: "bg-purple-500/10" };
     case "loop":
-      return { category: "transform" as StepCategory, label: "Loop (For Each)", icon: "🔁", color: "amber", border: "border-amber-500", text: "text-amber-400", bg: "bg-amber-500/10" };
+      return { category: "transform" as StepCategory, label: "Loop (For Each)", icon: "loop", color: "amber", border: "border-amber-500", text: "text-amber-400", bg: "bg-amber-500/10" };
     case "join":
-      return { category: "transform" as StepCategory, label: "Join / Merge", icon: "⑃", color: "emerald", border: "border-emerald-500", text: "text-emerald-400", bg: "bg-emerald-500/10" };
+      return { category: "transform" as StepCategory, label: "Join / Merge", icon: "join", color: "emerald", border: "border-emerald-500", text: "text-emerald-400", bg: "bg-emerald-500/10" };
     case "timer":
-      return { category: "transform" as StepCategory, label: "Timer / Delay", icon: "⏱️", color: "sky", border: "border-sky-500", text: "text-sky-400", bg: "bg-sky-500/10" };
+      return { category: "transform" as StepCategory, label: "Timer / Delay", icon: "timer", color: "sky", border: "border-sky-500", text: "text-sky-400", bg: "bg-sky-500/10" };
     case "text_transform":
-      return { category: "transform" as StepCategory, label: "Text / Regex Pipeline", icon: "🧪", color: "purple", border: "border-purple-500", text: "text-purple-400", bg: "bg-purple-500/10" };
+      return { category: "transform" as StepCategory, label: "Text / Regex Pipeline", icon: "text_transform", color: "purple", border: "border-purple-500", text: "text-purple-400", bg: "bg-purple-500/10" };
     case "rest":
       return {
         category: cat,
         label: cat === "transform" ? "REST Call (Transform)" : "HTTP / REST Source",
-        icon: "🌐",
+        icon: "rest",
         color: cat === "transform" ? "purple" : "cyan",
         border: cat === "transform" ? "border-purple-500" : "border-cyan-500",
         text: cat === "transform" ? "text-purple-400" : "text-cyan-400",
@@ -859,7 +892,7 @@ export function getStepDisplayInfo(type: string, category?: StepCategory) {
       return {
         category: cat,
         label: cat === "transform" ? "DB Mutation / Query (Transform)" : "Database Source",
-        icon: "🗄️",
+        icon: "database",
         color: cat === "transform" ? "purple" : "amber",
         border: cat === "transform" ? "border-purple-500" : "border-amber-500",
         text: cat === "transform" ? "text-purple-400" : "text-amber-400",
@@ -869,7 +902,7 @@ export function getStepDisplayInfo(type: string, category?: StepCategory) {
       return {
         category: cat,
         label: cat === "transform" ? "S3 File Selector (Transform)" : "S3 Storage Files",
-        icon: "🪣",
+        icon: "s3",
         color: cat === "transform" ? "purple" : "amber",
         border: cat === "transform" ? "border-purple-500" : "border-amber-500",
         text: cat === "transform" ? "text-purple-400" : "text-amber-400",
@@ -879,7 +912,7 @@ export function getStepDisplayInfo(type: string, category?: StepCategory) {
       return {
         category: cat,
         label: cat === "transform" ? "Authorization Gate (PDP)" : "Authorization Check (PDP)",
-        icon: "🛡️",
+        icon: "authz",
         color: cat === "transform" ? "purple" : "emerald",
         border: cat === "transform" ? "border-purple-500" : "border-emerald-500",
         text: cat === "transform" ? "text-purple-400" : "text-emerald-400",
@@ -889,7 +922,7 @@ export function getStepDisplayInfo(type: string, category?: StepCategory) {
       return {
         category: "transform" as StepCategory,
         label: "Approval Gate",
-        icon: "✅",
+        icon: "approval",
         color: "amber",
         border: "border-amber-500",
         text: "text-amber-400",
@@ -901,7 +934,7 @@ export function getStepDisplayInfo(type: string, category?: StepCategory) {
       return {
         category: cat,
         label: cat === "transform" ? "Stream Processor (Transform)" : "Realtime Stream Source",
-        icon: "📡",
+        icon: "stream",
         color: "violet",
         border: "border-violet-500",
         text: "text-violet-400",
@@ -911,7 +944,7 @@ export function getStepDisplayInfo(type: string, category?: StepCategory) {
       return {
         category: cat,
         label: cat === "transform" ? "gRPC Service Call (Transform)" : "gRPC Source",
-        icon: "⚡",
+        icon: "grpc",
         color: cat === "transform" ? "purple" : "blue",
         border: cat === "transform" ? "border-purple-500" : "border-blue-500",
         text: cat === "transform" ? "text-purple-400" : "text-blue-400",
@@ -1900,7 +1933,8 @@ export default function ReteWorkflowEditor(props: ReteWorkflowEditorProps) {
                 {/* 1. SOURCES */}
                 <div class="p-1">
                   <div class="px-3 py-1.5 text-[10px] font-bold text-blue-400 uppercase tracking-wider flex items-center gap-1.5">
-                    <span>📥 1. SOURCES</span>
+                    <Download size={11} class="shrink-0" aria-hidden="true" />
+                    <span>1. SOURCES</span>
                     <span class="text-[9px] text-[#5b5b6e] font-normal">(Start Flow)</span>
                   </div>
                   <button
@@ -1908,133 +1942,135 @@ export default function ReteWorkflowEditor(props: ReteWorkflowEditorProps) {
                     onClick={() => handleAddNode("grpc", "source")}
                     class="w-full text-left px-3 py-1.5 hover:bg-[#222234] text-xs text-blue-300 rounded-lg flex items-center gap-2"
                   >
-                    <span>⚡</span> <span>gRPC Request</span>
+                    <StepTypeIcon type="grpc" size={13} /> <span>gRPC Request</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => handleAddNode("rest", "source")}
                     class="w-full text-left px-3 py-1.5 hover:bg-[#222234] text-xs text-cyan-300 rounded-lg flex items-center gap-2"
                   >
-                    <span>🌐</span> <span>HTTP / REST API</span>
+                    <StepTypeIcon type="rest" size={13} /> <span>HTTP / REST API</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => handleAddNode("database", "source")}
                     class="w-full text-left px-3 py-1.5 hover:bg-[#222234] text-xs text-amber-300 rounded-lg flex items-center gap-2"
                   >
-                    <span>🗄️</span> <span>Database / SurrealQL</span>
+                    <StepTypeIcon type="database" size={13} /> <span>Database / SurrealQL</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => handleAddNode("s3", "source")}
                     class="w-full text-left px-3 py-1.5 hover:bg-[#222234] text-xs text-amber-300 rounded-lg flex items-center gap-2"
                   >
-                    <span>🪣</span> <span>S3 Storage (Filenames / URIs)</span>
+                    <StepTypeIcon type="s3" size={13} /> <span>S3 Storage (Filenames / URIs)</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => handleAddNode("oauth_token", "source")}
                     class="w-full text-left px-3 py-1.5 hover:bg-[#222234] text-xs text-rose-300 rounded-lg flex items-center gap-2"
                   >
-                    <span>🔐</span> <span>Authentication (Login / OAuth)</span>
+                    <StepTypeIcon type="oauth_token" size={13} /> <span>Authentication (Login / OAuth)</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => handleAddNode("authz", "source")}
                     class="w-full text-left px-3 py-1.5 hover:bg-[#222234] text-xs text-emerald-300 rounded-lg flex items-center gap-2"
                   >
-                    <span>🛡️</span> <span>Authorization (AuthZEN / Cerbos)</span>
+                    <StepTypeIcon type="authz" size={13} /> <span>Authorization (AuthZEN / Cerbos)</span>
                   </button>
                 </div>
 
                 {/* 2. TRANSFORMS & SERVICE CALLS */}
                 <div class="p-1">
                   <div class="px-3 py-1.5 text-[10px] font-bold text-purple-400 uppercase tracking-wider flex items-center gap-1.5">
-                    <span>🔀 2. TRANSFORMS &amp; SERVICES</span>
+                    <Shuffle size={11} class="shrink-0" aria-hidden="true" />
+                    <span>2. TRANSFORMS &amp; SERVICES</span>
                   </div>
                   <button
                     type="button"
                     onClick={() => handleAddNode("approval", "transform")}
                     class="w-full text-left px-3 py-1.5 hover:bg-[#222234] text-xs text-amber-300 rounded-lg flex items-center gap-2"
                   >
-                    <span>✅</span> <span>Approval Gate (Wait for Group)</span>
+                    <StepTypeIcon type="approval" size={13} /> <span>Approval Gate (Wait for Group)</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => handleAddNode("transform", "transform")}
                     class="w-full text-left px-3 py-1.5 hover:bg-[#222234] text-xs text-purple-300 rounded-lg flex items-center gap-2"
                   >
-                    <span>🔀</span> <span>Data Transformer (Filter / Map)</span>
+                    <StepTypeIcon type="transform" size={13} /> <span>Data Transformer (Filter / Map)</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => handleAddNode("loop", "transform")}
                     class="w-full text-left px-3 py-1.5 hover:bg-[#222234] text-xs text-amber-300 rounded-lg flex items-center gap-2"
                   >
-                    <span>🔁</span> <span>Loop (For Each Item)</span>
+                    <StepTypeIcon type="loop" size={13} /> <span>Loop (For Each Item)</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => handleAddNode("join", "transform")}
                     class="w-full text-left px-3 py-1.5 hover:bg-[#222234] text-xs text-emerald-300 rounded-lg flex items-center gap-2"
                   >
-                    <span>⑃</span> <span>Join / Merge Parallel Branches</span>
+                    <StepTypeIcon type="join" size={13} /> <span>Join / Merge Parallel Branches</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => handleAddNode("timer", "transform")}
                     class="w-full text-left px-3 py-1.5 hover:bg-[#222234] text-xs text-sky-300 rounded-lg flex items-center gap-2"
                   >
-                    <span>⏱️</span> <span>Timer / Delay</span>
+                    <StepTypeIcon type="timer" size={13} /> <span>Timer / Delay</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => handleAddNode("text_transform", "transform")}
                     class="w-full text-left px-3 py-1.5 hover:bg-[#222234] text-xs text-fuchsia-300 rounded-lg flex items-center gap-2"
                   >
-                    <span>🧪</span> <span>Text / Regex Pipeline (sed / grep / PEM)</span>
+                    <StepTypeIcon type="text_transform" size={13} /> <span>Text / Regex Pipeline (sed / grep / PEM)</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => handleAddNode("grpc", "transform")}
                     class="w-full text-left px-3 py-1.5 hover:bg-[#222234] text-xs text-blue-300 rounded-lg flex items-center gap-2"
                   >
-                    <span>⚡</span> <span>gRPC Service Call (Transform)</span>
+                    <StepTypeIcon type="grpc" size={13} /> <span>gRPC Service Call (Transform)</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => handleAddNode("rest", "transform")}
                     class="w-full text-left px-3 py-1.5 hover:bg-[#222234] text-xs text-cyan-300 rounded-lg flex items-center gap-2"
                   >
-                    <span>🌐</span> <span>HTTP / REST Call (Transform)</span>
+                    <StepTypeIcon type="rest" size={13} /> <span>HTTP / REST Call (Transform)</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => handleAddNode("database", "transform")}
                     class="w-full text-left px-3 py-1.5 hover:bg-[#222234] text-xs text-amber-300 rounded-lg flex items-center gap-2"
                   >
-                    <span>🗄️</span> <span>Database Mutation / Query</span>
+                    <StepTypeIcon type="database" size={13} /> <span>Database Mutation / Query</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => handleAddNode("s3", "transform")}
                     class="w-full text-left px-3 py-1.5 hover:bg-[#222234] text-xs text-amber-300 rounded-lg flex items-center gap-2"
                   >
-                    <span>🪣</span> <span>S3 File Selector (Transform)</span>
+                    <StepTypeIcon type="s3" size={13} /> <span>S3 File Selector (Transform)</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => handleAddNode("authz", "transform")}
                     class="w-full text-left px-3 py-1.5 hover:bg-[#222234] text-xs text-emerald-300 rounded-lg flex items-center gap-2"
                   >
-                    <span>🛡️</span> <span>Authorization Gate (AuthZEN / Cerbos)</span>
+                    <StepTypeIcon type="authz" size={13} /> <span>Authorization Gate (AuthZEN / Cerbos)</span>
                   </button>
                 </div>
 
                 {/* 3. TARGETS */}
                 <div class="p-1">
                   <div class="px-3 py-1.5 text-[10px] font-bold text-emerald-400 uppercase tracking-wider flex items-center gap-1.5">
-                    <span>🎯 3. TARGETS</span>
+                    <Target size={11} class="shrink-0" aria-hidden="true" />
+                    <span>3. TARGETS</span>
                     <span class="text-[9px] text-[#5b5b6e] font-normal">(Terminal Sinks)</span>
                   </div>
                   <button
@@ -2042,21 +2078,21 @@ export default function ReteWorkflowEditor(props: ReteWorkflowEditorProps) {
                     onClick={() => handleAddNode("table", "target")}
                     class="w-full text-left px-3 py-1.5 hover:bg-[#222234] text-xs text-emerald-300 rounded-lg flex items-center gap-2"
                   >
-                    <span>📊</span> <span>Data Table</span>
+                    <StepTypeIcon type="table" size={13} /> <span>Data Table</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => handleAddNode("chart", "target")}
                     class="w-full text-left px-3 py-1.5 hover:bg-[#222234] text-xs text-pink-300 rounded-lg flex items-center gap-2"
                   >
-                    <span>📈</span> <span>Chart Visualizer</span>
+                    <StepTypeIcon type="chart" size={13} /> <span>Chart Visualizer</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => handleAddNode("infographic", "target")}
                     class="w-full text-left px-3 py-1.5 hover:bg-[#222234] text-xs text-rose-300 rounded-lg flex items-center gap-2"
                   >
-                    <span>🦋</span> <span>AntV Infographic Diagram</span>
+                    <StepTypeIcon type="infographic" size={13} /> <span>AntV Infographic Diagram</span>
                   </button>
                 </div>
               </div>

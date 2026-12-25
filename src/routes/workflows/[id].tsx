@@ -35,31 +35,45 @@ import {
   ArrowDown,
   ArrowLeft,
   ArrowUp,
+  ArrowUpRight,
   Braces,
   Check,
+  CheckCircle2,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   Copy,
+  Database,
+  Download,
   FlaskConical,
   GitFork,
   GitMerge,
+  Globe,
+  HardDrive,
   Inbox,
   Info,
   Key,
+  KeyRound,
   Layers,
   Loader2,
+  Lock,
   MoreHorizontal,
   Play,
   Plus,
   Radio,
+  RefreshCw,
   Repeat,
   RotateCcw,
   Settings,
+  Shuffle,
   SlidersHorizontal,
+  Terminal,
   Trash2,
   Type,
+  Unlock,
+  User,
   Webhook,
+  Workflow,
   X,
   Zap,
 } from "lucide-solid";
@@ -134,7 +148,7 @@ function SourceStepSelect(props: { steps: any[]; currentIndex: number; value: st
       <For each={sourceSteps()}>
         {(s) => (
           <option value={stepResponseTemplate(s)}>
-            {s.type === "rest" ? "🌐" : s.type === "database" ? "🛢️" : s.type === "s3" ? "🪣" : "⚡"} {s.id}{s.type === "rest" ? ` (${s.restUrl || "REST"})` : s.type === "s3" ? ` (s3://${s.s3Bucket || "bucket"})` : (s.methodName ? ` (${s.methodName})` : "")}
+            {s.id}{s.type === "rest" ? ` (${s.restUrl || "REST"})` : s.type === "s3" ? ` (s3://${s.s3Bucket || "bucket"})` : (s.methodName ? ` (${s.methodName})` : "")}
           </option>
         )}
       </For>
@@ -2421,7 +2435,9 @@ export default function WorkflowBuilder() {
               fallback={
                 <div class="flex-1 flex flex-col items-center justify-center p-8 text-center">
                   <div class="max-w-md space-y-4">
-                    <div class="text-3xl">🕸️</div>
+                    <div class="flex justify-center text-zinc-500">
+                      <Workflow size={32} class="shrink-0" aria-hidden="true" />
+                    </div>
                     <h3 class="text-base font-bold text-white">
                       {steps.length === 0 ? "Start building your workflow" : "Select a step node"}
                     </h3>
@@ -2432,20 +2448,25 @@ export default function WorkflowBuilder() {
                     </p>
                     <Show when={steps.length === 0}>
                       <div class="flex flex-wrap items-center justify-center gap-2 pt-2">
-                        <button type="button" onClick={() => addStep("grpc", "source")} class="px-3 py-2 rounded-lg text-xs font-semibold bg-blue-500/15 hover:bg-blue-500/25 border border-blue-500/35 text-blue-200 transition-colors">
-                          ⚡ gRPC Source
+                        <button type="button" onClick={() => addStep("grpc", "source")} class="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-blue-500/15 hover:bg-blue-500/25 border border-blue-500/35 text-blue-200 transition-colors">
+                          <Zap size={13} class="shrink-0" aria-hidden="true" />
+                          <span>gRPC Source</span>
                         </button>
-                        <button type="button" onClick={() => addStep("rest", "source")} class="px-3 py-2 rounded-lg text-xs font-semibold bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/35 text-cyan-200 transition-colors">
-                          🌐 HTTP / REST
+                        <button type="button" onClick={() => addStep("rest", "source")} class="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/35 text-cyan-200 transition-colors">
+                          <Globe size={13} class="shrink-0" aria-hidden="true" />
+                          <span>HTTP / REST</span>
                         </button>
-                        <button type="button" onClick={() => addStep("database", "source")} class="px-3 py-2 rounded-lg text-xs font-semibold bg-teal-500/15 hover:bg-teal-500/25 border border-teal-500/35 text-teal-200 transition-colors">
-                          🗄️ SurrealDB
+                        <button type="button" onClick={() => addStep("database", "source")} class="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-teal-500/15 hover:bg-teal-500/25 border border-teal-500/35 text-teal-200 transition-colors">
+                          <Database size={13} class="shrink-0" aria-hidden="true" />
+                          <span>SurrealDB</span>
                         </button>
-                        <button type="button" onClick={() => addStep("s3", "source")} class="px-3 py-2 rounded-lg text-xs font-semibold bg-orange-500/15 hover:bg-orange-500/25 border border-orange-500/35 text-orange-200 transition-colors">
-                          🪣 S3 Files
+                        <button type="button" onClick={() => addStep("s3", "source")} class="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-orange-500/15 hover:bg-orange-500/25 border border-orange-500/35 text-orange-200 transition-colors">
+                          <HardDrive size={13} class="shrink-0" aria-hidden="true" />
+                          <span>S3 Files</span>
                         </button>
-                        <button type="button" onClick={() => addStep("oauth_token", "source")} class="px-3 py-2 rounded-lg text-xs font-semibold bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-rose-200 transition-colors">
-                          🔐 Auth
+                        <button type="button" onClick={() => addStep("oauth_token", "source")} class="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-rose-200 transition-colors">
+                          <KeyRound size={13} class="shrink-0" aria-hidden="true" />
+                          <span>Auth</span>
                         </button>
                       </div>
                     </Show>
@@ -2491,16 +2512,16 @@ export default function WorkflowBuilder() {
                   if (target.serviceName || target.methodName) {
                     const svc = String(target.serviceName || "").split(".").pop();
                     const rpc = [svc, target.methodName].filter(Boolean).join(".");
-                    return `⚡ ${rpc || "gRPC"}${target.serverAddress ? ` @ ${target.serverAddress}` : ""}`;
+                    return `${rpc || "gRPC"}${target.serverAddress ? ` @ ${target.serverAddress}` : ""}`;
                   }
                   if (target.url && target.method) {
-                    return `🌐 ${target.method} ${target.url}`;
+                    return `${target.method} ${target.url}`;
                   }
                   if (target.protocol === "surrealdb" || target.protocol === "surreal_live") {
-                    return `🗄️ ${target.namespace || "ns"}/${target.database || "db"}${target.url ? ` @ ${target.url}` : ""}`;
+                    return `${target.namespace || "ns"}/${target.database || "db"}${target.url ? ` @ ${target.url}` : ""}`;
                   }
                   if (target.protocol === "s3") {
-                    return `🪣 ${target.bucket || "(bucket)"}${target.prefix ? `/${target.prefix}` : ""}`;
+                    return `s3://${target.bucket || "(bucket)"}${target.prefix ? `/${target.prefix}` : ""}`;
                   }
                   return String(target.protocol || "");
                 });
@@ -2607,9 +2628,9 @@ export default function WorkflowBuilder() {
                       stepCat() === "transform" ? "bg-purple-500/10 text-purple-300 border-purple-500/30" :
                       "bg-blue-500/10 text-blue-300 border-blue-500/30";
                     const badgeText = () =>
-                      stepCat() === "target" ? "🎯 TARGET (Terminal Sink)" :
-                      stepCat() === "transform" ? "🔀 TRANSFORM (Data Processing)" :
-                      "📥 SOURCE (Data Producer)";
+                      stepCat() === "target" ? "TARGET (Terminal Sink)" :
+                      stepCat() === "transform" ? "TRANSFORM (Data Processing)" :
+                      "SOURCE (Data Producer)";
 
                     return (
                   <div
@@ -3239,8 +3260,9 @@ export default function WorkflowBuilder() {
                                   fallback={
                                     <div class="rounded-xl border border-amber-500/20 bg-amber-500/5 p-3 text-xs text-amber-300 flex items-center justify-between">
                                       <span>No saved gRPC connections found in <code>/connections</code>.</span>
-                                      <a href="/connections" target="_blank" class="px-3 py-1 bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 rounded-lg font-medium transition-colors">
-                                        + Create Connection ↗
+                                      <a href="/connections" target="_blank" class="inline-flex items-center gap-1 px-3 py-1 bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 rounded-lg font-medium transition-colors">
+                                        <span>+ Create Connection</span>
+                                        <ArrowUpRight size={11} class="shrink-0" aria-hidden="true" />
                                       </a>
                                     </div>
                                   }
@@ -3253,7 +3275,7 @@ export default function WorkflowBuilder() {
                                     <option value="" disabled={Boolean(step.connectionId)}>Choose a saved connection...</option>
                                     <For each={(connections() || []).filter((c: any) => c.type === "grpc")}>
                                       {(conn: any) => (
-                                        <option value={conn.id}>⚡ {conn.name}{conn.serverAddress ? ` (${conn.serverAddress})` : ""}</option>
+                                        <option value={conn.id}>{conn.name}{conn.serverAddress ? ` (${conn.serverAddress})` : ""}</option>
                                       )}
                                     </For>
                                   </select>
@@ -3267,7 +3289,9 @@ export default function WorkflowBuilder() {
                                     <Show when={conn()}>
                                       <div class="p-3 rounded-xl bg-gradient-to-r from-blue-500/10 to-indigo-500/5 border border-blue-500/30 text-xs flex items-center justify-between">
                                         <div class="flex items-center gap-3">
-                                          <span class="flex h-7 w-7 items-center justify-center rounded-lg bg-blue-500/20 text-blue-400 text-sm">⚡</span>
+                                          <span class="flex h-7 w-7 items-center justify-center rounded-lg bg-blue-500/20 text-blue-400">
+                                            <Zap size={14} class="shrink-0" aria-hidden="true" />
+                                          </span>
                                           <div>
                                             <div class="font-semibold text-white">{(conn() as any).name}</div>
                                             <div class="text-[11px] font-mono text-zinc-400">
@@ -3278,8 +3302,9 @@ export default function WorkflowBuilder() {
                                             </div>
                                           </div>
                                         </div>
-                                        <a href="/connections" target="_blank" class="text-[11px] text-blue-400 hover:text-blue-300 font-medium underline">
-                                          Manage ↗
+                                        <a href="/connections" target="_blank" class="inline-flex items-center gap-1 text-[11px] text-blue-400 hover:text-blue-300 font-medium underline">
+                                          <span>Manage</span>
+                                          <ArrowUpRight size={11} class="shrink-0" aria-hidden="true" />
                                         </a>
                                       </div>
                                     </Show>
@@ -3294,11 +3319,12 @@ export default function WorkflowBuilder() {
                               >
                                 <summary class="cursor-pointer font-medium text-zinc-400 hover:text-white flex items-center justify-between list-none select-none">
                                   <span class="flex items-center gap-1.5">
-                                    <span class="text-[11px] group-open:rotate-90 transition-transform">▶</span>
+                                    <ChevronRight size={13} class="shrink-0 group-open:rotate-90 transition-transform" aria-hidden="true" />
                                     <span>Advanced Connection Overrides (Optional)</span>
                                     <Show when={Boolean(step.serverAddress || step.caId || step.timeoutMs)}>
-                                      <span class="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-500/30 text-[11px] text-amber-300 font-semibold">
-                                        ⚠️ Overrides Active
+                                      <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-500/30 text-[11px] text-amber-300 font-semibold">
+                                        <AlertTriangle size={11} class="shrink-0" aria-hidden="true" />
+                                        <span>Overrides Active</span>
                                       </span>
                                     </Show>
                                   </span>
@@ -3536,8 +3562,9 @@ export default function WorkflowBuilder() {
                                   fallback={
                                     <div class="rounded-xl border border-amber-500/20 bg-amber-500/5 p-3 text-xs text-amber-300 flex items-center justify-between">
                                       <span>No saved HTTP connections found in <code>/connections</code>.</span>
-                                      <a href="/connections" target="_blank" class="px-3 py-1 bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 rounded-lg font-medium transition-colors">
-                                        + Create Connection ↗
+                                      <a href="/connections" target="_blank" class="inline-flex items-center gap-1 px-3 py-1 bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 rounded-lg font-medium transition-colors">
+                                        <span>+ Create Connection</span>
+                                        <ArrowUpRight size={11} class="shrink-0" aria-hidden="true" />
                                       </a>
                                     </div>
                                   }
@@ -3550,7 +3577,7 @@ export default function WorkflowBuilder() {
                                     <option value="" disabled={Boolean(step.connectionId)}>Choose a saved connection...</option>
                                     <For each={(connections() || []).filter((c: any) => c.type === "http")}>
                                       {(conn: any) => (
-                                        <option value={conn.id}>🌐 {conn.name}{conn.url ? ` (${conn.url})` : ""}</option>
+                                        <option value={conn.id}>{conn.name}{conn.url ? ` (${conn.url})` : ""}</option>
                                       )}
                                     </For>
                                   </select>
@@ -3564,23 +3591,28 @@ export default function WorkflowBuilder() {
                                       <Show when={conn()}>
                                         <div class="p-3 rounded-xl bg-gradient-to-r from-blue-500/10 to-cyan-500/5 border border-blue-500/30 text-xs flex items-center justify-between">
                                           <div class="flex items-center gap-3">
-                                            <span class="flex h-7 w-7 items-center justify-center rounded-lg bg-blue-500/20 text-blue-400 text-sm">🌐</span>
+                                            <span class="flex h-7 w-7 items-center justify-center rounded-lg bg-blue-500/20 text-blue-400">
+                                              <Globe size={14} class="shrink-0" aria-hidden="true" />
+                                            </span>
                                             <div>
                                               <div class="font-semibold text-white flex items-center gap-2">
                                                 <span>{(conn() as any).name}</span>
                                                 <Show when={(conn() as any).credentialSecurity === "openbao"}>
-                                                  <span class="rounded border border-emerald-500/40 bg-emerald-500/15 px-1.5 py-0.5 text-[11px] font-bold text-emerald-300">
-                                                    🔒 OpenBao Safe
+                                                  <span class="inline-flex items-center gap-1 rounded border border-emerald-500/40 bg-emerald-500/15 px-1.5 py-0.5 text-[11px] font-bold text-emerald-300">
+                                                    <Lock size={10} class="shrink-0" aria-hidden="true" />
+                                                    <span>OpenBao Safe</span>
                                                   </span>
                                                 </Show>
                                                 <Show when={(conn() as any).credentialSecurity === "encrypted"}>
-                                                  <span class="rounded border border-cyan-500/40 bg-cyan-500/15 px-1.5 py-0.5 text-[11px] font-bold text-cyan-300">
-                                                    🔐 DB Encrypted ({(conn() as any).key_version || "v1"})
+                                                  <span class="inline-flex items-center gap-1 rounded border border-cyan-500/40 bg-cyan-500/15 px-1.5 py-0.5 text-[11px] font-bold text-cyan-300">
+                                                    <KeyRound size={10} class="shrink-0" aria-hidden="true" />
+                                                    <span>DB Encrypted ({(conn() as any).key_version || "v1"})</span>
                                                   </span>
                                                 </Show>
                                                 <Show when={(conn() as any).credentialSecurity === "cleartext" || (conn() as any).credentialSecurity === "mixed"}>
-                                                  <span class="rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-bold text-amber-300">
-                                                    ⚠️ DB Cleartext
+                                                  <span class="inline-flex items-center gap-1 rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-bold text-amber-300">
+                                                    <AlertTriangle size={10} class="shrink-0" aria-hidden="true" />
+                                                    <span>DB Cleartext</span>
                                                   </span>
                                                 </Show>
                                               </div>
@@ -3592,8 +3624,9 @@ export default function WorkflowBuilder() {
                                               </div>
                                             </div>
                                           </div>
-                                          <a href="/connections" target="_blank" class="text-[11px] text-blue-400 hover:text-blue-300 font-medium underline">
-                                            Manage ↗
+                                          <a href="/connections" target="_blank" class="inline-flex items-center gap-1 text-[11px] text-blue-400 hover:text-blue-300 font-medium underline">
+                                            <span>Manage</span>
+                                            <ArrowUpRight size={11} class="shrink-0" aria-hidden="true" />
                                           </a>
                                         </div>
                                       </Show>
@@ -3648,11 +3681,12 @@ export default function WorkflowBuilder() {
                               >
                                 <summary class="cursor-pointer font-medium text-zinc-400 hover:text-white flex items-center justify-between list-none select-none">
                                   <span class="flex items-center gap-1.5">
-                                    <span class="text-[11px] group-open:rotate-90 transition-transform">▶</span>
+                                    <ChevronRight size={13} class="shrink-0 group-open:rotate-90 transition-transform" aria-hidden="true" />
                                     <span>Advanced Connection Overrides (Optional)</span>
                                     <Show when={Boolean(step.caId || step.timeoutMs)}>
-                                      <span class="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-500/30 text-[11px] text-amber-300 font-semibold">
-                                        ⚠️ Overrides Active
+                                      <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-500/30 text-[11px] text-amber-300 font-semibold">
+                                        <AlertTriangle size={11} class="shrink-0" aria-hidden="true" />
+                                        <span>Overrides Active</span>
                                       </span>
                                     </Show>
                                   </span>
@@ -3913,8 +3947,9 @@ export default function WorkflowBuilder() {
                                   fallback={
                                     <div class="rounded-xl border border-amber-500/20 bg-amber-500/5 p-3 text-xs text-amber-300 flex items-center justify-between">
                                       <span>No saved S3 connections found in <code>/connections</code>.</span>
-                                      <a href="/connections" target="_blank" class="px-3 py-1 bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 rounded-lg font-medium transition-colors">
-                                        + Create S3 Connection ↗
+                                      <a href="/connections" target="_blank" class="inline-flex items-center gap-1 px-3 py-1 bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 rounded-lg font-medium transition-colors">
+                                        <span>+ Create S3 Connection</span>
+                                        <ArrowUpRight size={11} class="shrink-0" aria-hidden="true" />
                                       </a>
                                     </div>
                                   }
@@ -3927,7 +3962,7 @@ export default function WorkflowBuilder() {
                                     <option value="" disabled={Boolean(step.connectionId)}>Choose a saved S3 connection...</option>
                                     <For each={(connections() || []).filter((c: any) => c.type === "s3")}>
                                       {(conn: any) => (
-                                        <option value={conn.id}>🪣 {conn.name} (s3://{conn.bucket || "bucket"})</option>
+                                        <option value={conn.id}>{conn.name} (s3://{conn.bucket || "bucket"})</option>
                                       )}
                                     </For>
                                   </select>
@@ -3941,7 +3976,9 @@ export default function WorkflowBuilder() {
                                     <Show when={conn()}>
                                       <div class="p-3 rounded-xl bg-gradient-to-r from-amber-500/10 to-orange-500/5 border border-amber-500/30 text-xs flex items-center justify-between">
                                         <div class="flex items-center gap-3">
-                                          <span class="flex h-7 w-7 items-center justify-center rounded-lg bg-amber-500/20 text-amber-400 text-sm">🪣</span>
+                                          <span class="flex h-7 w-7 items-center justify-center rounded-lg bg-amber-500/20 text-amber-400">
+                                            <HardDrive size={14} class="shrink-0" aria-hidden="true" />
+                                          </span>
                                           <div>
                                             <div class="font-semibold text-white">{(conn() as any).name}</div>
                                             <div class="text-[11px] font-mono text-zinc-400">
@@ -3949,8 +3986,9 @@ export default function WorkflowBuilder() {
                                             </div>
                                           </div>
                                         </div>
-                                        <a href="/connections" target="_blank" class="text-[11px] text-amber-400 hover:text-amber-300 font-medium underline">
-                                          Manage ↗
+                                        <a href="/connections" target="_blank" class="inline-flex items-center gap-1 text-[11px] text-amber-400 hover:text-amber-300 font-medium underline">
+                                          <span>Manage</span>
+                                          <ArrowUpRight size={11} class="shrink-0" aria-hidden="true" />
                                         </a>
                                       </div>
                                     </Show>
@@ -3962,7 +4000,7 @@ export default function WorkflowBuilder() {
                               <details class="group rounded-xl border border-white/[0.08] bg-[#101018] p-3 text-xs">
                                 <summary class="cursor-pointer font-medium text-zinc-400 hover:text-white flex items-center justify-between list-none select-none">
                                   <span class="flex items-center gap-1.5">
-                                    <span class="text-[11px] group-open:rotate-90 transition-transform">▶</span>
+                                    <ChevronRight size={13} class="shrink-0 group-open:rotate-90 transition-transform" aria-hidden="true" />
                                     <span>Advanced S3 Connection Overrides (Optional)</span>
                                   </span>
                                   <span class="text-[11px] text-zinc-500">Leave blank to use connection defaults</span>
@@ -4266,30 +4304,33 @@ export default function WorkflowBuilder() {
                         <div class="rounded-xl border border-fuchsia-500/30 bg-[#101018] p-4 space-y-4">
                           <div class="flex flex-wrap items-center justify-between gap-2">
                             <p class="text-[11px] font-bold text-fuchsia-300 uppercase tracking-wider flex items-center gap-1.5">
-                              <span>🧪</span> Text / Regex Pipeline Processor (sed / grep / PEM)
+                              <FlaskConical size={13} class="shrink-0" aria-hidden="true" />
+                              <span>Text / Regex Pipeline Processor (sed / grep / PEM)</span>
                             </p>
                             <div class="inline-flex rounded-lg border border-white/[0.08] bg-[#0a0a0f] p-0.5">
                               <button
                                 type="button"
                                 onClick={() => updateStep(index(), "textPipelineMode", "pipeline")}
-                                class={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-all ${
+                                class={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-bold transition-all ${
                                   (step.textPipelineMode || "pipeline") === "pipeline"
                                     ? "bg-fuchsia-600 text-white shadow"
                                     : "text-zinc-400 hover:text-white"
                                 }`}
                               >
-                                💻 Shell Pipeline (sed | grep)
+                                <Terminal size={12} class="shrink-0" aria-hidden="true" />
+                                <span>Shell Pipeline (sed | grep)</span>
                               </button>
                               <button
                                 type="button"
                                 onClick={() => updateStep(index(), "textPipelineMode", "operations")}
-                                class={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-all ${
+                                class={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-bold transition-all ${
                                   step.textPipelineMode === "operations"
                                     ? "bg-fuchsia-600 text-white shadow"
                                     : "text-zinc-400 hover:text-white"
                                 }`}
                               >
-                                🧱 Visual Chained Rules
+                                <Layers size={12} class="shrink-0" aria-hidden="true" />
+                                <span>Visual Chained Rules</span>
                               </button>
                             </div>
                           </div>
@@ -4306,9 +4347,10 @@ export default function WorkflowBuilder() {
                                   updateStep(index(), "textPipelineCommand", `sed 's/\\\\n/\\n/g; s/["[],]//g' | grep -v '^[[:space:]]*$'`);
                                   updateStep(index(), "textOutputFormat", "string");
                                 }}
-                                class="px-2.5 py-1 rounded-lg bg-[#0c0c14] hover:bg-white/[0.06] border border-fuchsia-500/30 text-[11px] font-medium text-fuchsia-200"
+                                class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#0c0c14] hover:bg-white/[0.06] border border-fuchsia-500/30 text-[11px] font-medium text-fuchsia-200"
                               >
-                                🔐 OpenBao CA Chain ➔ PEM (sed + grep)
+                                <Lock size={11} class="shrink-0" aria-hidden="true" />
+                                <span>OpenBao CA Chain → PEM (sed + grep)</span>
                               </button>
                               <button
                                 type="button"
@@ -4321,7 +4363,7 @@ export default function WorkflowBuilder() {
                                 }}
                                 class="px-2.5 py-1 rounded-lg bg-[#0c0c14] hover:bg-white/[0.06] border border-fuchsia-500/30 text-[11px] font-medium text-fuchsia-200"
                               >
-                                📜 Auto-Normalize PEM Certificate / Key
+                                Auto-Normalize PEM Certificate / Key
                               </button>
                               <button
                                 type="button"
@@ -4332,7 +4374,7 @@ export default function WorkflowBuilder() {
                                 }}
                                 class="px-2.5 py-1 rounded-lg bg-[#0c0c14] hover:bg-white/[0.06] border border-fuchsia-500/30 text-[11px] text-fuchsia-200"
                               >
-                                🧹 Unescape \n &amp; Strip Empty Lines
+                                Unescape \n &amp; Strip Empty Lines
                               </button>
                               <button
                                 type="button"
@@ -4344,9 +4386,10 @@ export default function WorkflowBuilder() {
                                   ]);
                                   updateStep(index(), "textOutputFormat", "string");
                                 }}
-                                class="px-2.5 py-1 rounded-lg bg-[#0c0c14] hover:bg-white/[0.06] border border-fuchsia-500/30 text-[11px] text-fuchsia-200"
+                                class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#0c0c14] hover:bg-white/[0.06] border border-fuchsia-500/30 text-[11px] text-fuchsia-200"
                               >
-                                🔓 Base64 Decode ➔ Clean Text
+                                <Unlock size={11} class="shrink-0" aria-hidden="true" />
+                                <span>Base64 Decode → Clean Text</span>
                               </button>
                             </div>
                           </div>
@@ -4448,14 +4491,14 @@ export default function WorkflowBuilder() {
                                           value={op().type}
                                           onChange={(e) => updateOperation(opIdx, { type: e.currentTarget.value as TextTransformOpType })}
                                         >
-                                          <option value="pem_normalize">📜 PEM Certificate Normalizer</option>
-                                          <option value="sed_replace">✂️ sed Replace (s/.../.../g or Regex)</option>
-                                          <option value="grep_filter">🔍 grep Line Filter</option>
-                                          <option value="unescape">🧹 Unescape (\n, \t, \")</option>
-                                          <option value="extract_path">📂 Extract JSON Path</option>
-                                          <option value="base64_decode">🔓 Base64 Decode</option>
-                                          <option value="base64_encode">🔒 Base64 Encode</option>
-                                          <option value="trim_lines">📐 Trim &amp; Remove Blank Lines</option>
+                                          <option value="pem_normalize">PEM Certificate Normalizer</option>
+                                          <option value="sed_replace">sed Replace (s/.../.../g or Regex)</option>
+                                          <option value="grep_filter">grep Line Filter</option>
+                                          <option value="unescape">Unescape (\n, \t, \")</option>
+                                          <option value="extract_path">Extract JSON Path</option>
+                                          <option value="base64_decode">Base64 Decode</option>
+                                          <option value="base64_encode">Base64 Encode</option>
+                                          <option value="trim_lines">Trim &amp; Remove Blank Lines</option>
                                         </select>
 
                                         <Show when={op().type === "sed_replace"}>
@@ -4502,7 +4545,7 @@ export default function WorkflowBuilder() {
                                           class="ml-auto px-2 py-0.5 rounded bg-red-500/10 hover:bg-red-500/20 text-red-300 text-[11px]"
                                           title="Remove operation"
                                         >
-                                          ✕
+                                          <X size={12} class="shrink-0" aria-hidden="true" />
                                         </button>
                                       </div>
                                     )}
@@ -4516,7 +4559,8 @@ export default function WorkflowBuilder() {
                           <div class="pt-2 border-t border-white/[0.08]">
                             <div class="flex items-center justify-between mb-1">
                               <span class="text-[11px] font-bold text-emerald-400 uppercase tracking-wider flex items-center gap-1.5">
-                                <span>⚡ Live Transformation Preview</span>
+                                <Zap size={12} class="shrink-0" aria-hidden="true" />
+                                <span>Live Transformation Preview</span>
                                 <span class="text-[11px] text-zinc-500 font-normal">
                                   ({upstreamLog()?.response ? `using ${upstreamStepId()} output` : "using sample OpenBao ca_chain JSON"})
                                 </span>
@@ -4588,8 +4632,9 @@ export default function WorkflowBuilder() {
                                   fallback={
                                     <div class="rounded-xl border border-amber-500/20 bg-amber-500/5 p-3 text-xs text-amber-300 flex items-center justify-between">
                                       <span>No saved SurrealDB connections found in <code>/connections</code>.</span>
-                                      <a href="/connections" target="_blank" class="px-3 py-1 bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 rounded-lg font-medium transition-colors">
-                                        + Create Connection ↗
+                                      <a href="/connections" target="_blank" class="inline-flex items-center gap-1 px-3 py-1 bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 rounded-lg font-medium transition-colors">
+                                        <span>+ Create Connection</span>
+                                        <ArrowUpRight size={11} class="shrink-0" aria-hidden="true" />
                                       </a>
                                     </div>
                                   }
@@ -4606,7 +4651,7 @@ export default function WorkflowBuilder() {
                                     <option value="" disabled={Boolean(step.connectionId)}>Choose a saved connection...</option>
                                     <For each={(connections() || []).filter((c: any) => c.type === "surrealdb")}>
                                       {(conn: any) => (
-                                        <option value={conn.id}>🛢️ {conn.name}{conn.url ? ` (${conn.url})` : ""}</option>
+                                        <option value={conn.id}>{conn.name}{conn.url ? ` (${conn.url})` : ""}</option>
                                       )}
                                     </For>
                                   </select>
@@ -4620,7 +4665,9 @@ export default function WorkflowBuilder() {
                                     <Show when={conn()}>
                                       <div class="p-3 rounded-xl bg-gradient-to-r from-emerald-500/10 to-teal-500/5 border border-emerald-500/30 text-xs flex items-center justify-between">
                                         <div class="flex items-center gap-3">
-                                          <span class="flex h-7 w-7 items-center justify-center rounded-lg bg-emerald-500/20 text-emerald-400 text-sm">🛢️</span>
+                                          <span class="flex h-7 w-7 items-center justify-center rounded-lg bg-emerald-500/20 text-emerald-400">
+                                            <Database size={14} class="shrink-0" aria-hidden="true" />
+                                          </span>
                                           <div>
                                             <div class="font-semibold text-white">{(conn() as any).name}</div>
                                             <div class="text-[11px] font-mono text-zinc-400">
@@ -4634,8 +4681,9 @@ export default function WorkflowBuilder() {
                                             </div>
                                           </div>
                                         </div>
-                                        <a href="/connections" target="_blank" class="text-[11px] text-emerald-400 hover:text-emerald-300 font-medium underline">
-                                          Manage ↗
+                                        <a href="/connections" target="_blank" class="inline-flex items-center gap-1 text-[11px] text-emerald-400 hover:text-emerald-300 font-medium underline">
+                                          <span>Manage</span>
+                                          <ArrowUpRight size={11} class="shrink-0" aria-hidden="true" />
                                         </a>
                                       </div>
                                     </Show>
@@ -4658,7 +4706,7 @@ export default function WorkflowBuilder() {
                               >
                                 <summary class="cursor-pointer font-medium text-zinc-400 hover:text-white flex items-center justify-between list-none select-none">
                                   <span class="flex items-center gap-1.5">
-                                    <span class="text-[11px] group-open:rotate-90 transition-transform">▶</span>
+                                    <ChevronRight size={13} class="shrink-0 group-open:rotate-90 transition-transform" aria-hidden="true" />
                                     <span>Advanced Connection Overrides (Optional)</span>
                                     <Show
                                       when={Boolean(
@@ -4671,8 +4719,9 @@ export default function WorkflowBuilder() {
                                           step.timeoutMs
                                       )}
                                     >
-                                      <span class="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-500/30 text-[11px] text-amber-300 font-semibold">
-                                        ⚠️ Overrides Active
+                                      <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-500/30 text-[11px] text-amber-300 font-semibold">
+                                        <AlertTriangle size={11} class="shrink-0" aria-hidden="true" />
+                                        <span>Overrides Active</span>
                                       </span>
                                     </Show>
                                   </span>
@@ -4745,10 +4794,10 @@ export default function WorkflowBuilder() {
                                         }
                                       >
                                         <option value="">Inherit from Connection</option>
-                                        <option value="auto">🔄 Auto-Detect (DB → NS → Root)</option>
-                                        <option value="namespace">🏢 Namespace User (ON NAMESPACE)</option>
-                                        <option value="database">🗄️ Database User (ON DATABASE)</option>
-                                        <option value="root">👑 Root User (ON ROOT)</option>
+                                        <option value="auto">Auto-Detect (DB → NS → Root)</option>
+                                        <option value="namespace">Namespace User (ON NAMESPACE)</option>
+                                        <option value="database">Database User (ON DATABASE)</option>
+                                        <option value="root">Root User (ON ROOT)</option>
                                       </select>
                                     </div>
                                   </div>
@@ -4828,10 +4877,10 @@ export default function WorkflowBuilder() {
                                     value={step.databaseAuthLevel || "auto"}
                                     onChange={(e) => updateStep(index(), "databaseAuthLevel", e.currentTarget.value as any)}
                                   >
-                                    <option value="auto">🔄 Auto-Detect (DB → NS → Root)</option>
-                                    <option value="namespace">🏢 Namespace User (ON NAMESPACE)</option>
-                                    <option value="database">🗄️ Database User (ON DATABASE)</option>
-                                    <option value="root">👑 Root User (ON ROOT)</option>
+                                    <option value="auto">Auto-Detect (DB → NS → Root)</option>
+                                    <option value="namespace">Namespace User (ON NAMESPACE)</option>
+                                    <option value="database">Database User (ON DATABASE)</option>
+                                    <option value="root">Root User (ON ROOT)</option>
                                   </select>
                                 </div>
                               </div>
@@ -4995,8 +5044,9 @@ export default function WorkflowBuilder() {
                                 fallback={
                                   <div class="rounded-xl border border-amber-500/20 bg-amber-500/5 p-3 text-xs text-amber-300 flex items-center justify-between">
                                     <span>No saved {isGrpcPdp() ? "gRPC" : "HTTP"} connections found. Switch to Custom Endpoint or create one in <code>/connections</code>.</span>
-                                    <a href="/connections" target="_blank" class="px-3 py-1 bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 rounded-lg font-medium transition-colors">
-                                      + Create Connection ↗
+                                    <a href="/connections" target="_blank" class="inline-flex items-center gap-1 px-3 py-1 bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 rounded-lg font-medium transition-colors">
+                                      <span>+ Create Connection</span>
+                                      <ArrowUpRight size={11} class="shrink-0" aria-hidden="true" />
                                     </a>
                                   </div>
                                 }
@@ -5010,7 +5060,7 @@ export default function WorkflowBuilder() {
                                   <For each={matchingConns()}>
                                     {(conn: any) => (
                                       <option value={conn.id}>
-                                        {isGrpcPdp() ? "⚡" : "🌐"} {conn.name}{conn.serverAddress ? ` (${conn.serverAddress})` : conn.url ? ` (${conn.url})` : ""}
+                                        {conn.name}{conn.serverAddress ? ` (${conn.serverAddress})` : conn.url ? ` (${conn.url})` : ""}
                                       </option>
                                     )}
                                   </For>
@@ -5062,8 +5112,9 @@ export default function WorkflowBuilder() {
 
                           {/* Quick-insert $user variable bar */}
                           <div class="p-2.5 rounded-xl bg-[#101018] border border-emerald-500/20 flex flex-wrap items-center gap-1.5">
-                            <span class="text-[11px] font-bold text-emerald-400 uppercase tracking-wider mr-1">
-                              👤 Quick Insert $user:
+                            <span class="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-400 uppercase tracking-wider mr-1">
+                              <User size={11} class="shrink-0" aria-hidden="true" />
+                              <span>Quick Insert $user:</span>
                             </span>
                             <For
                               each={[
@@ -5258,7 +5309,7 @@ export default function WorkflowBuilder() {
                     <div class="rounded-xl border border-amber-500/25 bg-[#101018] p-4 space-y-4 mt-2">
                       <div class="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/15 pb-3">
                         <div class="flex items-center gap-2">
-                          <span class="text-base">✅</span>
+                          <CheckCircle2 size={16} class="shrink-0 text-amber-300" aria-hidden="true" />
                           <div>
                             <h4 class="text-xs font-bold text-amber-300 uppercase tracking-wider">
                               Group Approval Gate
@@ -6201,7 +6252,7 @@ export default function WorkflowBuilder() {
                                     <div class="mt-2 pt-2 border-t border-white/[0.08]">
                                       <div class="flex items-center justify-between mb-1.5">
                                         <span class="text-[11px] font-semibold text-zinc-400 flex items-center gap-1.5">
-                                          <span class="text-emerald-400">⚡</span>
+                                          <Zap size={12} class="shrink-0 text-emerald-400" aria-hidden="true" />
                                           <span>Columns / values ({responseFields().length}):</span>
                                         </span>
                                         <span class="text-[11px] text-zinc-500">Click to copy variable</span>
@@ -6218,7 +6269,10 @@ export default function WorkflowBuilder() {
                                               <span>{f.path}</span>
                                               <span class="text-[11px] text-zinc-500 group-hover:text-emerald-400">({f.type})</span>
                                               <Show when={copiedField() === f.path}>
-                                                <span class="text-[11px] font-bold text-cyan-300 animate-pulse ml-0.5">✓ Copied</span>
+                                                <span class="inline-flex items-center gap-0.5 text-[11px] font-bold text-cyan-300 animate-pulse ml-0.5">
+                                                  <Check size={10} class="shrink-0" aria-hidden="true" />
+                                                  <span>Copied</span>
+                                                </span>
                                               </Show>
                                             </button>
                                           )}
@@ -6477,7 +6531,7 @@ function IdpTokenInsertBar(props: {
       <div class="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 space-y-2.5 text-xs">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="flex items-center gap-2">
-            <span class="text-sm">🔑</span>
+            <KeyRound size={14} class="shrink-0 text-amber-300" aria-hidden="true" />
             <span class="font-bold text-amber-300">IDP / OAuth Access Token (Prefetch &amp; Insert)</span>
             <Show when={oauthConnections().length > 1}>
               <select
@@ -6492,7 +6546,7 @@ function IdpTokenInsertBar(props: {
                 <For each={oauthConnections()}>
                   {(c: any) => (
                     <option value={c.id}>
-                      {c.name} {c.oauthVerifiedAt ? "(✓ Verified)" : "(⚠ Not tested)"}
+                      {c.name} {c.oauthVerifiedAt ? "(Verified)" : "(Not tested)"}
                     </option>
                   )}
                 </For>
@@ -6510,22 +6564,25 @@ function IdpTokenInsertBar(props: {
               <span class="text-[11px] font-mono text-amber-300 animate-pulse">Prefetching access_token...</span>
             </Show>
             <Show when={!tokenState()?.loading && tokenState()?.token}>
-              <span class="text-[11px] font-mono px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/30 text-emerald-300">
-                ✓ Token Prefetched {tokenState()?.latencyMs !== undefined ? `(${tokenState()?.latencyMs}ms)` : ""}
+              <span class="inline-flex items-center gap-1 text-[11px] font-mono px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/30 text-emerald-300">
+                <Check size={11} class="shrink-0" aria-hidden="true" />
+                <span>Token Prefetched {tokenState()?.latencyMs !== undefined ? `(${tokenState()?.latencyMs}ms)` : ""}</span>
               </span>
             </Show>
             <Show when={!tokenState()?.loading && tokenState()?.error}>
-              <span class="text-[11px] font-mono px-2 py-0.5 rounded bg-red-500/20 border border-red-500/30 text-red-300" title={tokenState()?.error}>
-                ⚠️ Prefetch failed
+              <span class="inline-flex items-center gap-1 text-[11px] font-mono px-2 py-0.5 rounded bg-red-500/20 border border-red-500/30 text-red-300" title={tokenState()?.error}>
+                <AlertTriangle size={11} class="shrink-0" aria-hidden="true" />
+                <span>Prefetch failed</span>
               </span>
             </Show>
             <button
               type="button"
               onClick={() => activeOauthConn() && props.onPrefetch(activeOauthConn().id)}
               disabled={tokenState()?.loading}
-              class="px-2 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/30 text-amber-200 text-[11px] font-semibold transition-colors disabled:opacity-40"
+              class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/30 text-amber-200 text-[11px] font-semibold transition-colors disabled:opacity-40"
             >
-              ↻ Prefetch Token
+              <RefreshCw size={11} class="shrink-0" aria-hidden="true" />
+              <span>Prefetch Token</span>
             </button>
           </div>
         </div>
@@ -6559,9 +6616,12 @@ function IdpTokenInsertBar(props: {
                   setCopied(true);
                   setTimeout(() => setCopied(false), 1800);
                 }}
-                class="px-1.5 py-0.5 rounded bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 text-[11px] font-semibold"
+                class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 text-[11px] font-semibold"
               >
-                {copied() ? "✓ Copied" : "Copy"}
+                <Show when={copied()} fallback="Copy">
+                  <Check size={10} class="shrink-0" aria-hidden="true" />
+                  <span>Copied</span>
+                </Show>
               </button>
             </div>
           </div>
@@ -6623,7 +6683,7 @@ function SavedStepAuthTokenBar(props: {
   return (
     <div class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-500/25 bg-rose-500/5 px-3 py-2 text-xs">
       <div class="flex items-center gap-2 min-w-0">
-        <span class="text-sm">🔐</span>
+        <Lock size={14} class="shrink-0 text-rose-300" aria-hidden="true" />
         <span class="font-semibold text-rose-200 shrink-0">Token Source:</span>
         <span class="text-[11px] text-zinc-400 hidden sm:inline">
           Reuse a token from an Authentication step instead of the connection's default auth
@@ -6656,7 +6716,7 @@ function SavedStepAuthTokenBar(props: {
             )?.name;
             return (
               <option value={as.id}>
-                🔐 {as.id} → {`{{ ${as.tokenOutputVar || "auth_token"} }}`}{connName ? ` (${connName})` : ""}
+                {as.id} → {`{{ ${as.tokenOutputVar || "auth_token"} }}`}{connName ? ` (${connName})` : ""}
               </option>
             );
           }}
@@ -6745,10 +6805,11 @@ function StepAuthSettings(props: {
               props.updateStep(props.index, "authTokenVar", first.tokenOutputVar || "auth_token");
             }
           }}
-          class={`flex-1 px-2 py-1 text-xs font-bold rounded transition-all whitespace-nowrap ${currentAuthType() === "auth_step" ? "bg-rose-600 text-white shadow" : "text-rose-300/80 hover:text-white"}`}
+          class={`flex-1 inline-flex items-center justify-center gap-1 px-2 py-1 text-xs font-bold rounded transition-all whitespace-nowrap ${currentAuthType() === "auth_step" ? "bg-rose-600 text-white shadow" : "text-rose-300/80 hover:text-white"}`}
           title="Reuse the extracted token from an Authentication step in this workflow"
         >
-          🔐 Auth Step
+          <Lock size={11} class="shrink-0" aria-hidden="true" />
+          <span>Auth Step</span>
         </button>
         <button
           type="button"
@@ -6788,7 +6849,7 @@ function StepAuthSettings(props: {
             when={authSteps().length > 0}
             fallback={
               <div class="text-[11px] text-rose-200/80">
-                No Authentication steps in this workflow yet. Click <strong>+ Add Step → 🔐 Authentication (Login / OAuth)</strong> to create a shared login step.
+                No Authentication steps in this workflow yet. Click <strong>+ Add Step → Authentication (Login / OAuth)</strong> to create a shared login step.
               </div>
             }
           >
@@ -6811,7 +6872,7 @@ function StepAuthSettings(props: {
                   )?.name;
                   return (
                     <option value={as.id}>
-                      🔐 {as.id} → {`{{ ${as.tokenOutputVar || "auth_token"} }}`}{connName ? ` (${connName})` : ""}
+                      {as.id} → {`{{ ${as.tokenOutputVar || "auth_token"} }}`}{connName ? ` (${connName})` : ""}
                     </option>
                   );
                 }}
@@ -6830,28 +6891,43 @@ function StepAuthSettings(props: {
             <label class="text-[11px] text-zinc-400">Bearer Token (Static, Vault Ref, or {`{{ variable }}`})</label>
             <Show when={(props.step?.bearerToken || "").trim() && !isBearerTemplate()}>
               <div class="flex items-center gap-1.5">
-                <span class={`text-[11px] font-bold px-1.5 py-0.5 rounded border ${
+                <span class={`inline-flex items-center gap-1 text-[11px] font-bold px-1.5 py-0.5 rounded border ${
                   isVaultSecretRef(props.step?.bearerToken)
                     ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
                     : "bg-amber-500/15 text-amber-300 border-amber-500/30"
                 }`}>
-                  {isVaultSecretRef(props.step?.bearerToken) ? "🔒 OpenBao Safe" : "⚠️ Cleartext in DB"}
+                  <Show
+                    when={isVaultSecretRef(props.step?.bearerToken)}
+                    fallback={
+                      <>
+                        <AlertTriangle size={10} class="shrink-0" aria-hidden="true" />
+                        <span>Cleartext in DB</span>
+                      </>
+                    }
+                  >
+                    <Lock size={10} class="shrink-0" aria-hidden="true" />
+                    <span>OpenBao Safe</span>
+                  </Show>
                 </span>
                 <Show when={!isVaultSecretRef(props.step?.bearerToken)}>
                   <button
                     type="button"
                     onClick={() => offloadStepSecret("bearerToken", props.step?.bearerToken)}
                     disabled={offloadingField() === "bearerToken"}
-                    class="text-[11px] font-bold px-1.5 py-0.5 rounded bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/30"
+                    class="inline-flex items-center gap-1 text-[11px] font-bold px-1.5 py-0.5 rounded bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/30"
                   >
-                    {offloadingField() === "bearerToken" ? "Saving..." : "🔒 Move to OpenBao"}
+                    <Show when={offloadingField() !== "bearerToken"} fallback="Saving...">
+                      <Lock size={10} class="shrink-0" aria-hidden="true" />
+                      <span>Move to OpenBao</span>
+                    </Show>
                   </button>
                 </Show>
               </div>
             </Show>
             <Show when={isBearerTemplate()}>
-              <span class="text-[11px] font-bold px-1.5 py-0.5 rounded border bg-emerald-500/15 text-emerald-300 border-emerald-500/30">
-                ✓ Dynamic Variable
+              <span class="inline-flex items-center gap-1 text-[11px] font-bold px-1.5 py-0.5 rounded border bg-emerald-500/15 text-emerald-300 border-emerald-500/30">
+                <Check size={10} class="shrink-0" aria-hidden="true" />
+                <span>Dynamic Variable</span>
               </span>
             </Show>
           </div>
@@ -6901,22 +6977,35 @@ function StepAuthSettings(props: {
               <label class="text-[11px] text-zinc-400">Password</label>
               <Show when={(props.step?.authPassword || "").trim()}>
                 <div class="flex items-center gap-1">
-                  <span class={`text-[11px] font-bold px-1 py-0.5 rounded border ${
+                  <span class={`inline-flex items-center gap-1 text-[11px] font-bold px-1 py-0.5 rounded border ${
                     isVaultSecretRef(props.step?.authPassword)
                       ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
                       : "bg-amber-500/15 text-amber-300 border-amber-500/30"
                   }`}>
-                    {isVaultSecretRef(props.step?.authPassword) ? "🔒 OpenBao" : "⚠️ Cleartext"}
+                    <Show
+                      when={isVaultSecretRef(props.step?.authPassword)}
+                      fallback={
+                        <>
+                          <AlertTriangle size={10} class="shrink-0" aria-hidden="true" />
+                          <span>Cleartext</span>
+                        </>
+                      }
+                    >
+                      <Lock size={10} class="shrink-0" aria-hidden="true" />
+                      <span>OpenBao</span>
+                    </Show>
                   </span>
                   <Show when={!isVaultSecretRef(props.step?.authPassword)}>
                     <button
                       type="button"
                       onClick={() => offloadStepSecret("authPassword", props.step?.authPassword)}
                       disabled={offloadingField() === "authPassword"}
-                      class="text-[11px] font-bold px-1 py-0.5 rounded bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/30"
+                      class="inline-flex items-center justify-center text-[11px] font-bold px-1 py-0.5 rounded bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/30"
                       title="Offload password to OpenBao KV v2"
                     >
-                      {offloadingField() === "authPassword" ? "..." : "🔒"}
+                      <Show when={offloadingField() !== "authPassword"} fallback="...">
+                        <Lock size={10} class="shrink-0" aria-hidden="true" />
+                      </Show>
                     </button>
                   </Show>
                 </div>
@@ -6957,55 +7046,57 @@ function StepAuthSettings(props: {
                 </span>
                 <div class="flex items-center gap-1.5 shrink-0">
                   <Show when={props.onRefresh}>
-                    <button
-                      type="button"
-                      onClick={() => props.onRefresh?.()}
-                      class="px-2 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 text-[11px] font-medium"
-                    >
-                      ↻ Refresh
-                    </button>
-                  </Show>
-                  <a href="/connections" target="_blank" class="px-2 py-0.5 rounded bg-amber-500/20 text-amber-200 text-[11px] underline">
-                    + Create Connection ↗
-                  </a>
-                </div>
+                  <button
+                    type="button"
+                    onClick={() => props.onRefresh?.()}
+                    class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 text-[11px] font-medium"
+                  >
+                    <RefreshCw size={10} class="shrink-0" aria-hidden="true" />
+                    <span>Refresh</span>
+                  </button>
+                </Show>
+                <a href="/connections" target="_blank" class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-500/20 text-amber-200 text-[11px] underline">
+                  <span>+ Create Connection</span>
+                  <ArrowUpRight size={10} class="shrink-0" aria-hidden="true" />
+                </a>
               </div>
-            }
+            </div>
+          }
+        >
+          <select
+            class="w-full rounded border border-white/[0.08] bg-[#0c0c14] p-2 text-xs text-white focus:border-amber-500 focus:outline-none"
+            value={currentAuthConnId() || ""}
+            onChange={(e) => {
+              const val = e.currentTarget.value;
+              props.updateStep(props.index, "authConnectionId", val);
+              if (props.onPrefetch) props.onPrefetch(val);
+            }}
           >
-            <select
-              class="w-full rounded border border-white/[0.08] bg-[#0c0c14] p-2 text-xs text-white focus:border-amber-500 focus:outline-none"
-              value={currentAuthConnId() || ""}
-              onChange={(e) => {
-                const val = e.currentTarget.value;
-                props.updateStep(props.index, "authConnectionId", val);
-                if (props.onPrefetch) props.onPrefetch(val);
-              }}
-            >
-              <option value="" disabled>Select OAuth Connection...</option>
-              <For each={oauthConnections()}>
-                {(conn) => (
-                  <option value={conn.id}>
-                    🔑 {conn.name} {conn.oauthVerifiedAt ? "(✓ Verified)" : "(⚠ Not tested)"}
-                  </option>
-                )}
-              </For>
-            </select>
-          </Show>
-          
-          <Show when={selectedConnection()}>
-            <div class="space-y-1 pt-1">
-              <Show when={selectedConnection()?.oauthVerifiedAt}>
-                <div class="text-[11px] text-emerald-400 font-mono flex items-center gap-1.5">
-                  <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
-                  Verified IDP connection (Token path: <span class="font-bold text-white">{selectedConnection()?.tokenPath || "access_token"}</span>)
-                </div>
-              </Show>
-              <Show when={!selectedConnection()?.oauthVerifiedAt}>
-                <div class="text-[11px] text-amber-400 font-mono flex items-center gap-1.5 bg-amber-500/10 p-1.5 rounded border border-amber-500/20">
-                  <span>⚠</span>
-                  <span>Warning: This OAuth connection has not been tested in <code>/connections</code> yet.</span>
-                </div>
-              </Show>
+            <option value="" disabled>Select OAuth Connection...</option>
+            <For each={oauthConnections()}>
+              {(conn) => (
+                <option value={conn.id}>
+                  {conn.name} {conn.oauthVerifiedAt ? "(Verified)" : "(Not tested)"}
+                </option>
+              )}
+            </For>
+          </select>
+        </Show>
+        
+        <Show when={selectedConnection()}>
+          <div class="space-y-1 pt-1">
+            <Show when={selectedConnection()?.oauthVerifiedAt}>
+              <div class="text-[11px] text-emerald-400 font-mono flex items-center gap-1.5">
+                <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+                Verified IDP connection (Token path: <span class="font-bold text-white">{selectedConnection()?.tokenPath || "access_token"}</span>)
+              </div>
+            </Show>
+            <Show when={!selectedConnection()?.oauthVerifiedAt}>
+              <div class="text-[11px] text-amber-400 font-mono flex items-center gap-1.5 bg-amber-500/10 p-1.5 rounded border border-amber-500/20">
+                <AlertTriangle size={12} class="shrink-0" aria-hidden="true" />
+                <span>Warning: This OAuth connection has not been tested in <code>/connections</code> yet.</span>
+              </div>
+            </Show>
             </div>
           </Show>
         </div>

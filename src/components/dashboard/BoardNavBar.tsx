@@ -1,4 +1,5 @@
 import { For, Show } from "solid-js";
+import { ChevronLeft, ChevronRight, Pause, Play } from "lucide-solid";
 import { Button } from "~/components/ui/button";
 import { SLIDESHOW_INTERVALS, type Slideshow } from "~/lib/dashboard/useSlideshow";
 
@@ -40,7 +41,7 @@ export default function BoardNavBar(props: BoardNavBarProps) {
             title="Previous dashboard (←)"
             class={`${touch} text-xs font-semibold gap-1.5 hover:border-purple-500/50 hover:bg-zinc-900`}
           >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="15 18 9 12 15 6"></polyline></svg>
+            <ChevronLeft size={14} class="shrink-0" stroke-width={2.5} aria-hidden="true" />
             <Show when={!props.compact}>
               <span class="hidden sm:inline">Previous</span>
             </Show>
@@ -68,7 +69,7 @@ export default function BoardNavBar(props: BoardNavBarProps) {
             <Show when={!props.compact}>
               <span class="hidden sm:inline">Next</span>
             </Show>
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"></polyline></svg>
+            <ChevronRight size={14} class="shrink-0" stroke-width={2.5} aria-hidden="true" />
           </Button>
         </div>
 
@@ -106,14 +107,14 @@ export default function BoardNavBar(props: BoardNavBarProps) {
               when={props.slideshow.playing()}
               fallback={
                 <>
-                  <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 3 20 12 6 21 6 3"></polygon></svg>
+                  <Play size={13} class="shrink-0 fill-current" aria-hidden="true" />
                   <Show when={!props.compact}>
                     <span class="hidden sm:inline">Play Slideshow</span>
                   </Show>
                 </>
               }
             >
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16"></rect><rect x="14" y="4" width="4" height="16"></rect></svg>
+              <Pause size={13} class="shrink-0 fill-current" aria-hidden="true" />
               <Show when={!props.compact}>
                 <span class="hidden sm:inline">Pause</span>
               </Show>

@@ -1,6 +1,7 @@
 import { createSignal, createMemo, onMount, For, Show } from "solid-js";
 import { isServer } from "solid-js/web";
 import { Badge } from "~/components/ui/badge";
+import { Users, X } from "lucide-solid";
 import { normalizeGroupName, validateGroupName } from "~/lib/groupAuth";
 
 export interface ResourceTagEditorProps {
@@ -114,33 +115,10 @@ export function ResourceTagEditor(props: ResourceTagEditorProps) {
                     : `Shared with group "${tag}"`
                 }
               >
-                <svg
-                  width="10"
-                  height="10"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="2.5"
-                  class="opacity-75 shrink-0"
-                >
-                  <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path>
-                  <circle cx="9" cy="7" r="4"></circle>
-                  <path d="M23 21v-2a4 4 0 0 0-3-3.87"></path>
-                  <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
-                </svg>
+                <Users size={10} class="opacity-75 shrink-0" aria-hidden="true" />
                 <span>{tag}</span>
                 <Show when={!props.readOnly && props.onChange}>
-                  <svg
-                    width="11"
-                    height="11"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="2.5"
-                  >
-                    <line x1="18" y1="6" x2="6" y2="18" />
-                    <line x1="6" y1="6" x2="18" y2="18" />
-                  </svg>
+                  <X size={11} aria-hidden="true" />
                 </Show>
               </Badge>
             )}

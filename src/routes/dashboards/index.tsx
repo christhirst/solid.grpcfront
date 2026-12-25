@@ -1,4 +1,5 @@
 import { createMemo, createSignal, onMount, onCleanup, For, Show, Suspense } from "solid-js";
+import { AlertTriangle, BookOpen, Check, ExternalLink, LayoutGrid, Plus, RefreshCw, Search, Trash2 } from "lucide-solid";
 import { createClientResource } from "~/lib/clientResource";
 import { useNavigate } from "@solidjs/router";
 import { isServer } from "solid-js/web";
@@ -193,7 +194,7 @@ export default function Dashboards() {
           <div class="flex flex-col gap-3 sm:flex-row">
             <a href="/library">
               <Button variant="secondary" size="sm" class="w-full justify-center">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path></svg>
+                <BookOpen size={16} class="shrink-0" aria-hidden="true" />
                 Library
               </Button>
             </a>
@@ -210,12 +211,12 @@ export default function Dashboards() {
               title="Refresh dashboards list (auto-refreshes every 30s while visible)"
               class="justify-center"
             >
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 0 1-15.5 6.3L3 16"></path><path d="M3 21v-5h5"></path><path d="M3 12a9 9 0 0 1 15.5-6.3L21 8"></path><path d="M21 3v5h-5"></path></svg>
+              <RefreshCw size={16} class="shrink-0" aria-hidden="true" />
               Refresh
             </Button>
             <a href="/dashboards/new" target="_self">
               <Button variant="primary" size="sm" class="w-full justify-center">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+                <Plus size={16} class="shrink-0" aria-hidden="true" />
                 New Dashboard
               </Button>
             </a>
@@ -240,7 +241,7 @@ export default function Dashboards() {
 
       <div class="mb-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div class="relative w-full sm:max-w-md">
-          <svg class="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-zinc-500" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"></circle><path d="m21 21-4.3-4.3"></path></svg>
+          <Search size={16} class="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-zinc-500" aria-hidden="true" />
           <Input
             onInput={(e) => handleSearch(e.currentTarget.value)}
             class="pl-10"
@@ -270,7 +271,7 @@ export default function Dashboards() {
           <Show when={error()}>
             <div class="col-span-full rounded-xl border border-rose-500/40 bg-rose-950/30 p-4 text-sm text-rose-200 flex items-center justify-between shadow-lg">
               <div class="flex items-center gap-3">
-                <span class="text-2xl">⚠️</span>
+                <AlertTriangle size={22} class="shrink-0 text-rose-400" aria-hidden="true" />
                 <div>
                   <div class="font-bold text-white">Database Connection Error</div>
                   <div class="text-xs text-rose-300/90 font-mono mt-0.5">{error()}</div>
@@ -293,7 +294,7 @@ export default function Dashboards() {
           <Show when={!dashboards.loading && dashboards()?.length === 0 && !error()}>
             <div class="col-span-full rounded-2xl border border-dashed border-zinc-800 bg-zinc-950/50 px-6 py-16 text-center">
               <div class="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-blue-500/10 text-blue-300 border border-blue-500/20">
-                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="14" width="7" height="7" rx="1"></rect><rect x="3" y="14" width="7" height="7" rx="1"></rect></svg>
+                <LayoutGrid size={24} class="shrink-0" aria-hidden="true" />
               </div>
               <h3 class="mb-2 text-lg font-bold text-white tracking-tight">No dashboards yet</h3>
               <p class="mx-auto mb-6 max-w-md text-sm leading-6 text-zinc-400">Create a dashboard to securely expose your workflows as reusable controls for teammates or external users.</p>
@@ -352,7 +353,7 @@ export default function Dashboards() {
                     <div class="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
                       <Show when={varStatus().hasVariables}>
                         <span
-                          class={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide backdrop-blur-sm ${
+                          class={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide backdrop-blur-sm ${
                             varStatus().allConfigured
                               ? "border-emerald-500/40 bg-emerald-500/20 text-emerald-300"
                               : "border-red-500/50 bg-red-500/25 text-red-200"
@@ -363,9 +364,18 @@ export default function Dashboards() {
                               : missingTooltip()
                           }
                         >
-                          {varStatus().allConfigured
-                            ? "✓ Vars Ready"
-                            : `⚠️ Missing ${varStatus().missingVars.length} ${varStatus().missingVars.length === 1 ? "Var" : "Vars"}`}
+                          <Show
+                            when={varStatus().allConfigured}
+                            fallback={
+                              <>
+                                <AlertTriangle size={10} class="shrink-0" aria-hidden="true" />
+                                <span>Missing {varStatus().missingVars.length} {varStatus().missingVars.length === 1 ? "Var" : "Vars"}</span>
+                              </>
+                            }
+                          >
+                            <Check size={10} class="shrink-0" aria-hidden="true" />
+                            <span>Vars Ready</span>
+                          </Show>
                         </span>
                       </Show>
                       <VoteControl
@@ -451,7 +461,7 @@ export default function Dashboards() {
                         title="Public View"
                       >
                         <span>Public View</span>
-                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line></svg>
+                        <ExternalLink size={12} class="shrink-0" aria-hidden="true" />
                       </a>
                     </Show>
                     <Show when={(d as any).permissions?.canDelete !== false}>
@@ -463,7 +473,7 @@ export default function Dashboards() {
                         class="rounded-lg p-1.5 text-zinc-500 transition-colors hover:bg-red-500/10 hover:text-red-400"
                         title="Delete"
                       >
-                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18"></path><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
+                        <Trash2 size={15} class="shrink-0" aria-hidden="true" />
                       </button>
                     </Show>
                   </div>

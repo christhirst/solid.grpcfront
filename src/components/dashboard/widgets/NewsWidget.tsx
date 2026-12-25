@@ -1,5 +1,6 @@
 import { createSignal, onCleanup, onMount, Show } from "solid-js";
 import { isServer } from "solid-js/web";
+import { Newspaper } from "lucide-solid";
 import get from "lodash.get";
 import { evaluateNewsRules, newsColorClasses } from "~/lib/newsRulesEvaluator";
 
@@ -100,7 +101,7 @@ export function NewsWidgetComponent(props: NewsWidgetProps) {
     <div class={`w-full rounded-2xl border p-5 shadow-xl transition-all duration-300 ${theme().bg} ${theme().border}`}>
       <div class="flex items-center justify-between mb-3">
         <div class="flex items-center gap-2">
-          <span class="text-xl">📰</span>
+          <Newspaper size={18} class="shrink-0 text-white" aria-hidden="true" />
           <h3 class="text-sm font-bold text-white tracking-wide">{props.btn.label || "News Alert"}</h3>
         </div>
         <div class="flex items-center gap-2">

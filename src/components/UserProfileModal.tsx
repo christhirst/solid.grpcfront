@@ -3,6 +3,7 @@ import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { TabsList, TabsTrigger } from "~/components/ui/tabs";
+import { Check, RotateCcw, Shield, Star, Trash2, User, Users, X } from "lucide-solid";
 import { NAMESPACE_MAX_LENGTH, urlPartError } from "~/lib/dashboard/publicUrl";
 import type { PublishNamespaceItem } from "~/lib/dashboard/publishing";
 import { invalidateTaggableGroupsCache } from "~/lib/taggableGroups";
@@ -837,10 +838,7 @@ export default function UserProfileModal(props: UserProfileModalProps) {
                 class="bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-500/50 text-xs gap-1.5"
                 title="Re-enable your full FerrisKey role, all spaces, and personal ownership view"
               >
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-                  <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
-                  <path d="M3 3v5h5" />
-                </svg>
+                <RotateCcw size={13} aria-hidden="true" />
                 <span>Reset Perspective</span>
               </Button>
             </Show>
@@ -850,10 +848,7 @@ export default function UserProfileModal(props: UserProfileModalProps) {
               aria-label="Close profile"
               class="rounded-lg p-2 text-zinc-400 hover:bg-zinc-800 hover:text-white transition-colors"
             >
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <line x1="18" y1="6" x2="6" y2="18" />
-                <line x1="6" y1="6" x2="18" y2="18" />
-              </svg>
+              <X size={18} aria-hidden="true" />
             </button>
           </div>
         </div>
@@ -929,7 +924,7 @@ export default function UserProfileModal(props: UserProfileModalProps) {
               onClick={() => setError("")}
               class="text-rose-400 hover:text-white ml-3"
             >
-              ✕
+              <X size={14} class="shrink-0" aria-hidden="true" />
             </button>
           </div>
         </Show>
@@ -942,7 +937,7 @@ export default function UserProfileModal(props: UserProfileModalProps) {
               onClick={() => setSuccessMsg("")}
               class="text-emerald-400 hover:text-white ml-3"
             >
-              ✕
+              <X size={14} class="shrink-0" aria-hidden="true" />
             </button>
           </div>
         </Show>
@@ -1015,44 +1010,56 @@ export default function UserProfileModal(props: UserProfileModalProps) {
                 {/* Active Interface Capabilities Strip */}
                 <div class="flex flex-wrap items-center gap-1.5 pt-1 border-t border-zinc-800/70 text-[11px]">
                   <span class="text-zinc-400 font-semibold mr-1">Unlocked Interface Areas:</span>
-                  <span class="rounded border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-emerald-300 font-mono">
-                    ✓ Library
+                  <span class="inline-flex items-center gap-1 rounded border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-emerald-300 font-mono">
+                    <Check size={11} aria-hidden="true" /> Library
                   </span>
                   <span
-                    class={`rounded border px-2 py-0.5 font-mono ${
+                    class={`inline-flex items-center gap-1 rounded border px-2 py-0.5 font-mono ${
                       effectiveCapabilities().canEditDashboards
                         ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
                         : "border-zinc-800 bg-zinc-900/60 text-zinc-500 line-through"
                     }`}
                   >
-                    {effectiveCapabilities().canEditDashboards ? "✓" : "✗"} Dashboards
+                    <Show when={effectiveCapabilities().canEditDashboards} fallback={<X size={11} aria-hidden="true" />}>
+                      <Check size={11} aria-hidden="true" />
+                    </Show>
+                    Dashboards
                   </span>
                   <span
-                    class={`rounded border px-2 py-0.5 font-mono ${
+                    class={`inline-flex items-center gap-1 rounded border px-2 py-0.5 font-mono ${
                       effectiveCapabilities().canManageWorkflows
                         ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
                         : "border-zinc-800 bg-zinc-900/60 text-zinc-500 line-through"
                     }`}
                   >
-                    {effectiveCapabilities().canManageWorkflows ? "✓" : "✗"} Workflows & Requests
+                    <Show when={effectiveCapabilities().canManageWorkflows} fallback={<X size={11} aria-hidden="true" />}>
+                      <Check size={11} aria-hidden="true" />
+                    </Show>
+                    Workflows & Requests
                   </span>
                   <span
-                    class={`rounded border px-2 py-0.5 font-mono ${
+                    class={`inline-flex items-center gap-1 rounded border px-2 py-0.5 font-mono ${
                       effectiveCapabilities().canManageConnections
                         ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
                         : "border-zinc-800 bg-zinc-900/60 text-zinc-500 line-through"
                     }`}
                   >
-                    {effectiveCapabilities().canManageConnections ? "✓" : "✗"} Connections / CAs / Protos
+                    <Show when={effectiveCapabilities().canManageConnections} fallback={<X size={11} aria-hidden="true" />}>
+                      <Check size={11} aria-hidden="true" />
+                    </Show>
+                    Connections / CAs / Protos
                   </span>
                   <span
-                    class={`rounded border px-2 py-0.5 font-mono ${
+                    class={`inline-flex items-center gap-1 rounded border px-2 py-0.5 font-mono ${
                       effectiveCapabilities().canManageDatabase
                         ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
                         : "border-zinc-800 bg-zinc-900/60 text-zinc-500 line-through"
                     }`}
                   >
-                    {effectiveCapabilities().canManageDatabase ? "✓" : "✗"} Database
+                    <Show when={effectiveCapabilities().canManageDatabase} fallback={<X size={11} aria-hidden="true" />}>
+                      <Check size={11} aria-hidden="true" />
+                    </Show>
+                    Database
                   </span>
                 </div>
               </div>
@@ -1265,9 +1272,9 @@ export default function UserProfileModal(props: UserProfileModalProps) {
                             chk().allowed ? "text-emerald-400" : "text-rose-400"
                           }`}
                         >
-                          <Show when={chk().allowed} fallback={<span>✗ {chk().error}</span>}>
-                            <span>
-                              ✓ Valid {chk().parent ? `sub-space under "${chk().parent}"` : "root space"} — will grant{" "}
+                          <Show when={chk().allowed} fallback={<span class="inline-flex items-center gap-1"><X size={11} aria-hidden="true" /> {chk().error}</span>}>
+                            <span class="inline-flex items-center gap-1 flex-wrap">
+                              <Check size={11} aria-hidden="true" /> Valid {chk().parent ? `sub-space under "${chk().parent}"` : "root space"} — will grant{" "}
                               <strong>{chk().normalized}:manager</strong> in SurrealDB
                             </span>
                           </Show>
@@ -1343,7 +1350,7 @@ export default function UserProfileModal(props: UserProfileModalProps) {
                               class="text-[11px] font-semibold text-rose-400 hover:text-rose-300 transition-colors flex items-center gap-1"
                               title={`Delete space "${selectedSpace()}"`}
                             >
-                              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18m-2 0v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
+                              <Trash2 size={12} aria-hidden="true" />
                               <span>{deletingSpace() ? "Deleting..." : "Delete Space"}</span>
                             </button>
                           </Show>
@@ -1401,24 +1408,26 @@ export default function UserProfileModal(props: UserProfileModalProps) {
                         <button
                           type="button"
                           onClick={() => setMemberRole("member")}
-                          class={`rounded-lg border px-3.5 py-2 text-xs font-semibold transition-colors ${
+                          class={`inline-flex items-center gap-1.5 rounded-lg border px-3.5 py-2 text-xs font-semibold transition-colors ${
                             memberRole() === "member"
                               ? "border-purple-500 bg-purple-500/20 text-purple-200"
                               : "border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-white"
                           }`}
                         >
-                          👤 Member (see &amp; use group objects, publish to group namespaces)
+                          <User size={13} aria-hidden="true" />
+                          <span>Member (see &amp; use group objects, publish to group namespaces)</span>
                         </button>
                         <button
                           type="button"
                           onClick={() => setMemberRole("manager")}
-                          class={`rounded-lg border px-3.5 py-2 text-xs font-semibold transition-colors ${
+                          class={`inline-flex items-center gap-1.5 rounded-lg border px-3.5 py-2 text-xs font-semibold transition-colors ${
                             memberRole() === "manager"
                               ? "border-amber-500 bg-amber-500/20 text-amber-200"
                               : "border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-white"
                           }`}
                         >
-                          ⭐ Manager (add/remove members, create sub-groups &amp; group namespaces)
+                          <Star size={13} aria-hidden="true" />
+                          <span>Manager (add/remove members, create sub-groups &amp; group namespaces)</span>
                         </button>
                       </div>
 
@@ -1496,7 +1505,9 @@ export default function UserProfileModal(props: UserProfileModalProps) {
                                             : "border-purple-500/40 bg-purple-500/15 text-purple-200"
                                         }`}
                                       >
-                                        {isMgr() ? "⭐ Manager" : "👤 Member"}
+                                        <Show when={isMgr()} fallback={<><User size={10} aria-hidden="true" /> Member</>}>
+                                          <Star size={10} aria-hidden="true" /> Manager
+                                        </Show>
                                       </span>
                                     </div>
 
@@ -1580,11 +1591,11 @@ export default function UserProfileModal(props: UserProfileModalProps) {
                         onChange={(e) => setNewNsOwner(e.currentTarget.value)}
                         class="h-10 w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3 font-mono text-xs text-white focus:border-purple-500 focus:outline-none"
                       >
-                        <option value="__user__">👤 Personal (only me)</option>
+                        <option value="__user__">Personal (only me)</option>
                         <For each={manageableSpaces()}>
                           {(sp) => (
                             <option value={sp.name}>
-                              👥 Group: {sp.name}
+                              Group: {sp.name}
                             </option>
                           )}
                         </For>
@@ -1640,12 +1651,12 @@ export default function UserProfileModal(props: UserProfileModalProps) {
                                 when={ns.ownerType === "group" && ns.ownerGroup}
                                 fallback={
                                   <Badge variant="secondary" class="text-[10px]">
-                                    👤 Personal
+                                    <User size={10} aria-hidden="true" /> Personal
                                   </Badge>
                                 }
                               >
                                 <Badge variant="purple" class="font-mono text-[10px]">
-                                  👥 Group: {ns.ownerGroup}
+                                  <Users size={10} aria-hidden="true" /> Group: {ns.ownerGroup}
                                 </Badge>
                               </Show>
                               <Badge variant="secondary" class="text-[10px]">
@@ -1741,10 +1752,10 @@ export default function UserProfileModal(props: UserProfileModalProps) {
                                 onChange={(e) => setTransferNsOwner(e.currentTarget.value)}
                                 class="h-8 flex-1 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 font-mono text-xs text-white"
                               >
-                                <option value="__user__">👤 Personal (me)</option>
+                                <option value="__user__">Personal (me)</option>
                                 <For each={spaces()}>
                                   {(sp) => (
-                                    <option value={sp.name}>👥 Group: {sp.name}</option>
+                                    <option value={sp.name}>Group: {sp.name}</option>
                                   )}
                                 </For>
                               </select>
@@ -1791,9 +1802,7 @@ export default function UserProfileModal(props: UserProfileModalProps) {
                 fallback={
                   <div class="rounded-xl border border-zinc-800 bg-zinc-900/60 p-6 text-center space-y-2">
                     <div class="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-purple-500/10 text-purple-400 border border-purple-500/20">
-                      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                        <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
-                      </svg>
+                      <Shield size={20} aria-hidden="true" />
                     </div>
                     <h4 class="text-sm font-bold text-white">No Parsed JWT Available</h4>
                     <p class="text-xs text-zinc-400 max-w-md mx-auto">
@@ -1972,7 +1981,7 @@ export default function UserProfileModal(props: UserProfileModalProps) {
                       onClick={copyClaimsJson}
                     >
                       <Show when={copiedJson()} fallback={<span>Copy JSON</span>}>
-                        <span class="text-emerald-300">✓ Copied!</span>
+                        <span class="inline-flex items-center gap-1 text-emerald-300"><Check size={12} aria-hidden="true" /> Copied!</span>
                       </Show>
                     </Button>
                   </div>

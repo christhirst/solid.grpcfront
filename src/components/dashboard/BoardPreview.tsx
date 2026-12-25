@@ -1,4 +1,5 @@
 import { For, Show, onMount } from "solid-js";
+import { ExternalLink, Users } from "lucide-solid";
 import { createClientResource } from "~/lib/clientResource";
 import { Badge } from "~/components/ui/badge";
 import { Card } from "~/components/ui/card";
@@ -76,7 +77,7 @@ export default function BoardPreview(props: BoardPreviewProps) {
             class="ml-auto flex items-center gap-1.5 text-sm font-semibold text-purple-400 transition-colors hover:text-purple-300"
           >
             <span>Open Public View</span>
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line></svg>
+            <ExternalLink size={12} class="shrink-0" aria-hidden="true" />
           </a>
         </div>
 
@@ -93,7 +94,7 @@ export default function BoardPreview(props: BoardPreviewProps) {
             <For each={props.dash.tags}>
               {(tag) => (
                 <Badge variant="purple" class="gap-1 font-mono text-xs">
-                  <span class="opacity-70">👥</span>
+                  <Users size={12} class="shrink-0 opacity-70" aria-hidden="true" />
                   <span>{tag}</span>
                 </Badge>
               )}

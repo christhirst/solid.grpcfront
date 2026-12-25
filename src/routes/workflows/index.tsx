@@ -1,6 +1,7 @@
 import { createSignal, createMemo, onMount, onCleanup, For, Show } from "solid-js";
 import { isServer } from "solid-js/web";
 import { A } from "@solidjs/router";
+import { Activity, AlertTriangle, ArrowRight, Check, Copy, Download, LayoutGrid, Link2, Loader2, Plus, RefreshCw, Search, Trash2, Workflow } from "lucide-solid";
 import { createClientResource } from "~/lib/clientResource";
 
 import { collectWorkflowDownstreamVariables, getWorkflowDashboardUsage } from "~/lib/workflowVariableChecker";
@@ -148,7 +149,7 @@ export default function Workflows() {
     const usage = getWorkflowDashboardUsage(workflow, dashboards() || []);
     let confirmMsg = `Are you sure you want to delete workflow "${workflow.name || "Untitled"}"?`;
     if (usage.count > 0) {
-      confirmMsg = `⚠️ WARNING: This workflow is actively configured in ${usage.count} dashboard(s):\n• ${usage.dashboardNames.join("\n• ")}\n\nDeleting it may break these dashboards. Are you sure you want to proceed?`;
+      confirmMsg = `WARNING: This workflow is actively configured in ${usage.count} dashboard(s):\n• ${usage.dashboardNames.join("\n• ")}\n\nDeleting it may break these dashboards. Are you sure you want to proceed?`;
     }
     if (!confirm(confirmMsg)) return;
     
@@ -227,14 +228,11 @@ export default function Workflows() {
             title="Refresh workflows list (auto-refreshes every 30s while visible)"
             class="btn-secondary flex items-center gap-2 text-xs"
           >
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 0 1-15.5 6.3L3 16"></path><path d="M3 21v-5h5"></path><path d="M3 12a9 9 0 0 1 15.5-6.3L21 8"></path><path d="M21 3v5h-5"></path></svg>
+            <RefreshCw size={15} class="shrink-0" aria-hidden="true" />
             Refresh
           </button>
           <A href="/workflows/new" class="btn-primary hover-lift glow-effect group flex items-center gap-2">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" class="transition-transform group-hover:scale-110" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <line x1="12" y1="5" x2="12" y2="19"></line>
-              <line x1="5" y1="12" x2="19" y2="12"></line>
-            </svg>
+            <Plus size={18} class="shrink-0 transition-transform group-hover:scale-110" aria-hidden="true" />
             New Workflow
           </A>
         </div>
@@ -243,7 +241,7 @@ export default function Workflows() {
       {/* Search */}
       <div class="mb-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div class="relative w-full sm:max-w-md">
-          <svg class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#5a5a6e]" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"></circle><path d="m21 21-4.3-4.3"></path></svg>
+          <Search size={18} class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#5a5a6e]" aria-hidden="true" />
           <input
             onInput={(e) => handleSearch(e.currentTarget.value)}
             class="w-full rounded-xl border border-[#1e1e2e] bg-[#12121a] py-3 pl-10 pr-4 text-base text-white outline-none transition-colors placeholder:text-[#5a5a6e] focus:border-blue-500"
@@ -280,7 +278,7 @@ export default function Workflows() {
       <Show when={error()}>
         <div class="mb-6 p-4 rounded-xl border border-rose-500/40 bg-rose-950/30 text-rose-200 flex items-center justify-between shadow-lg">
           <div class="flex items-center gap-3">
-            <span class="text-2xl">⚠️</span>
+            <AlertTriangle size={22} class="shrink-0 text-rose-400" aria-hidden="true" />
             <div>
               <div class="font-bold text-sm text-white">Database Connection Error</div>
               <div class="text-xs text-rose-300/90 font-mono mt-0.5">{error()}</div>
@@ -305,11 +303,7 @@ export default function Workflows() {
           <Show when={!error() && !noAccess()}>
             <div class="card flex flex-col items-center justify-center p-16 text-center border-dashed border-[#2a2a3a]">
               <div class="mb-6 rounded-full bg-[#1e1e2e] p-6 text-[#5b5b6e]">
-                <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-                  <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
-                  <circle cx="8.5" cy="8.5" r="1.5"></circle>
-                  <polyline points="21 15 16 10 5 21"></polyline>
-                </svg>
+                <Workflow size={48} class="shrink-0" stroke-width={1.5} aria-hidden="true" />
               </div>
               <h3 class="mb-2 text-xl font-bold text-white">
                 {searchQuery() ? "No matching workflows" : "No workflows found"}
@@ -351,21 +345,22 @@ export default function Workflows() {
                   <div>
                     <div class="mb-4 flex items-center justify-between relative z-10">
                       <div class="flex h-10 w-10 items-center justify-center rounded-lg bg-gradient-to-br from-indigo-500/20 to-purple-500/20 text-indigo-400 ring-1 ring-indigo-500/30">
-                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                          <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline>
-                        </svg>
+                        <Activity size={20} class="shrink-0" aria-hidden="true" />
                       </div>
                       
                       <div class="flex flex-wrap items-center justify-end gap-1.5">
                         <Show when={downstreamVars().length > 0}>
                           <span
-                            class="rounded-full border border-indigo-500/35 bg-indigo-500/15 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wide text-indigo-200 backdrop-blur-sm"
+                            class="inline-flex items-center gap-1 rounded-full border border-indigo-500/35 bg-indigo-500/15 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wide text-indigo-200 backdrop-blur-sm"
                             title={varsTooltip()}
                           >
-                            📥 {downstreamVars().length} {downstreamVars().length === 1 ? "Var" : "Vars"}
-                            <Show when={defaultsSetCount() > 0}>
-                              {" "}· {defaultsSetCount()} Default{defaultsSetCount() === 1 ? "" : "s"}
-                            </Show>
+                            <Download size={10} class="shrink-0" aria-hidden="true" />
+                            <span>
+                              {downstreamVars().length} {downstreamVars().length === 1 ? "Var" : "Vars"}
+                              <Show when={defaultsSetCount() > 0}>
+                                {" "}· {defaultsSetCount()} Default{defaultsSetCount() === 1 ? "" : "s"}
+                              </Show>
+                            </span>
                           </span>
                         </Show>
 
@@ -374,7 +369,7 @@ export default function Workflows() {
                             class="inline-flex items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300 backdrop-blur-sm"
                             title={`Webhook trigger active · Default mode: ${(workflow.webhook?.mode || "async").toUpperCase()} · Auth: ${workflow.webhook?.authMode || "bearer_token"}${workflow.webhook?.triggerCount ? ` · Runs: ${workflow.webhook.triggerCount}` : ""}`}
                           >
-                            <span>🔗</span>
+                            <Link2 size={10} class="shrink-0" aria-hidden="true" />
                             <span>Webhook</span>
                           </span>
                         </Show>
@@ -398,9 +393,7 @@ export default function Workflows() {
                                 class="inline-flex items-center gap-1 rounded-full border border-slate-700/60 bg-slate-800/60 px-2 py-0.5 text-[10px] font-medium text-slate-300 backdrop-blur-sm"
                                 title="Not configured in any dashboard or webhook. Can be safely deleted."
                               >
-                                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" class="text-emerald-400">
-                                  <polyline points="20 6 9 17 4 12"></polyline>
-                                </svg>
+                                <Check size={11} class="shrink-0 text-emerald-400" stroke-width={2.5} aria-hidden="true" />
                                 <span>0 Dashboards • Safe to delete</span>
                               </span>
                             </Show>
@@ -410,12 +403,7 @@ export default function Workflows() {
                             class="inline-flex items-center gap-1 rounded-full border border-blue-500/40 bg-blue-500/15 px-2 py-0.5 text-[10px] font-semibold text-blue-300 backdrop-blur-sm"
                             title={`Configured in ${usage().count} dashboard(s): ${usage().dashboardNames.join(", ")}`}
                           >
-                            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="text-blue-400">
-                              <rect x="3" y="3" width="7" height="7"></rect>
-                              <rect x="14" y="3" width="7" height="7"></rect>
-                              <rect x="14" y="14" width="7" height="7"></rect>
-                              <rect x="3" y="14" width="7" height="7"></rect>
-                            </svg>
+                            <LayoutGrid size={11} class="shrink-0 text-blue-400" aria-hidden="true" />
                             <span>{usage().count} {usage().count === 1 ? "Dashboard" : "Dashboards"}</span>
                           </span>
                         </Show>
@@ -461,17 +449,9 @@ export default function Workflows() {
                         >
                           <Show
                             when={isCloning() === workflow.id}
-                            fallback={
-                              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                                <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
-                                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
-                              </svg>
-                            }
+                            fallback={<Copy size={17} class="shrink-0" aria-hidden="true" />}
                           >
-                            <svg class="animate-spin h-4 w-4 text-blue-400" viewBox="0 0 24 24" fill="none">
-                              <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
-                              <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
-                            </svg>
+                            <Loader2 size={16} class="shrink-0 animate-spin text-blue-400" aria-hidden="true" />
                           </Show>
                         </button>
                         <Show when={workflow.permissions?.canDelete !== false}>
@@ -481,11 +461,7 @@ export default function Workflows() {
                             disabled={isDeleting() === workflow.id}
                             title="Delete Workflow"
                           >
-                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                              <path d="M3 6h18"></path>
-                              <path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"></path>
-                              <path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"></path>
-                            </svg>
+                            <Trash2 size={18} class="shrink-0" aria-hidden="true" />
                           </button>
                         </Show>
                       </div>
@@ -502,10 +478,7 @@ export default function Workflows() {
                   <span>Last updated: {new Date(workflow.updated_at || Date.now()).toISOString().split('T')[0]}</span>
                   <span class="flex items-center gap-1 group-hover:text-white transition-colors">
                     Edit Flow
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                      <line x1="5" y1="12" x2="19" y2="12"></line>
-                      <polyline points="12 5 19 12 12 19"></polyline>
-                    </svg>
+                    <ArrowRight size={14} class="shrink-0" aria-hidden="true" />
                   </span>
                 </div>
               </A>

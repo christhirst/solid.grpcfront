@@ -1,4 +1,5 @@
 import { For, Show, Switch, Match, createSignal, createEffect } from "solid-js";
+import { Activity, Check, ChevronDown, Eye, EyeOff, Loader2, Play, XCircle } from "lucide-solid";
 import {
   formatListFieldValue,
   parseListFieldValue,
@@ -106,7 +107,9 @@ function FormFieldInput(props: {
                 title={revealed() ? "Hide password" : "Show password"}
                 aria-label={revealed() ? "Hide password" : "Show password"}
               >
-                {revealed() ? "🙈" : "👁️"}
+                <Show when={revealed()} fallback={<Eye size={14} class="shrink-0" aria-hidden="true" />}>
+                  <EyeOff size={14} class="shrink-0" aria-hidden="true" />
+                </Show>
               </button>
             </div>
           );
@@ -261,7 +264,9 @@ function FormFieldInput(props: {
                       selected() ? "border-purple-400 bg-purple-500 text-white" : "border-[#5b5b6e]"
                     }`}
                   >
-                    <Show when={selected()}>✓</Show>
+                    <Show when={selected()}>
+                      <Check size={10} class="shrink-0" stroke-width={3} aria-hidden="true" />
+                    </Show>
                   </span>
                   <span>{opt}</span>
                 </button>
@@ -402,11 +407,9 @@ export function DashboardButtonFormWidget(props: DashboardButtonFormWidgetProps)
                       }`}
                       title={showResponse() ? "Hide response output" : "Show response output"}
                     >
-                      <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                        <Show when={showResponse()} fallback={<polygon points="5 3 19 12 5 21 5 3"></polygon>}>
-                          <polyline points="6 9 12 15 18 9"></polyline>
-                        </Show>
-                      </svg>
+                      <Show when={showResponse()} fallback={<Play size={11} class="shrink-0" aria-hidden="true" />}>
+                        <ChevronDown size={11} class="shrink-0" aria-hidden="true" />
+                      </Show>
                       <span>{showResponse() ? "Response" : "Show Response"}</span>
                     </button>
                   </Show>
@@ -506,12 +509,12 @@ export function DashboardButtonFormWidget(props: DashboardButtonFormWidgetProps)
                 <div class={`rounded-xl border ${theme().outputBorder} ${theme().outputBg} p-3.5 space-y-2.5 transition-all`}>
                   <div class="flex items-center justify-between text-xs font-bold text-zinc-300 border-b border-zinc-800/60 pb-1.5">
                     <span class="flex items-center gap-1.5">
-                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline></svg>
+                      <Activity size={12} class="shrink-0" aria-hidden="true" />
                       <span>Response</span>
                     </span>
                     <Show when={props.responseOutcome?.status === "running"}>
                       <span class="text-[10px] text-purple-400 flex items-center gap-1 font-normal animate-pulse">
-                        <svg class="animate-spin h-3 w-3" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path></svg>
+                        <Loader2 size={12} class="shrink-0 animate-spin" aria-hidden="true" />
                         Executing...
                       </span>
                     </Show>
@@ -577,7 +580,10 @@ export function DashboardButtonFormWidget(props: DashboardButtonFormWidgetProps)
                                     title="Copy value"
                                   >
                                     <Show when={copiedFieldId() === f.id} fallback={<span>Copy</span>}>
-                                      <span class="text-emerald-400 font-semibold">✓ Copied</span>
+                                      <span class="inline-flex items-center gap-1 text-emerald-400 font-semibold">
+                                        <Check size={10} class="shrink-0" aria-hidden="true" />
+                                        <span>Copied</span>
+                                      </span>
                                     </Show>
                                   </button>
                                 </Show>
@@ -635,19 +641,19 @@ function ButtonContent(props: { state: WidgetExecutionState; label: string }) {
   return (
     <>
       <Show when={props.state === "idle"}>
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
+        <Play size={16} class="shrink-0" stroke-width={2.5} aria-hidden="true" />
         <span>{props.label}</span>
       </Show>
       <Show when={props.state === "running"}>
-        <svg class="animate-spin h-4 w-4 text-purple-400" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>
+        <Loader2 size={16} class="shrink-0 animate-spin text-purple-400" aria-hidden="true" />
         <span>Running...</span>
       </Show>
       <Show when={props.state === "success"}>
-        <svg class="animate-bounce h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"></polyline></svg>
+        <Check size={16} class="shrink-0 animate-bounce" stroke-width={3} aria-hidden="true" />
         <span>Success!</span>
       </Show>
       <Show when={props.state === "error"}>
-        <svg class="animate-pulse h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><circle cx="12" cy="12" r="10"></circle><line x1="15" y1="9" x2="9" y2="15"></line><line x1="9" y1="9" x2="15" y2="15"></line></svg>
+        <XCircle size={16} class="shrink-0 animate-pulse" stroke-width={2.5} aria-hidden="true" />
         <span>Failed</span>
       </Show>
     </>

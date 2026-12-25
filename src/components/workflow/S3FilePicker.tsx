@@ -1,4 +1,5 @@
 import { createSignal, createMemo, For, Show } from "solid-js";
+import { Check, ChevronDown, ChevronUp, HardDrive, RefreshCw, Search, XCircle } from "lucide-solid";
 
 export interface S3FilePickerProps {
   /** Available saved connections (all or pre-filtered to type === "s3") */
@@ -170,7 +171,8 @@ export default function S3FilePicker(props: S3FilePickerProps) {
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div>
               <span class="text-xs font-bold text-amber-300 flex items-center gap-1.5">
-                🪣 S3 Bucket File Browser &amp; Selector
+                <HardDrive size={13} class="shrink-0" aria-hidden="true" />
+                <span>S3 Bucket File Browser &amp; Selector</span>
               </span>
               <p class="text-[11px] text-slate-400">
                 Browse objects in the bucket to pick specific files, or leave selection empty to dynamically pass all files matching Prefix / Pattern at runtime.
@@ -180,9 +182,22 @@ export default function S3FilePicker(props: S3FilePickerProps) {
               type="button"
               onClick={loadFiles}
               disabled={loading()}
-              class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-amber-600/20 hover:bg-amber-600/30 text-amber-300 border border-amber-500/30 transition-colors disabled:opacity-50"
+              class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-amber-600/20 hover:bg-amber-600/30 text-amber-300 border border-amber-500/30 transition-colors disabled:opacity-50"
             >
-              {loading() ? "Listing Bucket..." : hasLoaded() ? "↻ Refresh Bucket Files" : "🔍 Browse Bucket Files"}
+              <Show when={!loading()} fallback={<span>Listing Bucket...</span>}>
+                <Show
+                  when={hasLoaded()}
+                  fallback={
+                    <>
+                      <Search size={12} class="shrink-0" aria-hidden="true" />
+                      <span>Browse Bucket Files</span>
+                    </>
+                  }
+                >
+                  <RefreshCw size={12} class="shrink-0" aria-hidden="true" />
+                  <span>Refresh Bucket Files</span>
+                </Show>
+              </Show>
             </button>
           </div>
 
@@ -253,8 +268,9 @@ export default function S3FilePicker(props: S3FilePickerProps) {
           </Show>
 
           <Show when={error()}>
-            <div class="p-2 rounded bg-red-950/50 border border-red-500/30 text-xs text-red-300 font-mono">
-              ✗ {error()}
+            <div class="p-2 rounded bg-red-950/50 border border-red-500/30 text-xs text-red-300 font-mono flex items-center gap-1.5">
+              <XCircle size={13} class="shrink-0" aria-hidden="true" />
+              <span>{error()}</span>
             </div>
           </Show>
 
@@ -315,10 +331,13 @@ export default function S3FilePicker(props: S3FilePickerProps) {
                               e.stopPropagation();
                               handleCopy(obj.s3Uri);
                             }}
-                            class="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[10px] text-slate-300"
+                            class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[10px] text-slate-300"
                             title="Copy s3:// URI"
                           >
-                            {copiedUri() === obj.s3Uri ? "✓ Copied" : "Copy URI"}
+                            <Show when={copiedUri() === obj.s3Uri} fallback="Copy URI">
+                              <Check size={10} class="shrink-0" aria-hidden="true" />
+                              <span>Copied</span>
+                            </Show>
                           </button>
                         </div>
                       </div>
@@ -345,16 +364,22 @@ export default function S3FilePicker(props: S3FilePickerProps) {
             }}
             class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-semibold bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border border-amber-500/30 transition-colors"
           >
-            <span>🪣 Insert S3 Filename / URI</span>
-            <span class="text-[10px] opacity-75">{quickOpen() ? "▲" : "▼"}</span>
+            <span class="inline-flex items-center gap-1.5">
+              <HardDrive size={12} class="shrink-0" aria-hidden="true" />
+              <span>Insert S3 Filename / URI</span>
+            </span>
+            <Show when={quickOpen()} fallback={<ChevronDown size={11} class="shrink-0 opacity-75" aria-hidden="true" />}>
+              <ChevronUp size={11} class="shrink-0 opacity-75" aria-hidden="true" />
+            </Show>
           </button>
         </div>
 
         <Show when={quickOpen()}>
           <div class="mt-2 p-3 rounded-lg bg-slate-950/90 border border-amber-500/30 space-y-2.5">
             <div class="flex flex-wrap items-center justify-between gap-2">
-              <span class="text-xs font-bold text-amber-300">
-                🪣 Pick S3 File Reference (Zero-Copy URI / Filename)
+              <span class="text-xs font-bold text-amber-300 inline-flex items-center gap-1.5">
+                <HardDrive size={13} class="shrink-0" aria-hidden="true" />
+                <span>Pick S3 File Reference (Zero-Copy URI / Filename)</span>
               </span>
               <div class="flex items-center gap-1.5 text-[11px]">
                 <span class="text-slate-400">Format:</span>
@@ -394,7 +419,7 @@ export default function S3FilePicker(props: S3FilePickerProps) {
                   <For each={s3Connections()}>
                     {(conn) => (
                       <option value={conn.id}>
-                        🪣 {conn.name} ({conn.bucket})
+                        {conn.name} ({conn.bucket})
                       </option>
                     )}
                   </For>
@@ -426,8 +451,9 @@ export default function S3FilePicker(props: S3FilePickerProps) {
               </div>
 
               <Show when={error()}>
-                <div class="p-2 rounded bg-red-950/50 border border-red-500/30 text-xs text-red-300 font-mono">
-                  ✗ {error()}
+                <div class="p-2 rounded bg-red-950/50 border border-red-500/30 text-xs text-red-300 font-mono flex items-center gap-1.5">
+                  <XCircle size={13} class="shrink-0" aria-hidden="true" />
+                  <span>{error()}</span>
                 </div>
               </Show>
 
@@ -452,9 +478,12 @@ export default function S3FilePicker(props: S3FilePickerProps) {
                             <button
                               type="button"
                               onClick={() => handleCopy(formatted())}
-                              class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[10px] text-slate-300"
+                              class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[10px] text-slate-300"
                             >
-                              {copiedUri() === formatted() ? "✓ Copied" : "Copy"}
+                              <Show when={copiedUri() === formatted()} fallback="Copy">
+                                <Check size={10} class="shrink-0" aria-hidden="true" />
+                                <span>Copied</span>
+                              </Show>
                             </button>
                             <Show when={props.onInsertReference}>
                               <button

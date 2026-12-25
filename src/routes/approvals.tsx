@@ -6,6 +6,17 @@ import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { TabsList, TabsTrigger } from "~/components/ui/tabs";
 import { ActionMessageBanner, type ActionMessage } from "~/components/ui/ActionMessageBanner";
+import {
+  BarChart3,
+  Check,
+  CheckCircle2,
+  Clock,
+  Lock,
+  RefreshCw,
+  ScrollText,
+  Users,
+  X,
+} from "lucide-solid";
 import type { ApprovalDecision, PendingApprovalInfo } from "~/lib/workflowApproval";
 
 interface PendingApprovalItem {
@@ -239,19 +250,7 @@ export default function ApprovalsPage() {
               disabled={loading()}
               class="min-h-[44px] sm:min-h-[36px]"
             >
-              <svg
-                width="14"
-                height="14"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                class={loading() ? "animate-spin" : ""}
-              >
-                <polyline points="23 4 23 10 17 10"></polyline>
-                <polyline points="1 20 1 14 7 14"></polyline>
-                <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
-              </svg>
+              <RefreshCw size={14} class={loading() ? "animate-spin" : ""} aria-hidden="true" />
               <span>Refresh</span>
             </Button>
           </div>
@@ -272,7 +271,9 @@ export default function ApprovalsPage() {
           when={!unauthorized()}
           fallback={
             <Card class="p-8 text-center space-y-4 border-zinc-800 bg-zinc-950/80">
-              <div class="text-3xl">🔐</div>
+              <div class="flex justify-center text-zinc-400">
+                <Lock size={30} aria-hidden="true" />
+              </div>
               <h2 class="text-lg font-bold text-white">Sign in to view approvals</h2>
               <p class="text-sm text-zinc-400 max-w-md mx-auto">
                 Pending workflow approvals are scoped to your authenticated user and group memberships.
@@ -328,7 +329,9 @@ export default function ApprovalsPage() {
               when={pending().length > 0}
               fallback={
                 <Card class="p-10 text-center border-dashed border-zinc-800 bg-zinc-950/60 space-y-2">
-                  <div class="text-3xl">✅</div>
+                  <div class="flex justify-center text-emerald-400">
+                    <CheckCircle2 size={30} aria-hidden="true" />
+                  </div>
                   <h2 class="text-base font-bold text-white">No pending approvals</h2>
                   <p class="text-sm text-zinc-400">
                     There are currently no workflows waiting for approval from your active groups.
@@ -350,17 +353,17 @@ export default function ApprovalsPage() {
                           <div class="space-y-1.5 min-w-0">
                             <div class="flex flex-wrap items-center gap-2">
                               <Badge variant="amber" class="text-[11px]">
-                                ⏳ Waiting Approval
+                                <Clock size={11} aria-hidden="true" /> Waiting Approval
                               </Badge>
                               <Badge variant="purple" class="text-[11px] font-mono">
-                                👥 {item.pendingApproval.group}
+                                <Users size={11} aria-hidden="true" /> {item.pendingApproval.group}
                               </Badge>
                               <Badge variant={srcBadge().variant} class="text-[11px]">
                                 {srcBadge().label}
                               </Badge>
                               <Show when={remaining()}>
                                 <Badge variant="outline" class="text-[11px] text-amber-300 border-amber-500/30">
-                                  ⏱ {remaining()}
+                                  <Clock size={11} aria-hidden="true" /> {remaining()}
                                 </Badge>
                               </Show>
                             </div>
@@ -376,7 +379,7 @@ export default function ApprovalsPage() {
                             >
                               <div class="pt-1 space-y-1">
                                 <h2 class="text-lg sm:text-xl font-bold text-white flex items-center gap-2">
-                                  <span>📊</span>
+                                  <BarChart3 size={18} class="text-blue-400 shrink-0" aria-hidden="true" />
                                   <span>{item.dashboardName || "Dashboard"}</span>
                                 </h2>
                                 <Show
@@ -440,8 +443,9 @@ export default function ApprovalsPage() {
                         <Show
                           when={item.canAct}
                           fallback={
-                            <div class="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200">
-                              🔒 {item.blockedReason || "You cannot approve this step."}
+                            <div class="flex items-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200">
+                              <Lock size={13} class="shrink-0" aria-hidden="true" />
+                              <span>{item.blockedReason || "You cannot approve this step."}</span>
                             </div>
                           }
                         >
@@ -465,7 +469,7 @@ export default function ApprovalsPage() {
                                 disabled={isBusy()}
                                 class="flex-1 sm:flex-none min-h-[44px] sm:min-h-[38px] bg-emerald-600/25 hover:bg-emerald-600/40 text-emerald-200 border-emerald-500/40 px-4"
                               >
-                                <Show when={isBusy()} fallback={<span>✓ Approve &amp; Continue</span>}>
+                                <Show when={isBusy()} fallback={<span class="inline-flex items-center gap-1.5"><Check size={14} aria-hidden="true" /> Approve &amp; Continue</span>}>
                                   <span>Processing...</span>
                                 </Show>
                               </Button>
@@ -476,7 +480,7 @@ export default function ApprovalsPage() {
                                 disabled={isBusy()}
                                 class="flex-1 sm:flex-none min-h-[44px] sm:min-h-[38px] px-4"
                               >
-                                ✕ Reject
+                                <X size={14} aria-hidden="true" /> Reject
                               </Button>
                             </div>
                           </div>
@@ -495,7 +499,9 @@ export default function ApprovalsPage() {
               when={history().length > 0}
               fallback={
                 <Card class="p-10 text-center border-dashed border-zinc-800 bg-zinc-950/60 space-y-2">
-                  <div class="text-3xl">📜</div>
+                  <div class="flex justify-center text-zinc-500">
+                    <ScrollText size={30} aria-hidden="true" />
+                  </div>
                   <h2 class="text-base font-bold text-white">No approval history yet</h2>
                   <p class="text-sm text-zinc-400">
                     Approved, rejected, and expired workflow gates for your groups will appear here.
@@ -511,21 +517,21 @@ export default function ApprovalsPage() {
                         <div class="flex flex-wrap items-center gap-2">
                           <Switch>
                             <Match when={entry.decision === "approved"}>
-                              <Badge variant="success">✓ Approved</Badge>
+                              <Badge variant="success"><Check size={11} aria-hidden="true" /> Approved</Badge>
                             </Match>
                             <Match when={entry.decision === "rejected"}>
-                              <Badge variant="destructive">✕ Rejected</Badge>
+                              <Badge variant="destructive"><X size={11} aria-hidden="true" /> Rejected</Badge>
                             </Match>
                             <Match when={entry.decision === "expired"}>
-                              <Badge variant="amber">⏱ Expired</Badge>
+                              <Badge variant="amber"><Clock size={11} aria-hidden="true" /> Expired</Badge>
                             </Match>
                           </Switch>
                           <Badge variant="purple" class="text-[11px] font-mono">
-                            👥 {entry.group}
+                            <Users size={11} aria-hidden="true" /> {entry.group}
                           </Badge>
                           <Show when={entry.dashboardName}>
-                            <span class="text-sm font-bold text-white">
-                              📊 {entry.dashboardName}
+                            <span class="inline-flex items-center gap-1.5 text-sm font-bold text-white">
+                              <BarChart3 size={14} class="text-blue-400 shrink-0" aria-hidden="true" /> {entry.dashboardName}
                             </span>
                           </Show>
                         </div>

@@ -1,5 +1,7 @@
 import { createEffect, createMemo, createSignal, For, Match, onCleanup, Show, Switch } from "solid-js";
 import { isServer } from "solid-js/web";
+import { Check, Hourglass, Link2, Play, RefreshCw, X } from "lucide-solid";
+import StepTypeIcon from "~/components/workflow/StepTypeIcon";
 import { Card } from "~/components/ui/card";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
@@ -404,7 +406,7 @@ export function PipelineWidget(props: PipelineWidgetProps) {
       {/* Header */}
       <div class="flex flex-wrap items-center justify-between gap-2 pb-3 mb-3 border-b border-[#2a2a3a]">
         <div class="flex flex-wrap items-center gap-2 min-w-0">
-          <span class="text-base leading-none">🔗</span>
+          <Link2 size={16} class="shrink-0 text-teal-300" aria-hidden="true" />
           <h3 class="text-sm font-bold text-white truncate">
             {props.btn.label || props.workflow?.name || "Workflow Pipeline"}
           </h3>
@@ -438,19 +440,7 @@ export function PipelineWidget(props: PipelineWidgetProps) {
             class="min-h-[44px] sm:min-h-[30px] sm:h-7 px-2 text-xs text-[#8b8b9e] hover:text-white"
             title="Refresh latest run"
           >
-            <svg
-              width="13"
-              height="13"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              class={loadingLatest() ? "animate-spin" : ""}
-            >
-              <polyline points="23 4 23 10 17 10"></polyline>
-              <polyline points="1 20 1 14 7 14"></polyline>
-              <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
-            </svg>
+            <RefreshCw size={13} class={loadingLatest() ? "shrink-0 animate-spin" : "shrink-0"} aria-hidden="true" />
           </Button>
 
           <Show when={allowTrigger() && cleanWfId()}>
@@ -464,7 +454,12 @@ export function PipelineWidget(props: PipelineWidgetProps) {
             >
               <Show
                 when={triggering() || snapshot().status === "running"}
-                fallback={<span>▶ Run</span>}
+                fallback={
+                  <span class="inline-flex items-center gap-1">
+                    <Play size={11} class="shrink-0 fill-current" aria-hidden="true" />
+                    <span>Run</span>
+                  </span>
+                }
               >
                 <span class="inline-flex items-center gap-1.5">
                   <span class="w-2.5 h-2.5 rounded-full border-2 border-teal-300 border-t-transparent animate-spin"></span>
@@ -605,25 +600,25 @@ export function PipelineWidget(props: PipelineWidgetProps) {
                           title={`${node.label} (${node.stepType}) — ${getStatusLabel(status())}${stepState().error ? `: ${stepState().error}` : ""}`}
                           class={`relative w-[52px] h-[52px] rounded-full border-2 flex items-center justify-center text-lg transition-all duration-300 cursor-pointer focus:outline-none ${getBubbleClasses(status(), isSelected())}`}
                         >
-                          <span>{node.icon}</span>
+                          <StepTypeIcon type={node.stepType} size={18} />
                         </button>
 
                         {/* Corner status badge */}
                         <Switch>
                           <Match when={status() === "success"}>
                             <span
-                              class="absolute -top-1 -right-1 w-5 h-5 rounded-full bg-emerald-500 text-[#052e16] border-2 border-[#0a0a0f] flex items-center justify-center text-[10px] font-black shadow"
+                              class="absolute -top-1 -right-1 w-5 h-5 rounded-full bg-emerald-500 text-[#052e16] border-2 border-[#0a0a0f] flex items-center justify-center shadow"
                               aria-hidden="true"
                             >
-                              ✓
+                              <Check size={10} class="shrink-0" stroke-width={3} aria-hidden="true" />
                             </span>
                           </Match>
                           <Match when={status() === "failed"}>
                             <span
-                              class="absolute -top-1 -right-1 w-5 h-5 rounded-full bg-rose-500 text-white border-2 border-[#0a0a0f] flex items-center justify-center text-[10px] font-black shadow"
+                              class="absolute -top-1 -right-1 w-5 h-5 rounded-full bg-rose-500 text-white border-2 border-[#0a0a0f] flex items-center justify-center shadow"
                               aria-hidden="true"
                             >
-                              ✕
+                              <X size={10} class="shrink-0" stroke-width={3} aria-hidden="true" />
                             </span>
                           </Match>
                           <Match when={status() === "running"}>
@@ -636,10 +631,10 @@ export function PipelineWidget(props: PipelineWidgetProps) {
                           </Match>
                           <Match when={status() === "waiting_approval"}>
                             <span
-                              class="absolute -top-1 -right-1 w-5 h-5 rounded-full bg-amber-500 text-[#050508] border-2 border-[#0a0a0f] flex items-center justify-center text-[10px] font-black shadow"
+                              class="absolute -top-1 -right-1 w-5 h-5 rounded-full bg-amber-500 text-[#050508] border-2 border-[#0a0a0f] flex items-center justify-center shadow"
                               aria-hidden="true"
                             >
-                              ⏳
+                              <Hourglass size={10} class="shrink-0" stroke-width={2.5} aria-hidden="true" />
                             </span>
                           </Match>
                         </Switch>
@@ -685,7 +680,7 @@ export function PipelineWidget(props: PipelineWidgetProps) {
             <div class="mt-3 rounded-xl border border-[#2a2a3a] bg-[#12121a] p-3 text-xs space-y-2">
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <div class="flex flex-wrap items-center gap-2 min-w-0">
-                  <span class="text-sm">{node().icon}</span>
+                  <StepTypeIcon type={node().stepType} size={14} />
                   <span class="font-bold text-white font-mono truncate">{node().id}</span>
                   <Badge variant="outline" class="text-[10px] px-1.5 py-0 font-mono">
                     {node().stepType}
@@ -709,10 +704,10 @@ export function PipelineWidget(props: PipelineWidgetProps) {
                   <button
                     type="button"
                     onClick={() => setSelectedStepId(null)}
-                    class="min-h-[32px] px-1.5 text-[#8b8b9e] hover:text-white transition-colors"
+                    class="min-h-[32px] px-1.5 text-[#8b8b9e] hover:text-white transition-colors inline-flex items-center justify-center"
                     aria-label="Close step details"
                   >
-                    ✕
+                    <X size={13} class="shrink-0" aria-hidden="true" />
                   </button>
                 </div>
               </div>
@@ -720,9 +715,12 @@ export function PipelineWidget(props: PipelineWidgetProps) {
               <Show when={st().status === "waiting_approval"}>
                 <div class="rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5 text-amber-200 space-y-1">
                   <div class="flex flex-wrap items-center justify-between gap-2">
-                    <span class="font-semibold">
-                      ⏳ Waiting for approval from group{" "}
-                      <code class="font-mono text-amber-300">{st().approvalGroup || "configured group"}</code>
+                    <span class="font-semibold inline-flex items-center gap-1.5">
+                      <Hourglass size={12} class="shrink-0" aria-hidden="true" />
+                      <span>
+                        Waiting for approval from group{" "}
+                        <code class="font-mono text-amber-300">{st().approvalGroup || "configured group"}</code>
+                      </span>
                     </span>
                     <a
                       href="/approvals"

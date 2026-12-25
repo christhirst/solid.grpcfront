@@ -1,4 +1,5 @@
 import { For, Match, Show, Switch, createMemo, createSignal, onCleanup } from "solid-js";
+import { Check } from "lucide-solid";
 import { createForm, getValues, reset, setValue, validate } from "@modular-forms/solid";
 import type {
   EffectiveWidgetConfig,
@@ -432,7 +433,9 @@ export function DashboardSurveyWidget(props: DashboardSurveyWidgetProps) {
                                               : "border-[#5b5b6e]"
                                           }`}
                                         >
-                                          <Show when={selected()}>✓</Show>
+                                          <Show when={selected()}>
+                                            <Check size={10} class="shrink-0" stroke-width={3} aria-hidden="true" />
+                                          </Show>
                                         </span>
                                         <span>{opt}</span>
                                       </button>
@@ -544,8 +547,8 @@ export function DashboardSurveyWidget(props: DashboardSurveyWidgetProps) {
       {/* Completion screen */}
       <Show when={completed()}>
         <div class="flex flex-col items-center gap-3 py-4 text-center survey-step-enter">
-          <div class="w-12 h-12 rounded-full bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center text-emerald-300 text-xl">
-            ✓
+          <div class="w-12 h-12 rounded-full bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center text-emerald-300">
+            <Check size={22} class="shrink-0" aria-hidden="true" />
           </div>
           <h4 class="text-lg font-bold text-white">{cfg().completionTitle || "Thank you!"}</h4>
           <p class="text-sm text-[#8b8b9e]">

@@ -1,4 +1,5 @@
 import { createSignal, createEffect, on, Show } from "solid-js";
+import { ChevronDown, ChevronUp } from "lucide-solid";
 import {
   type VoteSummary,
   type VoteValue,
@@ -117,17 +118,7 @@ export default function VoteControl(props: VoteControlProps) {
                 : "text-zinc-400 hover:text-emerald-400 hover:bg-emerald-500/10 active:scale-95"
             }`}
           >
-            <svg
-              class={isMd() ? "w-3.5 h-3.5" : "w-3 h-3"}
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width={isUpvoted() ? "3" : "2.5"}
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            >
-              <polyline points="18 15 12 9 6 15" />
-            </svg>
+            <ChevronUp size={isMd() ? 14 : 12} strokeWidth={isUpvoted() ? 3 : 2.5} aria-hidden="true" />
           </button>
         </Show>
 
@@ -164,17 +155,7 @@ export default function VoteControl(props: VoteControlProps) {
                 : "text-zinc-400 hover:text-red-400 hover:bg-red-500/10 active:scale-95"
             }`}
           >
-            <svg
-              class={isMd() ? "w-3.5 h-3.5" : "w-3 h-3"}
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width={isDownvoted() ? "3" : "2.5"}
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            >
-              <polyline points="6 9 12 15 18 9" />
-            </svg>
+            <ChevronDown size={isMd() ? 14 : 12} strokeWidth={isDownvoted() ? 3 : 2.5} aria-hidden="true" />
           </button>
         </Show>
       </div>

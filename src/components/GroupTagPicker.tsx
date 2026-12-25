@@ -7,6 +7,7 @@ import {
   Show,
 } from "solid-js";
 import { isServer, Portal } from "solid-js/web";
+import { Check, ChevronDown, Globe, Lock, Users } from "lucide-solid";
 import { PUBLIC_TAG, normalizeTagList, type ResourcePermissions } from "~/lib/groupAuth";
 import { fetchTaggableGroups } from "~/lib/taggableGroups";
 
@@ -196,49 +197,12 @@ export function GroupTagPicker(props: GroupTagPickerProps) {
       >
         <Show
           when={hasPublicTag()}
-          fallback={
-            <svg
-              width="11"
-              height="11"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2.3"
-              class="shrink-0 opacity-80"
-            >
-              <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path>
-              <circle cx="9" cy="7" r="4"></circle>
-              <path d="M23 21v-2a4 4 0 0 0-3-3.87"></path>
-              <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
-            </svg>
-          }
+          fallback={<Users size={11} class="shrink-0 opacity-80" aria-hidden="true" />}
         >
-          <svg
-            width="11"
-            height="11"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2.3"
-            class="shrink-0 opacity-85"
-          >
-            <circle cx="12" cy="12" r="10"></circle>
-            <line x1="2" y1="12" x2="22" y2="12"></line>
-            <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path>
-          </svg>
+          <Globe size={11} class="shrink-0 opacity-85" aria-hidden="true" />
         </Show>
         <span class="max-w-[9rem] truncate">{summaryLabel()}</span>
-        <svg
-          width="10"
-          height="10"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2.5"
-          class="shrink-0 opacity-70"
-        >
-          <polyline points="6 9 12 15 18 9"></polyline>
-        </svg>
+        <ChevronDown size={10} class="shrink-0 opacity-70" aria-hidden="true" />
       </button>
 
       <Show when={!isServer && open()}>
@@ -297,7 +261,7 @@ export function GroupTagPicker(props: GroupTagPickerProps) {
                       {(t) => (
                         <div class="flex items-center justify-between rounded-lg px-2.5 py-1.5 font-mono text-xs text-zinc-200">
                           <span>{t}</span>
-                          <span class="text-purple-400">✓</span>
+                          <Check size={12} class="text-purple-400 shrink-0" aria-hidden="true" />
                         </div>
                       )}
                     </For>
@@ -333,7 +297,7 @@ export function GroupTagPicker(props: GroupTagPickerProps) {
                         >
                           <div class="flex items-center gap-2 min-w-0">
                             <span
-                              class={`flex h-4 w-4 shrink-0 items-center justify-center rounded border text-[10px] font-bold ${
+                              class={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
                                 isChecked()
                                   ? isPublicItem()
                                     ? "border-emerald-400 bg-emerald-500 text-zinc-950"
@@ -341,7 +305,7 @@ export function GroupTagPicker(props: GroupTagPickerProps) {
                                   : "border-zinc-700 bg-zinc-900 text-transparent"
                               }`}
                             >
-                              ✓
+                              <Check size={10} strokeWidth={3} aria-hidden="true" />
                             </span>
                             <div class="min-w-0">
                               <div class="truncate font-mono font-semibold">
@@ -349,7 +313,10 @@ export function GroupTagPicker(props: GroupTagPickerProps) {
                                   when={isPublicItem()}
                                   fallback={group}
                                 >
-                                  <span>🌐 public</span>
+                                  <span class="inline-flex items-center gap-1">
+                                    <Globe size={11} aria-hidden="true" />
+                                    public
+                                  </span>
                                 </Show>
                               </div>
                               <Show when={isPublicItem()}>
@@ -380,8 +347,8 @@ export function GroupTagPicker(props: GroupTagPickerProps) {
                     {(ft) => (
                       <div class="flex items-center justify-between rounded-lg px-2.5 py-1 font-mono text-xs text-zinc-400">
                         <span class="truncate">{ft}</span>
-                        <span class="text-[10px] text-zinc-500" title="You are not a member of this group">
-                          🔒
+                        <span class="text-zinc-500 shrink-0" title="You are not a member of this group">
+                          <Lock size={11} aria-hidden="true" />
                         </span>
                       </div>
                     )}

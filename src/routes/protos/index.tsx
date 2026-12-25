@@ -1,5 +1,6 @@
 import { createSignal, onMount, onCleanup, For, Show } from "solid-js";
 import { isServer } from "solid-js/web";
+import { BookOpen, FileCode2, Plus, Search, Trash2 } from "lucide-solid";
 import { createClientResource } from "~/lib/clientResource";
 import { ResourceTagEditor } from "~/components/ResourceTagEditor";
 
@@ -168,9 +169,7 @@ export default function Protos() {
           <div>
             <div class="flex items-center gap-3 mb-2">
               <div class="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-500 to-purple-600 shadow-lg shadow-indigo-500/20">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20" />
-                </svg>
+                <BookOpen size={18} class="text-white" aria-hidden="true" />
               </div>
               <h1 class="text-2xl font-bold tracking-tight text-white">Proto Library</h1>
             </div>
@@ -182,10 +181,7 @@ export default function Protos() {
               onClick={startCreate}
               class="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-indigo-500 to-purple-500 px-4 py-2 text-sm font-semibold text-white shadow-lg shadow-indigo-500/25 transition-all hover:-translate-y-px hover:shadow-indigo-500/40"
             >
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-                <line x1="12" y1="5" x2="12" y2="19" />
-                <line x1="5" y1="12" x2="19" y2="12" />
-              </svg>
+              <Plus size={18} aria-hidden="true" />
               New Schema
             </button>
           </Show>
@@ -272,7 +268,7 @@ export default function Protos() {
         <Show when={!editingProto()}>
           <div class="mb-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between fade-in-up delay-2">
             <div class="relative w-full sm:max-w-md">
-              <svg class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#5a5a6e]" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"></circle><path d="m21 21-4.3-4.3"></path></svg>
+              <Search size={18} class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#5a5a6e]" aria-hidden="true" />
               <input
                 onInput={(e) => handleSearch(e.currentTarget.value)}
                 class="w-full rounded-xl border border-[#1e1e2e] bg-[#12121a] py-3 pl-10 pr-4 text-sm text-white outline-none transition-colors placeholder:text-[#5a5a6e] focus:border-blue-500"
@@ -291,9 +287,7 @@ export default function Protos() {
               when={protos()?.length}
               fallback={
                 <div class="col-span-full flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-[#1e1e2e] bg-[#12121a]/50 py-16">
-                  <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="#2a2a3e" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="mb-4">
-                    <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20" />
-                  </svg>
+                  <BookOpen size={48} class="mb-4 text-[#2a2a3e]" aria-hidden="true" />
                   <h3 class="text-lg font-medium text-white mb-2">No Proto Schemas Found</h3>
                   <p class="text-[#5a5a6e] text-center max-w-sm">
                     Store your commonly used `.proto` files here to easily access them across the gRPC Client and Workflows.
@@ -306,10 +300,7 @@ export default function Protos() {
                   <div class="card p-5 group cursor-pointer hover:border-indigo-500/50 transition-colors flex flex-col h-[220px]" onClick={() => startEdit(proto)}>
                     <div class="flex items-start justify-between mb-2">
                       <div class="flex items-center gap-2">
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#6366f1" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-                          <polyline points="14 2 14 8 20 8" />
-                        </svg>
+                        <FileCode2 size={16} class="text-indigo-500 shrink-0" aria-hidden="true" />
                         <h3 class="font-semibold text-white truncate max-w-[180px]">{proto.name}</h3>
                       </div>
                       <Show when={proto.permissions?.canDelete !== false}>
@@ -318,10 +309,7 @@ export default function Protos() {
                           class="p-1 rounded bg-[#1e1e2e] text-[#5a5a6e] opacity-0 group-hover:opacity-100 transition-opacity hover:text-red-400 hover:bg-red-500/10"
                           title="Delete Proto Schema"
                         >
-                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                            <path d="M3 6h18" />
-                            <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
-                          </svg>
+                          <Trash2 size={14} aria-hidden="true" />
                         </button>
                       </Show>
                     </div>

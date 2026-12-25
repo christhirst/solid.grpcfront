@@ -1,4 +1,6 @@
 import { createMemo, For, Show } from "solid-js";
+import { GitMerge, Shield } from "lucide-solid";
+import StepTypeIcon from "~/components/workflow/StepTypeIcon";
 import { mergeTransformSources, type MergeStrategy } from "~/lib/dataTransformer";
 import { analyzeWorkflowGraphTopology, getStepVisualTheme } from "~/lib/workflowGraphVisuals";
 import type { WorkflowStep } from "~/lib/stepCategories";
@@ -55,6 +57,7 @@ export default function JoinStepEditor(props: JoinStepEditorProps) {
       const edgeMeta = topo.edges[`${srcId}->${props.step.id}`];
       return {
         stepId: srcId,
+        stepType: srcStep?.type,
         index: idx + 1,
         icon: theme.icon,
         protocol: srcStep?.methodName || theme.shortTag,
@@ -107,7 +110,7 @@ export default function JoinStepEditor(props: JoinStepEditorProps) {
     <div class="space-y-4 rounded-xl border border-emerald-500/30 bg-emerald-950/10 p-4">
       <div class="flex flex-wrap items-center justify-between gap-2 border-b border-emerald-500/20 pb-2.5">
         <div class="flex items-center gap-2">
-          <span class="text-base">⑃</span>
+          <GitMerge size={16} class="shrink-0 text-emerald-300" aria-hidden="true" />
           <div>
             <div class="text-xs font-bold uppercase tracking-wider text-emerald-300">
               Join / Merge Parallel Branches
@@ -158,7 +161,7 @@ export default function JoinStepEditor(props: JoinStepEditorProps) {
                     >
                       Branch {branch.branchIndex}
                     </span>
-                    <span class="text-xs">{branch.icon}</span>
+                    <StepTypeIcon type={branch.stepType} size={12} />
                     <span class="font-mono text-xs text-white truncate">{branch.stepId}</span>
                     <span class="text-[10px] text-[#8b8b9e] truncate">({branch.protocol})</span>
                     <Show when={branch.skipFailure}>
@@ -239,7 +242,7 @@ export default function JoinStepEditor(props: JoinStepEditorProps) {
       <div class="rounded-lg border border-amber-500/25 bg-amber-950/15 p-3 flex items-start justify-between gap-3">
         <div>
           <div class="text-xs font-semibold text-amber-200 flex items-center gap-1.5">
-            <span>🛡️</span>
+            <Shield size={13} class="shrink-0" aria-hidden="true" />
             <span>Skip failing branches (Windmill-style)</span>
           </div>
           <p class="text-[11px] text-[#9ca3af] mt-0.5">

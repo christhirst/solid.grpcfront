@@ -1,4 +1,5 @@
 import { createSignal, createMemo, createEffect, on, For, Show, Suspense, onMount, onCleanup } from "solid-js";
+import { AlertTriangle, ExternalLink, Maximize2, Minimize2, RefreshCw, Search, Users } from "lucide-solid";
 import { createClientResource } from "~/lib/clientResource";
 import { isServer } from "solid-js/web";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent, CardFooter } from "~/components/ui/card";
@@ -192,7 +193,7 @@ export default function DashboardLibrary() {
       <Show when={error()}>
         <div class="col-span-full rounded-xl border border-rose-500/40 bg-rose-950/30 p-4 text-sm text-rose-200 flex items-center justify-between shadow-lg">
           <div class="flex items-center gap-3">
-            <span class="text-2xl">⚠️</span>
+            <AlertTriangle size={22} class="shrink-0 text-rose-400" aria-hidden="true" />
             <div>
               <div class="font-bold text-white">Database Connection Error</div>
               <div class="text-xs text-rose-300/90 font-mono mt-0.5">{error()}</div>
@@ -281,7 +282,7 @@ export default function DashboardLibrary() {
               <For each={p.d.tags}>
                 {(tag) => (
                   <Badge variant="purple" class="gap-1 font-mono text-[11px]">
-                    <span class="opacity-70">👥</span>
+                    <Users size={11} class="shrink-0 opacity-70" aria-hidden="true" />
                     <span>{tag}</span>
                   </Badge>
                 )}
@@ -323,12 +324,12 @@ export default function DashboardLibrary() {
               when={expanded()}
               fallback={
                 <>
-                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"></path></svg>
+                  <Maximize2 size={13} class="shrink-0" aria-hidden="true" />
                   <span>Expand</span>
                 </>
               }
             >
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3"></path></svg>
+              <Minimize2 size={13} class="shrink-0" aria-hidden="true" />
               <span>Collapse (Esc)</span>
             </Show>
           </Button>
@@ -339,7 +340,7 @@ export default function DashboardLibrary() {
             class="font-semibold text-purple-400 hover:text-purple-300 flex items-center gap-1.5 transition-colors min-h-[44px] sm:min-h-0"
           >
             <span>Open Public View</span>
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line></svg>
+            <ExternalLink size={12} class="shrink-0" aria-hidden="true" />
           </a>
         </CardFooter>
       </Card>
@@ -371,7 +372,7 @@ export default function DashboardLibrary() {
               onClick={() => refetch()}
               disabled={dashboards.loading}
             >
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 0 1-15.5 6.3L3 16"></path><path d="M3 21v-5h5"></path><path d="M3 12a9 9 0 0 1 15.5-6.3L21 8"></path><path d="M21 3v5h-5"></path></svg>
+              <RefreshCw size={14} class="shrink-0" aria-hidden="true" />
               Refresh
             </Button>
           </div>
@@ -382,7 +383,7 @@ export default function DashboardLibrary() {
           <div class="flex-1 flex flex-col sm:flex-row gap-3">
             {/* Search */}
             <div class="relative flex-1">
-              <svg class="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-zinc-500" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"></circle><path d="m21 21-4.3-4.3"></path></svg>
+              <Search size={16} class="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-zinc-500" aria-hidden="true" />
               <Input
                 type="text"
                 value={search()}
@@ -468,7 +469,7 @@ export default function DashboardLibrary() {
           <Show when={allGroupTags().length > 0}>
             <div class="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0 border-t border-zinc-800/60 pt-3 mt-1 px-5">
               <span class="text-xs font-semibold uppercase tracking-wide text-blue-400 shrink-0 mr-1 flex items-center gap-1">
-                <span>👥</span> Groups:
+                <Users size={12} class="shrink-0" aria-hidden="true" /> Groups:
               </span>
               <For each={allGroupTags()}>
                 {(gTag) => (
@@ -488,7 +489,7 @@ export default function DashboardLibrary() {
                         : "bg-zinc-900 text-zinc-300 hover:bg-zinc-800 hover:text-white border border-zinc-800/80"
                     }`}
                   >
-                    <span class="opacity-70">👥</span>
+                    <Users size={11} class="shrink-0 opacity-70" aria-hidden="true" />
                     <span>{gTag}</span>
                   </button>
                 )}

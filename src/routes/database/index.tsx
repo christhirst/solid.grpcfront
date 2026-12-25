@@ -1,5 +1,6 @@
 import { createSignal, onMount, onCleanup, For, Show } from "solid-js";
 import { isServer } from "solid-js/web";
+import { ChevronRight, Database, Loader2, Plus } from "lucide-solid";
 import { createClientResource } from "~/lib/clientResource";
 import { ResourceTagEditor } from "~/components/ResourceTagEditor";
 
@@ -108,7 +109,7 @@ export default function DatabaseOverview() {
 
       <div class="mb-10 rounded-xl border border-[#2a2a3a] bg-[#1e1e2e] p-6 shadow-lg relative">
         <h2 class="mb-4 text-lg font-bold text-white flex items-center gap-2">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12H3"></path><path d="M21 6H3"></path><path d="M21 18H3"></path></svg>
+          <Plus size={20} aria-hidden="true" />
           Create New Database
         </h2>
         <div class="flex flex-col gap-3">
@@ -127,7 +128,7 @@ export default function DatabaseOverview() {
               class="btn-primary min-w-[120px] flex items-center justify-center gap-2 disabled:opacity-50"
             >
               <Show when={isCreating()} fallback="Create">
-                <svg class="animate-spin h-4 w-4 text-white" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>
+                <Loader2 size={16} class="animate-spin text-white" aria-hidden="true" />
                 Creating...
               </Show>
             </button>
@@ -144,12 +145,12 @@ export default function DatabaseOverview() {
 
       <div>
         <h2 class="mb-4 text-xl font-bold flex items-center gap-2">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="5" rx="9" ry="3"></ellipse><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"></path><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"></path></svg>
+          <Database size={20} aria-hidden="true" />
           Available Databases
         </h2>
         <Show when={dbInfo.loading}>
           <div class="flex justify-center p-8">
-            <svg class="animate-spin h-8 w-8 text-[#8b8b9e]" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>
+            <Loader2 size={32} class="animate-spin text-[#8b8b9e]" aria-hidden="true" />
           </div>
         </Show>
         <Show when={!dbInfo.loading && databases().length === 0}>
@@ -166,7 +167,7 @@ export default function DatabaseOverview() {
                   <a href={`/database/${db}`} target="_self" class="block">
                     <div class="flex items-center justify-between mb-2">
                       <h3 class="text-lg font-bold text-white group-hover:text-blue-400 transition-colors">{db}</h3>
-                      <svg class="text-[#8b8b9e] group-hover:translate-x-1 transition-transform" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"></polyline></svg>
+                      <ChevronRight size={20} class="text-[#8b8b9e] group-hover:translate-x-1 transition-transform" aria-hidden="true" />
                     </div>
                     <p class="text-sm text-[#5b5b6e]">Click to view tables and data</p>
                   </a>

@@ -1,6 +1,6 @@
 import { describe, it, expect } from "bun:test";
 import { getWidgetTheme, widgetColorThemes } from "./widgetThemes";
-import { getDefaultWidgetDimensions } from "~/components/dashboard/DashboardGrid";
+import { getDefaultWidgetDimensions } from "./widgetTypes";
 import { getValueAtPath } from "./widgetConditions";
 import type { OutputField } from "./widgetTypes";
 

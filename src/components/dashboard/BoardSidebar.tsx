@@ -1,4 +1,5 @@
 import { For, Show, createEffect, createSignal, onCleanup, onMount } from "solid-js";
+import { ChevronDown, ChevronUp, Users } from "lucide-solid";
 import { Badge } from "~/components/ui/badge";
 import VoteControl from "~/components/VoteControl";
 import { dashboardId, formatDate, type DashboardSummary } from "~/lib/dashboard/boardTypes";
@@ -92,9 +93,9 @@ export default function BoardSidebar(props: BoardSidebarProps) {
         dir === -1 ? "top-2" : "bottom-2"
       }`}
     >
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-        <polyline points={dir === -1 ? "18 15 12 9 6 15" : "6 9 12 15 18 9"}></polyline>
-      </svg>
+      <Show when={dir === -1} fallback={<ChevronDown size={14} class="shrink-0" stroke-width={2.5} aria-hidden="true" />}>
+        <ChevronUp size={14} class="shrink-0" stroke-width={2.5} aria-hidden="true" />
+      </Show>
     </button>
   );
 
@@ -154,7 +155,7 @@ export default function BoardSidebar(props: BoardSidebarProps) {
                     <For each={(d.tags || []).slice(0, 2)}>
                       {(tag) => (
                         <Badge variant="purple" class="px-1.5 py-0 text-[10px] gap-0.5">
-                          <span class="opacity-70">👥</span>
+                          <Users size={10} class="shrink-0 opacity-70" aria-hidden="true" />
                           <span>{tag}</span>
                         </Badge>
                       )}

@@ -5,6 +5,27 @@ import { type ConnectionType, type AuthType, type SurrealAuthLevel } from "~/lib
 import { isOAuthProvider } from "~/lib/stepCategories";
 import { isVaultSecretRef, MASKED_SECRET_PLACEHOLDER } from "~/lib/vaultRef";
 import { ResourceTagEditor } from "~/components/ResourceTagEditor";
+import {
+  AlertCircle,
+  AlertTriangle,
+  Check,
+  Database,
+  Globe,
+  HardDrive,
+  KeyRound,
+  Loader2,
+  Lock,
+  LockKeyhole,
+  Play,
+  Puzzle,
+  RefreshCw,
+  Search,
+  Shield,
+  ShieldCheck,
+  Trash2,
+  X,
+  Zap,
+} from "lucide-solid";
 
 const fetchVaultStatus = async () => {
   if (isServer) return null;
@@ -1197,7 +1218,7 @@ export default function Connections() {
     return (
       <Show when={props.value.trim()}>
         <span
-          class={`${props.compact ? "text-[9px]" : "text-[10px]"} font-bold px-1.5 py-0.5 rounded border ${
+          class={`inline-flex items-center gap-1 ${props.compact ? "text-[9px]" : "text-[10px]"} font-bold px-1.5 py-0.5 rounded border ${
             isBaoMode()
               ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
               : isEncMode()
@@ -1205,13 +1226,26 @@ export default function Connections() {
                 : "bg-amber-500/15 text-amber-300 border-amber-500/30"
           }`}
         >
-          {isRef()
-            ? "🔒 OpenBao Ref"
-            : secretStorage() === "openbao"
-              ? "🔒 OpenBao Safe"
-              : isEncMode()
-                ? `🔐 DB Encrypted (${encryptionStatus()?.activeKeyVersion || "v1"})`
-                : "⚠️ DB Cleartext"}
+          <Show
+            when={isRef()}
+            fallback={
+              <Show
+                when={secretStorage() === "openbao"}
+                fallback={
+                  <Show
+                    when={isEncMode()}
+                    fallback={<><AlertTriangle size={10} aria-hidden="true" /> DB Cleartext</>}
+                  >
+                    <LockKeyhole size={10} aria-hidden="true" /> DB Encrypted ({encryptionStatus()?.activeKeyVersion || "v1"})
+                  </Show>
+                }
+              >
+                <Lock size={10} aria-hidden="true" /> OpenBao Safe
+              </Show>
+            }
+          >
+            <Lock size={10} aria-hidden="true" /> OpenBao Ref
+          </Show>
         </span>
       </Show>
     );
@@ -1237,7 +1271,9 @@ export default function Connections() {
               }`}
               title="Configure OpenBao Vault for external secret storage"
             >
-              <span>{vaultStatus()?.connected ? "🔒" : "🗄️"}</span>
+              <Show when={vaultStatus()?.connected} fallback={<Database size={14} aria-hidden="true" />}>
+                <Lock size={14} aria-hidden="true" />
+              </Show>
               <span>
                 {vaultStatus()?.connected
                   ? `OpenBao Vault: Connected (${vaultStatus()?.mount || "secret"})`
@@ -1253,7 +1289,9 @@ export default function Connections() {
               }`}
               title="Inspect AES-256-GCM DB Envelope Encryption status and rotate master keys"
             >
-              <span>{encryptionStatus()?.configured ? "🔐" : "⚠️"}</span>
+              <Show when={encryptionStatus()?.configured} fallback={<AlertTriangle size={14} aria-hidden="true" />}>
+                <LockKeyhole size={14} aria-hidden="true" />
+              </Show>
               <span>
                 {encryptionStatus()?.configured
                   ? `DB Encryption: AES-256-GCM (${encryptionStatus()?.activeKeyVersion || "v1"})`
@@ -1278,35 +1316,35 @@ export default function Connections() {
               class="rounded-xl border border-rose-500/35 bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 font-semibold px-4 py-2.5 text-sm flex items-center gap-2 transition-all shadow-lg shadow-rose-500/5 hover:-translate-y-0.5"
               title="Create a dedicated Auth / OAuth2 connection (saved credentials or empty login template for workflows)"
             >
-              <span>🔐</span>
+              <LockKeyhole size={16} aria-hidden="true" />
               + Auth
             </button>
             <button
               onClick={() => startNew("http")}
               class="rounded-xl border border-blue-500/30 bg-blue-500/10 hover:bg-blue-500/20 text-blue-400 font-semibold px-4 py-2.5 text-sm flex items-center gap-2 transition-all shadow-lg shadow-blue-500/5 hover:-translate-y-0.5"
             >
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><line x1="2" y1="12" x2="22" y2="12"></line><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path></svg>
+              <Globe size={16} aria-hidden="true" />
               + HTTP
             </button>
             <button
               onClick={() => startNew("grpc")}
               class="rounded-xl border border-purple-500/30 bg-purple-500/10 hover:bg-purple-500/20 text-purple-400 font-semibold px-4 py-2.5 text-sm flex items-center gap-2 transition-all shadow-lg shadow-purple-500/5 hover:-translate-y-0.5"
             >
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"></path></svg>
+              <Zap size={16} aria-hidden="true" />
               + gRPC
             </button>
             <button
               onClick={() => startNew("surrealdb")}
               class="rounded-xl border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 font-semibold px-4 py-2.5 text-sm flex items-center gap-2 transition-all shadow-lg shadow-emerald-500/5 hover:-translate-y-0.5"
             >
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="5" rx="9" ry="3"></ellipse><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"></path><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"></path></svg>
+              <Database size={16} aria-hidden="true" />
               + SurrealDB
             </button>
             <button
               onClick={() => startNew("s3")}
               class="rounded-xl border border-amber-500/30 bg-amber-500/10 hover:bg-amber-500/20 text-amber-400 font-semibold px-4 py-2.5 text-sm flex items-center gap-2 transition-all shadow-lg shadow-amber-500/5 hover:-translate-y-0.5"
             >
-              <span>🪣</span>
+              <HardDrive size={16} aria-hidden="true" />
               + S3 Storage
             </button>
           </div>
@@ -1334,7 +1372,7 @@ export default function Connections() {
                 activeTab() === "oauth" ? "bg-rose-600 text-white shadow-lg shadow-rose-500/20" : "text-[#8b8b9e] hover:text-white"
               }`}
             >
-              <span>🔐</span>
+              <LockKeyhole size={14} aria-hidden="true" />
               Auth
               <span class={`px-1.5 py-0.2 text-[10px] rounded-full ${activeTab() === "oauth" ? "bg-white/20 text-white" : "bg-[#1e1e2e] text-[#8b8b9e]"}`}>
                 {connectionCounts().oauth}
@@ -1346,7 +1384,7 @@ export default function Connections() {
                 activeTab() === "http" ? "bg-blue-600 text-white shadow-lg shadow-blue-500/20" : "text-[#8b8b9e] hover:text-white"
               }`}
             >
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><line x1="2" y1="12" x2="22" y2="12"></line><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path></svg>
+              <Globe size={14} aria-hidden="true" />
               HTTP
               <span class={`px-1.5 py-0.2 text-[10px] rounded-full ${activeTab() === "http" ? "bg-white/20 text-white" : "bg-[#1e1e2e] text-[#8b8b9e]"}`}>
                 {connectionCounts().http}
@@ -1358,7 +1396,7 @@ export default function Connections() {
                 activeTab() === "grpc" ? "bg-purple-600 text-white shadow-lg shadow-purple-500/20" : "text-[#8b8b9e] hover:text-white"
               }`}
             >
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"></path></svg>
+              <Zap size={14} aria-hidden="true" />
               gRPC
               <span class={`px-1.5 py-0.2 text-[10px] rounded-full ${activeTab() === "grpc" ? "bg-white/20 text-white" : "bg-[#1e1e2e] text-[#8b8b9e]"}`}>
                 {connectionCounts().grpc}
@@ -1370,7 +1408,7 @@ export default function Connections() {
                 activeTab() === "surrealdb" ? "bg-emerald-600 text-white shadow-lg shadow-emerald-500/20" : "text-[#8b8b9e] hover:text-white"
               }`}
             >
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="5" rx="9" ry="3"></ellipse><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"></path><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"></path></svg>
+              <Database size={14} aria-hidden="true" />
               SurrealDB
               <span class={`px-1.5 py-0.2 text-[10px] rounded-full ${activeTab() === "surrealdb" ? "bg-white/20 text-white" : "bg-[#1e1e2e] text-[#8b8b9e]"}`}>
                 {connectionCounts().surrealdb}
@@ -1382,7 +1420,7 @@ export default function Connections() {
                 activeTab() === "s3" ? "bg-amber-600 text-white shadow-lg shadow-amber-500/20" : "text-[#8b8b9e] hover:text-white"
               }`}
             >
-              <span>🪣</span>
+              <HardDrive size={14} aria-hidden="true" />
               S3
               <span class={`px-1.5 py-0.2 text-[10px] rounded-full ${activeTab() === "s3" ? "bg-white/20 text-white" : "bg-[#1e1e2e] text-[#8b8b9e]"}`}>
                 {connectionCounts().s3}
@@ -1398,7 +1436,7 @@ export default function Connections() {
               onInput={(e) => setSearchQuery(e.currentTarget.value)}
               class="w-full bg-[#111118] border border-[#2a2a3a] rounded-xl px-3.5 py-2 pl-9 text-xs text-white placeholder:text-[#5b5b6e] focus:border-blue-500 focus:outline-none"
             />
-            <svg class="absolute left-3 top-2.5 text-[#5b5b6e]" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+            <Search size={14} class="absolute left-3 top-2.5 text-[#5b5b6e]" aria-hidden="true" />
           </div>
         </div>
       </Show>
@@ -1423,9 +1461,7 @@ export default function Connections() {
                 <Show when={!isEditing()}>
                   <div class="card flex flex-col items-center justify-center p-16 text-center border-dashed border-[#2a2a3a]">
                     <div class="mb-6 rounded-full bg-[#1e1e2e] p-6 text-[#5b5b6e]">
-                      <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-                        <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
-                      </svg>
+                      <Shield size={48} aria-hidden="true" />
                     </div>
                     <h3 class="mb-2 text-xl font-bold text-white">No connections found</h3>
                     <p class="mb-6 max-w-md text-[#8b8b9e] text-sm">
@@ -1464,35 +1500,35 @@ export default function Connections() {
                             <div class="flex items-center gap-2">
                               <Show when={type === "oauth"}>
                                 <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-rose-500/15 text-rose-300 ring-1 ring-rose-500/30">
-                                  <span class="text-sm">🔐</span>
+                                  <LockKeyhole size={15} aria-hidden="true" />
                                 </div>
                                 <span class="text-[10px] font-bold px-2 py-0.5 rounded uppercase tracking-wider bg-rose-500/15 text-rose-300 border border-rose-500/30">Auth / OAuth</span>
                               </Show>
 
                               <Show when={type === "http"}>
                                 <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-500/10 text-blue-400 ring-1 ring-blue-500/20">
-                                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><line x1="2" y1="12" x2="22" y2="12"></line><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path></svg>
+                                  <Globe size={16} aria-hidden="true" />
                                 </div>
                                 <span class="text-[10px] font-bold px-2 py-0.5 rounded uppercase tracking-wider bg-blue-500/10 text-blue-400 border border-blue-500/20">HTTP</span>
                               </Show>
 
                               <Show when={type === "grpc"}>
                                 <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-purple-500/10 text-purple-400 ring-1 ring-purple-500/20">
-                                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"></path></svg>
+                                  <Zap size={16} aria-hidden="true" />
                                 </div>
                                 <span class="text-[10px] font-bold px-2 py-0.5 rounded uppercase tracking-wider bg-purple-500/10 text-purple-400 border border-purple-500/20">gRPC</span>
                               </Show>
 
                               <Show when={type === "surrealdb"}>
                                 <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-500/10 text-emerald-400 ring-1 ring-emerald-500/20">
-                                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="5" rx="9" ry="3"></ellipse><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"></path><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"></path></svg>
+                                  <Database size={16} aria-hidden="true" />
                                 </div>
                                 <span class="text-[10px] font-bold px-2 py-0.5 rounded uppercase tracking-wider bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">SurrealDB</span>
                               </Show>
 
                               <Show when={type === "s3"}>
                                 <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-amber-500/10 text-amber-400 ring-1 ring-amber-500/20">
-                                  <span class="text-sm">🪣</span>
+                                  <HardDrive size={15} aria-hidden="true" />
                                 </div>
                                 <span class="text-[10px] font-bold px-2 py-0.5 rounded uppercase tracking-wider bg-amber-500/10 text-amber-400 border border-amber-500/20">S3 Storage</span>
                               </Show>
@@ -1505,7 +1541,7 @@ export default function Connections() {
                                 disabled={isDeleting() === conn.id}
                                 title="Delete Connection"
                               >
-                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18"></path><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"></path><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"></path></svg>
+                                <Trash2 size={16} aria-hidden="true" />
                               </button>
                             </Show>
                           </div>
@@ -1519,7 +1555,7 @@ export default function Connections() {
                                   class="rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-300 flex items-center gap-1"
                                   title="All credentials on this connection are stored encrypted in OpenBao KV v2"
                                 >
-                                  🔒 OpenBao Safe
+                                  <Lock size={10} aria-hidden="true" /> OpenBao Safe
                                 </span>
                               </Show>
                               <Show when={conn.credentialSecurity === "encrypted"}>
@@ -1527,7 +1563,7 @@ export default function Connections() {
                                   class="rounded-md border border-cyan-500/40 bg-cyan-500/15 px-2 py-0.5 text-[10px] font-bold text-cyan-300 flex items-center gap-1"
                                   title={`Credentials encrypted in SurrealDB with AES-256-GCM Envelope Encryption (key ${conn.key_version || "v1"})`}
                                 >
-                                  🔐 DB Encrypted ({conn.key_version || "v1"})
+                                  <LockKeyhole size={10} aria-hidden="true" /> DB Encrypted ({conn.key_version || "v1"})
                                 </span>
                                 <Show
                                   when={
@@ -1549,7 +1585,7 @@ export default function Connections() {
                                   class="rounded-md border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-300 flex items-center gap-1"
                                   title="Warning: Legacy unencrypted credentials present in SurrealDB"
                                 >
-                                  ⚠️ Legacy Cleartext
+                                  <AlertTriangle size={10} aria-hidden="true" /> Legacy Cleartext
                                 </span>
                               </Show>
                             </div>
@@ -1584,7 +1620,7 @@ export default function Connections() {
                                     class="text-[9px] font-semibold px-1.5 py-0.5 bg-indigo-500/15 text-indigo-300 rounded border border-indigo-500/30"
                                     title="Credentials are left empty — fill via {{ variables }} in Workflow Authentication steps or Dashboard forms"
                                   >
-                                    🧩 Workflow Template (Vars)
+                                    <Puzzle size={10} class="inline mr-1" aria-hidden="true" /> Workflow Template (Vars)
                                   </span>
                                 }
                               >
@@ -1606,7 +1642,7 @@ export default function Connections() {
                               <span class="text-[9px] font-bold px-1.5 py-0.5 bg-[#1e1e2e] text-[#8b8b9e] rounded border border-[#2a2a3a] uppercase">{conn.method || "GET"}</span>
                               <Show when={isOAuthProvider(conn)}>
                                 <span class="text-[9px] font-bold px-1.5 py-0.5 bg-amber-500/15 text-amber-300 rounded border border-amber-500/30 flex items-center gap-1">
-                                  <span>🔑</span> OAuth Provider
+                                  <KeyRound size={10} aria-hidden="true" /> OAuth Provider
                                 </span>
                                 <Show when={conn.oauthVerifiedAt}>
                                   <span class="text-[9px] font-medium px-1.5 py-0.5 bg-emerald-500/15 text-emerald-300 rounded border border-emerald-500/30 flex items-center gap-1" title={`Token verified at ${conn.oauthVerifiedAt}`}>
@@ -1615,7 +1651,7 @@ export default function Connections() {
                                 </Show>
                                 <Show when={!conn.oauthVerifiedAt}>
                                   <span class="text-[9px] font-medium px-1.5 py-0.5 bg-amber-500/10 text-amber-400/80 rounded border border-amber-500/20">
-                                    ⚠ Not tested
+                                    <AlertTriangle size={10} class="inline mr-0.5" aria-hidden="true" /> Not tested
                                   </span>
                                 </Show>
                               </Show>
@@ -1642,7 +1678,7 @@ export default function Connections() {
                               </Show>
                               <Show when={isOAuthProvider(conn)}>
                                 <span class="text-[9px] font-bold px-1.5 py-0.5 bg-amber-500/15 text-amber-300 rounded border border-amber-500/30 flex items-center gap-1">
-                                  <span>🔑</span> OAuth Provider
+                                  <KeyRound size={10} aria-hidden="true" /> OAuth Provider
                                 </span>
                                 <Show when={conn.oauthVerifiedAt}>
                                   <span class="text-[9px] font-medium px-1.5 py-0.5 bg-emerald-500/15 text-emerald-300 rounded border border-emerald-500/30 flex items-center gap-1" title={`Token verified at ${conn.oauthVerifiedAt}`}>
@@ -1651,7 +1687,7 @@ export default function Connections() {
                                 </Show>
                                 <Show when={!conn.oauthVerifiedAt}>
                                   <span class="text-[9px] font-medium px-1.5 py-0.5 bg-amber-500/10 text-amber-400/80 rounded border border-amber-500/20">
-                                    ⚠ Not tested
+                                    <AlertTriangle size={10} class="inline mr-0.5" aria-hidden="true" /> Not tested
                                   </span>
                                 </Show>
                               </Show>
@@ -1706,10 +1742,10 @@ export default function Connections() {
                             fallback={<span class="text-[10px] text-[#5b5b6e]">Click to edit / configure</span>}
                           >
                             <div class="flex items-center gap-1 text-[10px]">
-                              <Show when={cardTest().success} fallback={<span class="text-red-400 font-bold">✗ Failed</span>}>
+                              <Show when={cardTest().success} fallback={<span class="inline-flex items-center gap-1 text-red-400 font-bold"><X size={11} aria-hidden="true" /> Failed</span>}>
                                 <span class="text-emerald-400 font-bold flex items-center gap-1">
                                   <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
-                                  ✓ Connected ({cardTest().latencyMs}ms)
+                                  <Check size={11} aria-hidden="true" /> Connected ({cardTest().latencyMs}ms)
                                 </span>
                               </Show>
                             </div>
@@ -1723,7 +1759,9 @@ export default function Connections() {
                                 class="px-2 py-1 rounded bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 text-[10px] font-semibold border border-emerald-500/30 transition-colors flex items-center gap-1 disabled:opacity-50"
                                 title="Offload cleartext password/token from SurrealDB into OpenBao Vault"
                               >
-                                {migratingConnId() === conn.id ? "Securing..." : "🔒 Move to OpenBao"}
+                                <Show when={migratingConnId() === conn.id} fallback={<><Lock size={10} aria-hidden="true" /> Move to OpenBao</>}>
+                                  Securing...
+                                </Show>
                               </button>
                             </Show>
                             <Show when={type === "grpc"}>
@@ -1732,7 +1770,7 @@ export default function Connections() {
                                 class="px-2 py-1 rounded bg-purple-500/10 hover:bg-purple-500/20 text-purple-300 hover:text-white text-[10px] font-semibold border border-purple-500/20 transition-colors flex items-center gap-1"
                                 title="Inspect Services & Methods via gRPC Reflection"
                               >
-                                <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>
+                                <Zap size={10} aria-hidden="true" />
                                 Services
                               </button>
                             </Show>
@@ -1743,7 +1781,7 @@ export default function Connections() {
                               class="px-2.5 py-1 rounded bg-[#1e1e2e] hover:bg-[#2a2a3a] text-[#8b8b9e] hover:text-white text-[10px] font-semibold border border-[#2a2a3a] transition-colors flex items-center gap-1 disabled:opacity-50"
                             >
                               <Show when={inlineTestingId() === conn.id} fallback="Test">
-                                <svg class="animate-spin h-3 w-3 text-blue-400" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>
+                                <Loader2 size={12} class="animate-spin text-blue-400" aria-hidden="true" />
                                 Testing...
                               </Show>
                             </button>
@@ -1782,7 +1820,7 @@ export default function Connections() {
                     }}
                     class={`px-3 py-1 text-xs font-bold rounded transition-all ${connType() === "oauth" ? "bg-rose-600 text-white" : "text-rose-300/80 hover:text-white"}`}
                   >
-                    🔐 Auth
+                    <LockKeyhole size={12} class="inline mr-1" aria-hidden="true" /> Auth
                   </button>
                   <button
                     onClick={() => setConnType("http")}
@@ -1852,7 +1890,16 @@ export default function Connections() {
                 <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div>
                     <h4 class="text-xs font-bold text-white uppercase tracking-wider flex items-center gap-1.5">
-                      <span>{secretStorage() === "openbao" ? "🔒" : encryptionStatus()?.configured ? "🔐" : "⚠️"}</span>
+                      <Show
+                        when={secretStorage() === "openbao"}
+                        fallback={
+                          <Show when={encryptionStatus()?.configured} fallback={<AlertTriangle size={13} class="text-amber-400" aria-hidden="true" />}>
+                            <LockKeyhole size={13} class="text-cyan-400" aria-hidden="true" />
+                          </Show>
+                        }
+                      >
+                        <Lock size={13} class="text-emerald-400" aria-hidden="true" />
+                      </Show>
                       <span>Credential Storage Security</span>
                     </h4>
                     <p class="text-[11px] text-[#8b8b9e]">
@@ -1870,7 +1917,7 @@ export default function Connections() {
                           : "text-emerald-400/80 hover:text-white"
                       }`}
                     >
-                      <span>🔒</span>
+                      <Lock size={12} aria-hidden="true" />
                       <span>OpenBao Vault (Safe)</span>
                     </button>
                     <button
@@ -1886,7 +1933,9 @@ export default function Connections() {
                             : "text-amber-400/80 hover:text-white"
                       }`}
                     >
-                      <span>{encryptionStatus()?.configured ? "🔐" : "⚠️"}</span>
+                      <Show when={encryptionStatus()?.configured} fallback={<AlertTriangle size={12} aria-hidden="true" />}>
+                        <LockKeyhole size={12} aria-hidden="true" />
+                      </Show>
                       <span>
                         {encryptionStatus()?.configured
                           ? "DB Encrypted (AES-256-GCM)"
@@ -1899,7 +1948,7 @@ export default function Connections() {
                 <Show when={secretStorage() === "openbao"}>
                   <div class="text-[11px] text-emerald-300/90 flex items-center justify-between gap-2 bg-emerald-500/10 border border-emerald-500/20 rounded-lg px-3 py-2">
                     <span>
-                      <strong>🔒 OpenBao Mode:</strong> Passwords and tokens entered below will be stored encrypted in OpenBao KV v2 (<code class="font-mono text-[10px]">{vaultStatus()?.mount || "secret"}/solidflow/connections/...</code>). SurrealDB only stores a <code class="font-mono text-[10px]">bao:...</code> reference pointer. You can also paste an existing <code class="font-mono text-[10px]">bao:mount/path#key</code> reference directly into any password field.
+                      <strong>OpenBao Mode:</strong> Passwords and tokens entered below will be stored encrypted in OpenBao KV v2 (<code class="font-mono text-[10px]">{vaultStatus()?.mount || "secret"}/solidflow/connections/...</code>). SurrealDB only stores a <code class="font-mono text-[10px]">bao:...</code> reference pointer. You can also paste an existing <code class="font-mono text-[10px]">bao:mount/path#key</code> reference directly into any password field.
                     </span>
                     <Show when={!vaultStatus()?.connected}>
                       <button
@@ -1916,7 +1965,7 @@ export default function Connections() {
                 <Show when={secretStorage() === "db" && encryptionStatus()?.configured}>
                   <div class="text-[11px] text-cyan-300/90 flex items-center justify-between gap-2 bg-cyan-500/10 border border-cyan-500/25 rounded-lg px-3 py-2">
                     <span>
-                      <strong>🔐 Envelope Encryption Active ({encryptionStatus()?.activeKeyVersion}):</strong> Passwords and tokens entered below are encrypted with per-record 256-bit DEKs, unique 96-bit nonces (<code class="font-mono text-[10px]">aes-256-gcm</code>), and AAD binding before storage in SurrealDB.
+                      <strong>Envelope Encryption Active ({encryptionStatus()?.activeKeyVersion}):</strong> Passwords and tokens entered below are encrypted with per-record 256-bit DEKs, unique 96-bit nonces (<code class="font-mono text-[10px]">aes-256-gcm</code>), and AAD binding before storage in SurrealDB.
                     </span>
                     <button
                       type="button"
@@ -1931,7 +1980,7 @@ export default function Connections() {
                 <Show when={secretStorage() === "db" && !encryptionStatus()?.configured}>
                   <div class="text-[11px] text-amber-300/90 flex items-center justify-between gap-2 bg-amber-500/10 border border-amber-500/25 rounded-lg px-3 py-2">
                     <span>
-                      <strong>⚠️ Master Key Not Configured:</strong> Saving new passwords to SurrealDB requires configuring <code class="font-mono text-[10px]">ENCRYPTION_MASTER_KEY_V1</code> (run <code class="font-mono text-[10px]">bun run keys:generate</code>) or selecting OpenBao Vault above.
+                      <strong>Master Key Not Configured:</strong> Saving new passwords to SurrealDB requires configuring <code class="font-mono text-[10px]">ENCRYPTION_MASTER_KEY_V1</code> (run <code class="font-mono text-[10px]">bun run keys:generate</code>) or selecting OpenBao Vault above.
                     </span>
                     <button
                       type="button"
@@ -2102,7 +2151,7 @@ export default function Connections() {
                     <div class="flex items-center justify-between gap-3">
                       <div>
                         <h4 class="text-xs font-bold text-white uppercase tracking-wider flex items-center gap-1.5">
-                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="text-purple-400"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>
+                          <Zap size={14} class="text-purple-400" aria-hidden="true" />
                           Server Reflection
                         </h4>
                         <p class="text-[11px] text-[#8b8b9e]">Fetch available services and methods dynamically from live gRPC server</p>
@@ -2115,11 +2164,11 @@ export default function Connections() {
                       >
                         <Show when={isReflecting()} fallback={
                           <>
-                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path><path d="M3 3v5h5"></path><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"></path><path d="M16 21h5v-5"></path></svg>
+                            <RefreshCw size={12} aria-hidden="true" />
                             Fetch Services & Methods
                           </>
                         }>
-                          <svg class="animate-spin h-3 w-3 text-purple-400" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>
+                          <Loader2 size={12} class="animate-spin text-purple-400" aria-hidden="true" />
                           Discovering...
                         </Show>
                       </button>
@@ -2128,7 +2177,7 @@ export default function Connections() {
                     <Show when={reflectionError()}>
                       <div class="p-3 rounded-lg bg-red-500/10 border border-red-500/20 text-xs text-red-300 space-y-1">
                         <div class="font-bold flex items-center gap-1.5 text-red-400">
-                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
+                          <AlertCircle size={14} aria-hidden="true" />
                           Reflection Unavailable
                         </div>
                         <p class="font-mono text-[11px] text-red-200/90 break-all">{reflectionError()}</p>
@@ -2242,10 +2291,10 @@ export default function Connections() {
                         value={dbAuthLevel()}
                         onChange={(e) => setDbAuthLevel(e.currentTarget.value as SurrealAuthLevel)}
                       >
-                        <option value="auto">🔄 Auto-Detect (DB → NS → Root)</option>
-                        <option value="namespace">🏢 Namespace User (ON NAMESPACE)</option>
-                        <option value="database">🗄️ Database User (ON DATABASE)</option>
-                        <option value="root">👑 Root User (ON ROOT)</option>
+                        <option value="auto">Auto-Detect (DB → NS → Root)</option>
+                        <option value="namespace">Namespace User (ON NAMESPACE)</option>
+                        <option value="database">Database User (ON DATABASE)</option>
+                        <option value="root">Root User (ON ROOT)</option>
                       </select>
                     </div>
                     <div>
@@ -2386,7 +2435,7 @@ export default function Connections() {
                     <div class="flex items-center justify-between gap-3">
                       <div>
                         <h4 class="text-xs font-bold text-white uppercase tracking-wider flex items-center gap-1.5">
-                          <span>🪣</span>
+                          <HardDrive size={14} class="text-amber-400" aria-hidden="true" />
                           <span>Bucket File Discovery (URI Only)</span>
                         </h4>
                         <p class="text-[11px] text-[#8b8b9e]">
@@ -2399,8 +2448,8 @@ export default function Connections() {
                         disabled={isBrowsingS3() || !s3Bucket().trim()}
                         class="px-3 py-1.5 rounded-lg bg-amber-600/20 hover:bg-amber-600/30 text-amber-300 text-xs font-semibold border border-amber-500/30 transition-all flex items-center gap-1.5 disabled:opacity-40 shrink-0"
                       >
-                        <Show when={isBrowsingS3()} fallback={<span>🪣 Browse Bucket Files</span>}>
-                          <svg class="animate-spin h-3 w-3 text-amber-400" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>
+                        <Show when={isBrowsingS3()} fallback={<span class="inline-flex items-center gap-1.5"><HardDrive size={12} aria-hidden="true" /> Browse Bucket Files</span>}>
+                          <Loader2 size={12} class="animate-spin text-amber-400" aria-hidden="true" />
                           Listing...
                         </Show>
                       </button>
@@ -2416,8 +2465,8 @@ export default function Connections() {
                     <Show when={s3BrowseResult()}>
                       <div class="space-y-2 pt-2 border-t border-[#2a2a3a]/40">
                         <div class="flex items-center justify-between text-xs">
-                          <span class="text-emerald-400 font-semibold">
-                            ✓ Found {s3BrowseResult().count} file(s) in s3://{s3BrowseResult().bucket}
+                          <span class="inline-flex items-center gap-1 text-emerald-400 font-semibold">
+                            <Check size={12} aria-hidden="true" /> Found {s3BrowseResult().count} file(s) in s3://{s3BrowseResult().bucket}
                           </span>
                           <span class="text-[10px] font-mono text-[#8b8b9e]">{s3BrowseResult().latencyMs}ms</span>
                         </div>
@@ -2449,7 +2498,7 @@ export default function Connections() {
                         <div class="flex flex-wrap items-start justify-between gap-3">
                           <div>
                             <h4 class="text-xs font-bold text-rose-300 uppercase tracking-wider flex items-center gap-1.5">
-                              <span>🔐</span> Standalone Auth Connection (OAuth2 / OIDC)
+                              <LockKeyhole size={13} aria-hidden="true" /> Standalone Auth Connection (OAuth2 / OIDC)
                             </h4>
                             <p class="text-[11px] text-[#8b8b9e] mt-0.5">
                               Save full OAuth credentials for 1-click login, or leave <code class="font-mono text-[10px] text-rose-200">username</code>, <code class="font-mono text-[10px] text-rose-200">password</code>, or <code class="font-mono text-[10px] text-rose-200">client_id</code> empty to supply them dynamically via <code class="font-mono text-[10px] text-indigo-300">{`{{ variables }}`}</code> in a Workflow Authentication step or Dashboard form.
@@ -2572,25 +2621,26 @@ export default function Connections() {
                     <div class="space-y-3 pt-2 border-t border-amber-500/20">
                       <div class="flex flex-wrap items-center justify-between gap-2">
                         <div class="flex items-center gap-2 text-amber-400 text-xs font-bold">
-                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>
+                          <Shield size={14} aria-hidden="true" />
                           Pre-request Token Retrieval Configuration (IDP / OIDC / OAuth2)
                         </div>
                         <div class="flex items-center gap-2">
                           <button
                             type="button"
                             onClick={applyFerrisKeyPreset}
-                            class="px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-300 text-[11px] font-semibold transition-colors"
+                            class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-300 text-[11px] font-semibold transition-colors"
                             title="Load FerrisKey / Keycloak OpenID Connect token endpoint defaults (grant_type=password, client_id=admin-cli)"
                           >
-                            ⚡ Load FerrisKey / OIDC Preset
+                            <Zap size={11} aria-hidden="true" /> Load FerrisKey / OIDC Preset
                           </button>
                           <button
                             type="button"
                             onClick={testTokenOnly}
                             disabled={isTesting() || isTestingAuth() || isTestingToken()}
-                            class="px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 text-[11px] font-semibold transition-colors disabled:opacity-40"
+                            class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 text-[11px] font-semibold transition-colors disabled:opacity-40"
                           >
-                            {isTestingToken() ? "Fetching Token..." : "🔑 Fetch Token Only"}
+                            <KeyRound size={11} aria-hidden="true" />
+                            {isTestingToken() ? "Fetching Token..." : "Fetch Token Only"}
                           </button>
                         </div>
                       </div>
@@ -2606,18 +2656,18 @@ export default function Connections() {
                             class="w-4 h-4 rounded border-[#2a2a3a] bg-[#1e1e2e] text-amber-500 focus:ring-0 cursor-pointer"
                           />
                           <label for="oauthProviderCheckbox" class="text-xs text-amber-200 cursor-pointer select-none">
-                            <span class="font-bold">🔑 Make available as OAuth Token Provider in Workflows</span>
+                            <span class="font-bold inline-flex items-center gap-1"><KeyRound size={12} aria-hidden="true" /> Make available as OAuth Token Provider in Workflows</span>
                             <span class="block text-[10px] text-[#8b8b9e]">Allows workflow steps to authenticate with this IDP's token independently of its endpoint URL.</span>
                           </label>
                         </div>
                         <Show when={selectedConnection()?.oauthVerifiedAt}>
-                          <span class="shrink-0 text-[10px] font-mono text-emerald-300 bg-emerald-500/20 border border-emerald-500/30 px-2 py-0.5 rounded" title={`Verified at ${selectedConnection()?.oauthVerifiedAt}`}>
-                            ✓ Verified
+                          <span class="shrink-0 inline-flex items-center gap-1 text-[10px] font-mono text-emerald-300 bg-emerald-500/20 border border-emerald-500/30 px-2 py-0.5 rounded" title={`Verified at ${selectedConnection()?.oauthVerifiedAt}`}>
+                            <Check size={10} aria-hidden="true" /> Verified
                           </span>
                         </Show>
                         <Show when={!selectedConnection()?.oauthVerifiedAt}>
-                          <span class="shrink-0 text-[10px] font-mono text-amber-300/80 bg-amber-500/15 border border-amber-500/30 px-2 py-0.5 rounded">
-                            ⚠ Not tested
+                          <span class="shrink-0 inline-flex items-center gap-1 text-[10px] font-mono text-amber-300/80 bg-amber-500/15 border border-amber-500/30 px-2 py-0.5 rounded">
+                            <AlertTriangle size={10} aria-hidden="true" /> Not tested
                           </span>
                         </Show>
                       </div>
@@ -2634,8 +2684,8 @@ export default function Connections() {
                           />
                           <Show when={/\/realms\/[^/]+\/?$/i.test(tokenUrl().trim().split("?")[0])}>
                             <div class="mt-1.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/35 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-200">
-                              <span>
-                                ⚠️ Looks like an OIDC realm base URL (missing <code class="font-mono text-[10px]">/protocol/openid-connect/token</code>).
+                              <span class="inline-flex items-center gap-1">
+                                <AlertTriangle size={11} class="shrink-0" aria-hidden="true" /> Looks like an OIDC realm base URL (missing <code class="font-mono text-[10px]">/protocol/openid-connect/token</code>).
                               </span>
                               <button
                                 type="button"
@@ -2827,11 +2877,14 @@ export default function Connections() {
                       </Show>
 
                       <Show when={tokenAuthScheme() === "basic" && tokenContentType() === "application/x-www-form-urlencoded"}>
-                        <div class="rounded-lg border border-blue-500/25 bg-blue-500/10 px-3 py-2 text-[11px] text-blue-200">
-                          🔐 <span class="font-semibold">RFC 6749 <code class="font-mono text-[10px]">client_secret_basic</code>:</span>{" "}
+                        <div class="flex items-start gap-1.5 rounded-lg border border-blue-500/25 bg-blue-500/10 px-3 py-2 text-[11px] text-blue-200">
+                          <LockKeyhole size={12} class="mt-0.5 shrink-0" aria-hidden="true" />
+                          <span>
+                          <span class="font-semibold">RFC 6749 <code class="font-mono text-[10px]">client_secret_basic</code>:</span>{" "}
                           The <code class="font-mono text-[10px]">Authorization: Basic</code> header will automatically encode{" "}
                           <code class="font-mono text-[10px]">client_id : client_secret</code> from the fields above, while{" "}
                           <code class="font-mono text-[10px]">username</code> and <code class="font-mono text-[10px]">password</code> are sent in the form body.
+                          </span>
                         </div>
                       </Show>
 
@@ -2915,7 +2968,7 @@ export default function Connections() {
                         when={testResult().success}
                         fallback={
                           <>
-                            <svg class="h-4 w-4 text-red-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+                            <X size={16} class="text-red-400" aria-hidden="true" />
                             <Show when={testResult().authTest} fallback="Test Failed">
                               Authentication Failed
                             </Show>
@@ -2926,14 +2979,14 @@ export default function Connections() {
                           when={testResult().warning}
                           fallback={
                             <>
-                              <svg class="h-4 w-4 text-emerald-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                              <Check size={16} class="text-emerald-400" aria-hidden="true" />
                               <Show when={testResult().authTest} fallback="Test Succeeded">
                                 Authentication Succeeded
                               </Show>
                             </>
                           }
                         >
-                          <svg class="h-4 w-4 text-amber-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>
+                          <AlertTriangle size={16} class="text-amber-400" aria-hidden="true" />
                           <Show when={testResult().authTest} fallback="Test Checked">
                             Authentication Checked
                           </Show>
@@ -3020,7 +3073,10 @@ export default function Connections() {
                                 }`}
                                 title={attempt.error || "Succeeded"}
                               >
-                                {attempt.ok ? "✓" : "✗"} {attempt.scope}
+                                <Show when={attempt.ok} fallback={<X size={10} class="inline mr-0.5" aria-hidden="true" />}>
+                                  <Check size={10} class="inline mr-0.5" aria-hidden="true" />
+                                </Show>
+                                {attempt.scope}
                               </span>
                             )}
                           </For>
@@ -3105,7 +3161,9 @@ export default function Connections() {
                         }}
                         class="shrink-0 px-2 py-1 rounded bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 text-[10px] font-sans font-semibold"
                       >
-                        {copiedToken() ? "✓ Copied" : "Copy Token"}
+                        <Show when={copiedToken()} fallback="Copy Token">
+                          <span class="inline-flex items-center gap-1"><Check size={10} aria-hidden="true" /> Copied</span>
+                        </Show>
                       </button>
                     </div>
                   </Show>
@@ -3130,11 +3188,11 @@ export default function Connections() {
                   >
                     <Show when={isTesting()} fallback={
                       <>
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
+                        <Play size={14} aria-hidden="true" />
                         Test Connection
                       </>
                     }>
-                      <svg class="animate-spin h-3.5 w-3.5 text-blue-500" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>
+                      <Loader2 size={14} class="animate-spin text-blue-500" aria-hidden="true" />
                       Testing Connection...
                     </Show>
                   </button>
@@ -3148,11 +3206,11 @@ export default function Connections() {
                   >
                     <Show when={isTestingAuth()} fallback={
                       <>
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path><polyline points="9 12 11 14 15 10"></polyline></svg>
+                        <ShieldCheck size={14} aria-hidden="true" />
                         Test Auth
                       </>
                     }>
-                      <svg class="animate-spin h-3.5 w-3.5 text-amber-400" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>
+                      <Loader2 size={14} class="animate-spin text-amber-400" aria-hidden="true" />
                       Testing Auth...
                     </Show>
                   </button>
@@ -3167,7 +3225,7 @@ export default function Connections() {
                     class="btn-primary bg-blue-600 hover:bg-blue-500 text-white text-xs disabled:opacity-40 flex items-center gap-2"
                   >
                     <Show when={isSaving()} fallback="Save Connection">
-                      <svg class="animate-spin h-3.5 w-3.5 text-white" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>
+                      <Loader2 size={14} class="animate-spin text-white" aria-hidden="true" />
                       Saving...
                     </Show>
                   </button>
@@ -3186,7 +3244,7 @@ export default function Connections() {
               <div class="flex items-start justify-between pb-4 border-b border-[#2a2a3a]">
                 <div class="flex items-center gap-3">
                   <div class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-purple-500/10 text-purple-400 ring-1 ring-purple-500/30">
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>
+                    <Zap size={20} aria-hidden="true" />
                   </div>
                   <div>
                     <h3 class="text-base font-bold text-white flex items-center gap-2">
@@ -3203,7 +3261,7 @@ export default function Connections() {
                   class="text-[#5b5b6e] hover:text-white transition-colors p-1 rounded-lg hover:bg-[#1e1e2e]"
                   title="Close"
                 >
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+                  <X size={18} aria-hidden="true" />
                 </button>
               </div>
 
@@ -3212,7 +3270,7 @@ export default function Connections() {
                 {/* Loading state */}
                 <Show when={isInspectLoading()}>
                   <div class="py-12 flex flex-col items-center justify-center gap-3 text-zinc-400">
-                    <svg class="animate-spin h-6 w-6 text-purple-400" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>
+                    <Loader2 size={24} class="animate-spin text-purple-400" aria-hidden="true" />
                     <p class="text-xs">Querying gRPC server reflection from <span class="font-mono text-purple-300">{inspectingConn()?.serverAddress}</span>...</p>
                   </div>
                 </Show>
@@ -3221,7 +3279,7 @@ export default function Connections() {
                 <Show when={!isInspectLoading() && inspectError()}>
                   <div class="p-4 rounded-xl bg-red-500/10 border border-red-500/20 space-y-2">
                     <div class="flex items-center gap-2 text-sm font-bold text-red-400">
-                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
+                      <AlertCircle size={16} aria-hidden="true" />
                       Server Reflection Unavailable
                     </div>
                     <p class="text-xs font-mono text-red-200/90 break-all">{inspectError()}</p>
@@ -3237,7 +3295,7 @@ export default function Connections() {
                     {/* Search & Stats Bar */}
                     <div class="flex items-center justify-between gap-3">
                       <div class="relative flex-1">
-                        <svg class="absolute left-3 top-2.5 h-3.5 w-3.5 text-[#5b5b6e]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+                        <Search size={14} class="absolute left-3 top-2 text-[#5b5b6e]" aria-hidden="true" />
                         <input
                           type="text"
                           placeholder="Filter services and methods..."
@@ -3322,8 +3380,8 @@ export default function Connections() {
             <div class="relative w-full max-w-xl rounded-2xl border border-emerald-500/30 bg-[#0d0d14] p-6 shadow-2xl space-y-5">
               <div class="flex items-start justify-between border-b border-[#2a2a3a] pb-4">
                 <div class="flex items-center gap-3">
-                  <div class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-400 ring-1 ring-emerald-500/30 text-lg">
-                    🔒
+                  <div class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-400 ring-1 ring-emerald-500/30">
+                    <Lock size={18} aria-hidden="true" />
                   </div>
                   <div>
                     <h3 class="text-base font-bold text-white flex items-center gap-2">
@@ -3344,8 +3402,9 @@ export default function Connections() {
                 <button
                   onClick={() => setIsVaultModalOpen(false)}
                   class="text-[#5b5b6e] hover:text-white transition-colors p-1 rounded-lg hover:bg-[#1e1e2e]"
+                  aria-label="Close"
                 >
-                  ✕
+                  <X size={16} aria-hidden="true" />
                 </button>
               </div>
 
@@ -3441,7 +3500,9 @@ export default function Connections() {
                     disabled={isMigratingVault() || !vaultStatus()?.connected}
                     class="shrink-0 px-3 py-2 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-300 text-xs font-bold transition-all disabled:opacity-40"
                   >
-                    {isMigratingVault() ? "Migrating..." : "🔒 Migrate All to OpenBao"}
+                    <Show when={isMigratingVault()} fallback={<span class="inline-flex items-center gap-1.5"><Lock size={12} aria-hidden="true" /> Migrate All to OpenBao</span>}>
+                      Migrating...
+                    </Show>
                   </button>
                 </div>
 
@@ -3493,8 +3554,8 @@ export default function Connections() {
             <div class="relative w-full max-w-xl rounded-2xl border border-cyan-500/30 bg-[#0d0d14] p-6 shadow-2xl space-y-5">
               <div class="flex items-start justify-between border-b border-[#2a2a3a] pb-4">
                 <div class="flex items-center gap-3">
-                  <div class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-cyan-500/15 text-cyan-300 ring-1 ring-cyan-500/30 text-lg">
-                    🔐
+                  <div class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-cyan-500/15 text-cyan-300 ring-1 ring-cyan-500/30">
+                    <LockKeyhole size={18} aria-hidden="true" />
                   </div>
                   <div>
                     <h3 class="text-base font-bold text-white flex items-center gap-2">
@@ -3517,8 +3578,9 @@ export default function Connections() {
                 <button
                   onClick={() => setIsEncryptionModalOpen(false)}
                   class="text-[#5b5b6e] hover:text-white transition-colors p-1 rounded-lg hover:bg-[#1e1e2e]"
+                  aria-label="Close"
                 >
-                  ✕
+                  <X size={16} aria-hidden="true" />
                 </button>
               </div>
 
@@ -3683,11 +3745,16 @@ export default function Connections() {
                       disabled={isRotatingKeys()}
                       class="btn-primary bg-cyan-600 hover:bg-cyan-500 text-white text-xs disabled:opacity-40"
                     >
-                      {isRotatingKeys()
-                        ? "Rotating..."
-                        : rotateDryRun()
-                          ? "Preview Rotation (Dry Run)"
-                          : `🔄 Rotate to ${encryptionStatus()?.activeKeyVersion || "Active Key"}`}
+                      <Show
+                        when={isRotatingKeys()}
+                        fallback={
+                          <Show when={rotateDryRun()} fallback={<span class="inline-flex items-center gap-1.5"><RefreshCw size={12} aria-hidden="true" /> Rotate to {encryptionStatus()?.activeKeyVersion || "Active Key"}</span>}>
+                            Preview Rotation (Dry Run)
+                          </Show>
+                        }
+                      >
+                        Rotating...
+                      </Show>
                     </button>
                   </Show>
                 </div>

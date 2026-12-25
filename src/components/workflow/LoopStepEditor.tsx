@@ -1,5 +1,6 @@
 import { createMemo, createSignal, For, Show } from "solid-js";
 import { isServer } from "solid-js/web";
+import { Check, Link2, Repeat } from "lucide-solid";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import {
@@ -99,7 +100,7 @@ export default function LoopStepEditor(props: LoopStepEditorProps) {
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="flex items-center gap-2">
           <p class="text-[11px] font-bold text-amber-300 uppercase tracking-wider flex items-center gap-1.5">
-            <span>🔁</span>
+            <Repeat size={13} class="shrink-0" aria-hidden="true" />
             <span>Loop / For Each Item</span>
           </p>
           <Show
@@ -221,7 +222,7 @@ export default function LoopStepEditor(props: LoopStepEditorProps) {
               <p class="text-[11px] text-amber-300/80 italic">
                 No downstream steps connected to this loop yet. On the next step (e.g. gRPC DeleteWorkflow), select{" "}
                 <span class="font-mono">{props.step.id}</span> under{" "}
-                <span class="font-semibold">🔗 Connected Upstream Sources</span>.
+                <span class="font-semibold inline-flex items-center gap-1"><Link2 size={11} class="shrink-0" aria-hidden="true" />Connected Upstream Sources</span>.
               </p>
             }
           >
@@ -264,7 +265,7 @@ export default function LoopStepEditor(props: LoopStepEditorProps) {
                 >
                   {tok}
                   <Show when={copiedToken() === tok}>
-                    <span class="ml-1 text-cyan-300">✓</span>
+                    <Check size={11} class="ml-1 inline shrink-0 text-cyan-300" aria-hidden="true" />
                   </Show>
                 </button>
               )}
@@ -280,7 +281,7 @@ export default function LoopStepEditor(props: LoopStepEditorProps) {
                   >
                     {token}
                     <Show when={copiedToken() === token}>
-                      <span class="ml-1 text-cyan-300">✓</span>
+                      <Check size={11} class="ml-1 inline shrink-0 text-cyan-300" aria-hidden="true" />
                     </Show>
                   </button>
                 );

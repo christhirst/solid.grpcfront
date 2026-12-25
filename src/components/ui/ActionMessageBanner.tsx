@@ -1,4 +1,5 @@
 import { Show, splitProps, JSX } from "solid-js";
+import { AlertTriangle, Check, X } from "lucide-solid";
 
 export interface ActionMessage {
   type: "success" | "error";
@@ -26,16 +27,22 @@ export function ActionMessageBanner(props: ActionMessageBannerProps) {
           {...rest}
         >
           <span class="flex items-center gap-1.5">
-            <span>{msg().type === "error" ? "⚠️" : "✓"}</span>
+            <Show
+              when={msg().type === "error"}
+              fallback={<Check size={14} class="shrink-0" aria-hidden="true" />}
+            >
+              <AlertTriangle size={14} class="shrink-0" aria-hidden="true" />
+            </Show>
             <span>{msg().text}</span>
           </span>
           <button
             type="button"
             onClick={() => local.onClose?.()}
-            class="text-[11px] opacity-70 hover:opacity-100 ml-3 transition-opacity cursor-pointer p-0.5"
+            class="inline-flex items-center justify-center opacity-70 hover:opacity-100 ml-3 transition-opacity cursor-pointer p-0.5"
             title="Dismiss message"
+            aria-label="Dismiss message"
           >
-            ✕
+            <X size={13} aria-hidden="true" />
           </button>
         </div>
       )}

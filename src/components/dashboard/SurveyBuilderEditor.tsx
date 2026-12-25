@@ -1,5 +1,6 @@
 import { For, Show, createMemo } from "solid-js";
 import { unwrap } from "solid-js/store";
+import { ClipboardList, CornerDownRight, X } from "lucide-solid";
 import type {
   FormField,
   FormFieldType,
@@ -117,7 +118,10 @@ export function SurveyBuilderEditor(props: SurveyBuilderEditorProps) {
     <div class="col-span-2 pt-3 border-t border-[#2a2a3a]/50 space-y-4">
       {/* Behavior & completion */}
       <div class="p-3 rounded-xl border border-indigo-500/30 bg-[#12121c] space-y-3">
-        <div class="text-xs font-bold text-indigo-300">📋 Survey Behavior &amp; Completion</div>
+        <div class="text-xs font-bold text-indigo-300 flex items-center gap-1.5">
+          <ClipboardList size={13} class="shrink-0" aria-hidden="true" />
+          <span>Survey Behavior &amp; Completion</span>
+        </div>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-2">
           <For
             each={
@@ -182,7 +186,7 @@ export function SurveyBuilderEditor(props: SurveyBuilderEditorProps) {
                 />
                 <button type="button" class={iconBtn} title="Move up" disabled={si() === 0} onClick={() => mutate((d) => move(d.steps, si(), si() - 1))}>▲</button>
                 <button type="button" class={iconBtn} title="Move down" disabled={si() === steps().length - 1} onClick={() => mutate((d) => move(d.steps, si(), si() + 1))}>▼</button>
-                <button type="button" class={`${iconBtn} hover:!text-red-400`} title="Delete step" onClick={() => mutate((d) => d.steps.splice(si(), 1))}>✕</button>
+                <button type="button" class={`${iconBtn} hover:!text-red-400`} title="Delete step" onClick={() => mutate((d) => d.steps.splice(si(), 1))}><X size={13} class="shrink-0" aria-hidden="true" /></button>
               </div>
 
               <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
@@ -209,7 +213,7 @@ export function SurveyBuilderEditor(props: SurveyBuilderEditorProps) {
                     <For each={props.workflows || []}>
                       {(w: any) => (
                         <option value={w.id} selected={w.id === step.workflowId}>
-                          {w.direction === "write" ? "📤 (Write) " : "📥 (Read) "}
+                          {w.direction === "write" ? "(Write) " : "(Read) "}
                           {w.name}
                         </option>
                       )}
@@ -270,7 +274,7 @@ export function SurveyBuilderEditor(props: SurveyBuilderEditorProps) {
                         <div class="flex items-center pb-1">
                           <button type="button" class={iconBtn} disabled={fi() === 0} onClick={() => mutate((d) => move(d.steps[si()].fields, fi(), fi() - 1))}>▲</button>
                           <button type="button" class={iconBtn} disabled={fi() === (step.fields || []).length - 1} onClick={() => mutate((d) => move(d.steps[si()].fields, fi(), fi() + 1))}>▼</button>
-                          <button type="button" class={`${iconBtn} hover:!text-red-400`} onClick={() => mutate((d) => d.steps[si()].fields.splice(fi(), 1))}>✕</button>
+                          <button type="button" class={`${iconBtn} hover:!text-red-400`} onClick={() => mutate((d) => d.steps[si()].fields.splice(fi(), 1))}><X size={13} class="shrink-0" aria-hidden="true" /></button>
                         </div>
                       </div>
 
@@ -352,7 +356,10 @@ export function SurveyBuilderEditor(props: SurveyBuilderEditorProps) {
               {/* Branching */}
               <div class="pt-2 border-t border-[#2a2a3a]/60 space-y-2">
                 <div class="flex items-center justify-between">
-                  <span class="text-[11px] font-bold text-cyan-300">↪ Conditional Branching / Skip Rules</span>
+                  <span class="text-[11px] font-bold text-cyan-300 flex items-center gap-1">
+                    <CornerDownRight size={12} class="shrink-0" aria-hidden="true" />
+                    <span>Conditional Branching / Skip Rules</span>
+                  </span>
                   <button
                     type="button"
                     onClick={() =>
@@ -402,7 +409,7 @@ export function SurveyBuilderEditor(props: SurveyBuilderEditorProps) {
                             )}
                           </For>
                         </select>
-                        <button type="button" class={`${iconBtn} hover:!text-red-400`} onClick={() => mutate((d) => d.steps[si()].branchRules!.splice(ri(), 1))}>✕</button>
+                        <button type="button" class={`${iconBtn} hover:!text-red-400`} onClick={() => mutate((d) => d.steps[si()].branchRules!.splice(ri(), 1))}><X size={13} class="shrink-0" aria-hidden="true" /></button>
                       </div>
                     );
                   }}

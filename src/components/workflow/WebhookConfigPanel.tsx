@@ -1,5 +1,6 @@
 import { createMemo, createSignal, For, Show } from "solid-js";
 import { isServer } from "solid-js/web";
+import { AlertTriangle, ArrowRight, Check, FlaskConical, Hourglass, KeyRound, Link2, RefreshCw, X, Zap } from "lucide-solid";
 import {
   buildWebhookCurlExample,
   buildWebhookUrls,
@@ -249,8 +250,8 @@ export default function WebhookConfigPanel(props: WebhookConfigPanelProps) {
       {/* Header */}
       <div class="flex flex-wrap items-center justify-between gap-3 border-b border-[#2a2a3a] pb-3.5">
         <div class="flex items-center gap-3">
-          <span class="flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-500/15 border border-emerald-500/35 text-lg">
-            🔗
+          <span class="flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-500/15 border border-emerald-500/35 text-emerald-300">
+            <Link2 size={18} class="shrink-0" aria-hidden="true" />
           </span>
           <div>
             <div class="flex flex-wrap items-center gap-2">
@@ -292,9 +293,10 @@ export default function WebhookConfigPanel(props: WebhookConfigPanelProps) {
           <button
             type="button"
             onClick={props.onClose}
-            class="text-[#8b8b9e] hover:text-white text-xs px-2 py-1 rounded-lg border border-[#2a2a3a] hover:bg-[#1e1e2e] transition-colors"
+            class="inline-flex items-center gap-1 text-[#8b8b9e] hover:text-white text-xs px-2 py-1 rounded-lg border border-[#2a2a3a] hover:bg-[#1e1e2e] transition-colors"
           >
-            ✕ Close
+            <X size={12} class="shrink-0" aria-hidden="true" />
+            <span>Close</span>
           </button>
         </div>
       </div>
@@ -343,9 +345,12 @@ export default function WebhookConfigPanel(props: WebhookConfigPanelProps) {
                   <button
                     type="button"
                     onClick={() => copyText(row.key, row.url)}
-                    class="px-2 py-0.5 rounded text-[10px] font-semibold bg-[#181826] hover:bg-emerald-500/20 text-slate-200 border border-[#2a2a3a] shrink-0 transition-colors"
+                    class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold bg-[#181826] hover:bg-emerald-500/20 text-slate-200 border border-[#2a2a3a] shrink-0 transition-colors"
                   >
-                    {copiedKey() === row.key ? "✓ Copied" : "Copy"}
+                    <Show when={copiedKey() === row.key} fallback="Copy">
+                      <Check size={10} class="shrink-0" aria-hidden="true" />
+                      <span>Copied</span>
+                    </Show>
                   </button>
                 </div>
               )}
@@ -371,13 +376,14 @@ export default function WebhookConfigPanel(props: WebhookConfigPanelProps) {
                     patchConfig({ mode: "async" });
                     setCurlMode("async");
                   }}
-                  class={`px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+                  class={`inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
                     (props.config.mode || "async") === "async"
                       ? "bg-sky-500/20 border-sky-400 text-sky-200"
                       : "bg-[#141420] border-[#2a2a3a] text-[#8b8b9e] hover:text-white"
                   }`}
                 >
-                  ⚡ Async (Run ID)
+                  <Zap size={12} class="shrink-0" aria-hidden="true" />
+                  <span>Async (Run ID)</span>
                 </button>
                 <button
                   type="button"
@@ -385,13 +391,14 @@ export default function WebhookConfigPanel(props: WebhookConfigPanelProps) {
                     patchConfig({ mode: "sync" });
                     setCurlMode("sync");
                   }}
-                  class={`px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+                  class={`inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
                     props.config.mode === "sync"
                       ? "bg-emerald-500/20 border-emerald-400 text-emerald-200"
                       : "bg-[#141420] border-[#2a2a3a] text-[#8b8b9e] hover:text-white"
                   }`}
                 >
-                  ⏳ Sync (Wait Output)
+                  <Hourglass size={12} class="shrink-0" aria-hidden="true" />
+                  <span>Sync (Wait Output)</span>
                 </button>
               </div>
             </div>
@@ -456,15 +463,16 @@ export default function WebhookConfigPanel(props: WebhookConfigPanelProps) {
                   patchConfig({ authMode: e.currentTarget.value as WebhookAuthMode })
                 }
               >
-                <option value="bearer_token">🔑 Bearer / Header Token (Recommended)</option>
-                <option value="hmac_sha256">🔏 HMAC-SHA256 Signature (GitHub / Stripe style)</option>
-                <option value="none">🌐 Public (No Auth)</option>
+                <option value="bearer_token">Bearer / Header Token (Recommended)</option>
+                <option value="hmac_sha256">HMAC-SHA256 Signature (GitHub / Stripe style)</option>
+                <option value="none">Public (No Auth)</option>
               </select>
             </div>
 
             <Show when={(props.config.authMode || "bearer_token") === "none"}>
-              <div class="rounded-lg border border-amber-500/40 bg-amber-950/30 px-2.5 py-2 text-[11px] text-amber-200">
-                ⚠️ Public mode allows anyone with this URL to trigger the workflow without a token.
+              <div class="rounded-lg border border-amber-500/40 bg-amber-950/30 px-2.5 py-2 text-[11px] text-amber-200 flex items-start gap-1.5">
+                <AlertTriangle size={13} class="shrink-0 mt-0.5" aria-hidden="true" />
+                <span>Public mode allows anyone with this URL to trigger the workflow without a token.</span>
               </div>
             </Show>
 
@@ -488,13 +496,22 @@ export default function WebhookConfigPanel(props: WebhookConfigPanelProps) {
                       type="button"
                       disabled={tokenBusy()}
                       onClick={generateOrRotateToken}
-                      class="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-amber-600/25 hover:bg-amber-600/40 text-amber-200 border border-amber-500/40 transition-colors disabled:opacity-50"
+                      class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-amber-600/25 hover:bg-amber-600/40 text-amber-200 border border-amber-500/40 transition-colors disabled:opacity-50"
                     >
-                      {tokenBusy()
-                        ? "Working..."
-                        : props.config.hasToken
-                          ? "↻ Rotate Secret"
-                          : "🔑 Generate Secret"}
+                      <Show when={!tokenBusy()} fallback={<span>Working...</span>}>
+                        <Show
+                          when={props.config.hasToken}
+                          fallback={
+                            <>
+                              <KeyRound size={11} class="shrink-0" aria-hidden="true" />
+                              <span>Generate Secret</span>
+                            </>
+                          }
+                        >
+                          <RefreshCw size={11} class="shrink-0" aria-hidden="true" />
+                          <span>Rotate Secret</span>
+                        </Show>
+                      </Show>
                     </button>
                     <Show when={props.config.hasToken}>
                       <button
@@ -514,15 +531,19 @@ export default function WebhookConfigPanel(props: WebhookConfigPanelProps) {
                   {(tok) => (
                     <div class="rounded-lg border border-emerald-500/50 bg-emerald-950/35 p-2.5 space-y-1.5">
                       <div class="flex items-center justify-between gap-2">
-                        <span class="text-[10px] font-bold uppercase text-emerald-300">
-                          ✓ Copy now — shown only once
+                        <span class="inline-flex items-center gap-1 text-[10px] font-bold uppercase text-emerald-300">
+                          <Check size={11} class="shrink-0" aria-hidden="true" />
+                          <span>Copy now — shown only once</span>
                         </span>
                         <button
                           type="button"
                           onClick={() => copyText("fresh_token", tok())}
-                          class="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-600 hover:bg-emerald-500 text-white"
+                          class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-600 hover:bg-emerald-500 text-white"
                         >
-                          {copiedKey() === "fresh_token" ? "✓ Copied!" : "Copy Token"}
+                          <Show when={copiedKey() === "fresh_token"} fallback="Copy Token">
+                            <Check size={10} class="shrink-0" aria-hidden="true" />
+                            <span>Copied!</span>
+                          </Show>
                         </button>
                       </div>
                       <code class="block break-all font-mono text-[11px] text-emerald-100 bg-[#070a0d] p-1.5 rounded border border-emerald-500/30">
@@ -563,8 +584,10 @@ export default function WebhookConfigPanel(props: WebhookConfigPanelProps) {
         <Show when={(props.downstreamVars || []).length > 0}>
           <div class="rounded-lg border border-[#2a2a3a] bg-[#0b0b12] p-3.5 space-y-2.5">
             <div class="flex flex-wrap items-center justify-between gap-2">
-              <div class="text-[11px] font-bold uppercase tracking-wider text-indigo-300">
-                Payload ➔ Workflow Variable Mapping
+              <div class="inline-flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider text-indigo-300">
+                <span>Payload</span>
+                <ArrowRight size={11} class="shrink-0" aria-hidden="true" />
+                <span>Workflow Variable Mapping</span>
               </div>
               <span class="text-[10px] text-[#8b8b9e]">
                 Leave blank to read top-level JSON key directly (e.g. <code class="text-indigo-200">{`{"space": "..."}`}</code>)
@@ -632,9 +655,12 @@ export default function WebhookConfigPanel(props: WebhookConfigPanelProps) {
                 <button
                   type="button"
                   onClick={() => copyText("curl", curlSnippet())}
-                  class="px-2 py-0.5 rounded text-[10px] font-semibold bg-[#181826] hover:bg-purple-500/25 text-slate-200 border border-[#2a2a3a]"
+                  class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold bg-[#181826] hover:bg-purple-500/25 text-slate-200 border border-[#2a2a3a]"
                 >
-                  {copiedKey() === "curl" ? "✓ Copied" : "Copy cURL"}
+                  <Show when={copiedKey() === "curl"} fallback="Copy cURL">
+                    <Check size={10} class="shrink-0" aria-hidden="true" />
+                    <span>Copied</span>
+                  </Show>
                 </button>
               </div>
             </div>
@@ -646,8 +672,9 @@ export default function WebhookConfigPanel(props: WebhookConfigPanelProps) {
           {/* Live Test Webhook */}
           <div class="rounded-lg border border-[#2a2a3a] bg-[#0b0b12] p-3.5 space-y-2">
             <div class="flex items-center justify-between gap-2">
-              <span class="text-[11px] font-bold uppercase tracking-wider text-purple-300">
-                🧪 Test Webhook
+              <span class="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-purple-300">
+                <FlaskConical size={12} class="shrink-0" aria-hidden="true" />
+                <span>Test Webhook</span>
               </span>
               <div class="flex items-center gap-1.5">
                 <select

@@ -1,4 +1,5 @@
 import { For } from "solid-js";
+import { Timer } from "lucide-solid";
 import type { WorkflowStep } from "~/lib/stepCategories";
 
 export interface TimerStepEditorProps {
@@ -28,7 +29,7 @@ export default function TimerStepEditor(props: TimerStepEditorProps) {
     <div class="space-y-4 rounded-xl border border-sky-500/30 bg-sky-950/15 p-4">
       <div class="flex flex-wrap items-center justify-between gap-2 border-b border-sky-500/20 pb-2.5">
         <div class="flex items-center gap-2">
-          <span class="text-base">⏱️</span>
+          <Timer size={16} class="shrink-0 text-sky-300" aria-hidden="true" />
           <div>
             <div class="text-xs font-bold uppercase tracking-wider text-sky-300">
               Timer / Delay Step

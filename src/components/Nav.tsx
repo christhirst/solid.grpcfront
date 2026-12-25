@@ -3,6 +3,21 @@ import { isServer } from "solid-js/web";
 import { signIn, signOut } from "@auth/solid-start/client";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
+import {
+  CheckSquare,
+  ChevronDown,
+  Home,
+  Info,
+  LayoutGrid,
+  Loader2,
+  Menu,
+  Moon,
+  Play,
+  RotateCcw,
+  Sun,
+  User,
+  X,
+} from "lucide-solid";
 import { applyTheme, readStoredTheme, type ThemeMode } from "~/lib/theme";
 import { workflowNavActions } from "~/lib/workflowHeaderActions";
 import type { UserProfileData } from "~/components/UserProfileModal";
@@ -384,19 +399,11 @@ export default function Nav() {
                   aria-haspopup="true"
                 >
                   <span>Config</span>
-                  <svg
-                    width="12"
-                    height="12"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="2"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
+                  <ChevronDown
+                    size={12}
                     class={`transition-transform duration-200 ${configOpen() ? "rotate-180" : ""}`}
-                  >
-                    <polyline points="6 9 12 15 18 9" />
-                  </svg>
+                    aria-hidden="true"
+                  />
                 </button>
                 <Show when={configOpen()}>
                   <div class="absolute left-0 top-full mt-1.5 w-44 rounded-xl border border-zinc-800/90 bg-zinc-950/95 p-1.5 shadow-2xl backdrop-blur-xl z-50">
@@ -438,16 +445,9 @@ export default function Nav() {
                   >
                     <Show
                       when={actions().isRunning()}
-                      fallback={
-                        <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                          <polygon points="5 3 19 12 5 21 5 3" />
-                        </svg>
-                      }
+                      fallback={<Play size={13} class="fill-current shrink-0" aria-hidden="true" />}
                     >
-                      <svg class="animate-spin h-3.5 w-3.5 text-white" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                        <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />
-                        <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
-                      </svg>
+                      <Loader2 size={14} class="animate-spin text-white shrink-0" aria-hidden="true" />
                     </Show>
                     <span>{actions().isRunning() ? "Running..." : "Run"}</span>
                   </Button>
@@ -472,16 +472,9 @@ export default function Nav() {
               >
                 <Show
                   when={actions().isRunning()}
-                  fallback={
-                    <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                      <polygon points="5 3 19 12 5 21 5 3" />
-                    </svg>
-                  }
+                  fallback={<Play size={13} class="fill-current shrink-0" aria-hidden="true" />}
                 >
-                  <svg class="animate-spin h-3.5 w-3.5 text-white" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                    <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />
-                    <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
-                  </svg>
+                  <Loader2 size={14} class="animate-spin text-white shrink-0" aria-hidden="true" />
                 </Show>
                 <span>{actions().isRunning() ? "Running" : "Run"}</span>
               </Button>
@@ -495,10 +488,11 @@ export default function Nav() {
             title={`Switch to ${theme() === "dark" ? "light" : "dark"} theme`}
             class="inline-flex h-9 items-center justify-center gap-2 rounded-lg border border-zinc-700/70 bg-zinc-900/70 px-2.5 text-zinc-200 shadow-sm backdrop-blur-md transition-colors hover:bg-zinc-800/80 hover:text-white sm:px-3"
           >
-            <Show when={theme() === "dark"} fallback={
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"></path></svg>
-            }>
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.9 13A9 9 0 0 1 11 3.1 9 9 0 1 0 20.9 13Z"></path></svg>
+            <Show
+              when={theme() === "dark"}
+              fallback={<Sun size={16} aria-hidden="true" />}
+            >
+              <Moon size={16} aria-hidden="true" />
             </Show>
             <span class="hidden sm:inline text-xs font-medium">{theme() === "dark" ? "Light" : "Dark"}</span>
           </button>
@@ -570,10 +564,7 @@ export default function Nav() {
                         : "hover:border-purple-500/50"
                     }`}
                   >
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="shrink-0 text-purple-400">
-                      <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
-                      <circle cx="12" cy="7" r="4"></circle>
-                    </svg>
+                    <User size={14} class="shrink-0 text-purple-400" aria-hidden="true" />
                     <span class="truncate">
                       {namespace() ? `@${namespace()}` : session()?.user?.name || session()?.user?.sub || "Profile"}
                     </span>
@@ -613,10 +604,7 @@ export default function Nav() {
                       title="Reset — Enable back your full FerrisKey role, spaces, and personal ownership"
                       class="border-amber-500/50 bg-amber-500/20 text-amber-200 hover:bg-amber-500/35 text-xs px-2.5 gap-1"
                     >
-                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-                        <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
-                        <path d="M3 3v5h5" />
-                      </svg>
+                      <RotateCcw size={12} aria-hidden="true" />
                       <span>Reset</span>
                     </Button>
                   </Show>
@@ -638,10 +626,11 @@ export default function Nav() {
             onClick={() => setMobileOpen(!mobileOpen())}
             aria-label="Toggle menu"
           >
-            <Show when={!mobileOpen()} fallback={
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-            }>
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+            <Show
+              when={!mobileOpen()}
+              fallback={<X size={20} aria-hidden="true" />}
+            >
+              <Menu size={20} aria-hidden="true" />
             </Show>
           </button>
         </div>
@@ -728,19 +717,11 @@ export default function Nav() {
                     class="flex w-full items-center justify-between px-2 py-1.5 text-sm font-medium text-zinc-300 hover:text-white"
                   >
                     <span class={isConfigActive() ? "text-purple-400 font-semibold" : ""}>Config</span>
-                    <svg
-                      width="14"
-                      height="14"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      stroke-width="2"
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
+                    <ChevronDown
+                      size={14}
                       class={`transition-transform duration-200 ${mobileConfigOpen() ? "rotate-180" : ""}`}
-                    >
-                      <polyline points="6 9 12 15 18 9" />
-                    </svg>
+                      aria-hidden="true"
+                    />
                   </button>
                   <Show when={mobileConfigOpen()}>
                     <div class="mt-1 space-y-1 pl-2 border-l border-zinc-800 ml-2">
@@ -839,7 +820,7 @@ export default function Nav() {
             rel="external"
             class={`flex flex-col items-center gap-0.5 px-3 py-1 rounded-lg text-[10px] font-medium transition-colors ${activeMobile('/library')}`}
           >
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="3" width="7" height="7"></rect><rect x="14" y="3" width="7" height="7"></rect><rect x="14" y="14" width="7" height="7"></rect><rect x="3" y="14" width="7" height="7"></rect></svg>
+            <LayoutGrid size={18} aria-hidden="true" />
             Library
           </a>
           <Show when={session()}>
@@ -848,7 +829,7 @@ export default function Nav() {
               rel="external"
               class={`relative flex flex-col items-center gap-0.5 px-3 py-1 rounded-lg text-[10px] font-medium transition-colors ${activeMobile('/approvals')}`}
             >
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 11l3 3L22 4"></path><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path></svg>
+              <CheckSquare size={18} aria-hidden="true" />
               Approvals
               <Show when={pendingApprovalsCount() > 0}>
                 <span class="absolute -top-0.5 right-1 min-w-[16px] h-4 px-1 rounded-full bg-amber-500 text-[#050508] text-[9px] font-extrabold flex items-center justify-center">
@@ -862,7 +843,7 @@ export default function Nav() {
             rel="external"
             class={`flex flex-col items-center gap-0.5 px-3 py-1 rounded-lg text-[10px] font-medium transition-colors ${activeMobile('/')}`}
           >
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path><polyline points="9 22 9 12 15 12 15 22"></polyline></svg>
+            <Home size={18} aria-hidden="true" />
             Home
           </a>
           <a
@@ -870,7 +851,7 @@ export default function Nav() {
             rel="external"
             class={`flex flex-col items-center gap-0.5 px-3 py-1 rounded-lg text-[10px] font-medium transition-colors ${activeMobile('/about')}`}
           >
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg>
+            <Info size={18} aria-hidden="true" />
             About
           </a>
         </div>

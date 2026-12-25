@@ -1,4 +1,34 @@
-import { createSignal, For, Show, onMount, onCleanup, createMemo, createEffect, Index, lazy, Suspense } from "solid-js";
+import { createSignal, For, Match, Show, Switch, onMount, onCleanup, createMemo, createEffect, Index, lazy, Suspense } from "solid-js";
+import {
+  Activity,
+  AlertTriangle,
+  BarChart3,
+  Box,
+  Check,
+  ClipboardList,
+  ExternalLink,
+  FileText,
+  Info,
+  LayoutGrid,
+  Link2,
+  Loader2,
+  Newspaper,
+  Pencil,
+  Play,
+  Plus,
+  RotateCcw,
+  Save,
+  Settings,
+  SkipForward,
+  SlidersHorizontal,
+  Sparkles,
+  Table2,
+  Tag,
+  Trash2,
+  X,
+  XCircle,
+  Zap,
+} from "lucide-solid";
 import { createClientResource } from "~/lib/clientResource";
 import { createStore, reconcile } from "solid-js/store";
 import { useParams, useNavigate, A } from "@solidjs/router";
@@ -463,9 +493,9 @@ export default function DashboardBuilder() {
   };
 
   const kindLabel: Record<string, string> = {
-    grpc:  "⚡ Button (triggers run)",
-    table: "📊 Table (auto-refreshes)",
-    chart: "📈 Chart (visualizer)",
+    grpc:  "Button (triggers run)",
+    table: "Table (auto-refreshes)",
+    chart: "Chart (visualizer)",
   };
 
   function ConditionalPreviewWrapper(props: { btn: any; dashboardId?: string; children: any }) {
@@ -547,7 +577,9 @@ export default function DashboardBuilder() {
     if (wtype === "__chain_complete__") {
       return (
         <div class="w-full h-full rounded-2xl border border-emerald-500/30 bg-emerald-950/20 p-5 flex flex-col items-center justify-center gap-3 text-center">
-          <div class="w-10 h-10 rounded-full bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center text-emerald-300">✓</div>
+          <div class="w-10 h-10 rounded-full bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center text-emerald-300">
+            <Check size={18} class="shrink-0" aria-hidden="true" />
+          </div>
           <p class="text-sm text-white font-semibold">{btn.message}</p>
           <Show when={btn.allowRestart}>
             <button type="button" onClick={() => previewSequence.resetChain(btn.rootId)} class="min-h-[44px] px-5 rounded-xl border border-[#2a2a3a] bg-[#1e1e2e] text-sm font-semibold text-[#c4c4d4] hover:bg-[#2a2a3a] transition-colors">
@@ -595,7 +627,7 @@ export default function DashboardBuilder() {
           <div class="mt-3 relative">
             <div class="flex flex-wrap items-center gap-1.5 rounded-xl border border-zinc-800 bg-zinc-900/40 p-2 focus-within:border-purple-500/80 focus-within:ring-1 focus-within:ring-purple-500/40 transition-colors">
               <span class="text-xs font-semibold uppercase tracking-wider text-purple-400 pl-1 pr-1 flex items-center gap-1">
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"></path><line x1="7" y1="7" x2="7.01" y2="7"></line></svg>
+                <Tag size={12} class="shrink-0" aria-hidden="true" />
                 Tags:
               </span>
               <For each={contentTags()}>
@@ -697,14 +729,14 @@ export default function DashboardBuilder() {
             active={activeTab() === "config"}
             onClick={() => setActiveTab("config")}
           >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
+            <Settings size={14} class="shrink-0" aria-hidden="true" />
             Configure
           </TabsTrigger>
           <TabsTrigger
             active={activeTab() === "arrange"}
             onClick={() => setActiveTab("arrange")}
           >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"></rect><rect x="14" y="3" width="7" height="7"></rect><rect x="14" y="14" width="7" height="7"></rect><rect x="3" y="14" width="7" height="7"></rect></svg>
+            <LayoutGrid size={14} class="shrink-0" aria-hidden="true" />
             Arrange Layout (GridStack)
           </TabsTrigger>
         </TabsList>
@@ -745,7 +777,7 @@ export default function DashboardBuilder() {
         <div class="mb-6 rounded-xl border border-red-500/40 bg-red-500/15 p-4 text-red-200 backdrop-blur-sm space-y-2.5">
           <div class="flex items-center justify-between flex-wrap gap-2">
             <div class="flex items-center gap-2.5">
-              <span class="text-lg">⚠️</span>
+              <AlertTriangle size={18} class="shrink-0 text-red-300" aria-hidden="true" />
               <div>
                 <div class="text-xs font-bold uppercase tracking-wider text-red-200">
                   Missing Required Workflow Inputs ({dashboardVarStatus().unconfiguredWidgets.length}{" "}
@@ -802,7 +834,7 @@ export default function DashboardBuilder() {
                   onClick={() => window.dispatchEvent(new Event("open-user-settings"))}
                 >
                   <span class="truncate">Create a namespace…</span>
-                  <span aria-hidden="true">✎</span>
+                  <Pencil size={13} class="shrink-0" aria-hidden="true" />
                 </Button>
               }
             >
@@ -857,40 +889,54 @@ export default function DashboardBuilder() {
         <div class="min-w-0 lg:col-span-8 space-y-6">
           <div class="flex items-center justify-between">
             <h2 class="text-lg font-bold text-white flex items-center gap-2">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path></svg>
+              <Pencil size={18} class="shrink-0" aria-hidden="true" />
               Widget Configuration
             </h2>
             <div class="relative">
               <button onClick={() => setShowWidgetPicker(!showWidgetPicker())} class="btn-secondary text-xs flex items-center gap-1">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+                <Plus size={14} class="shrink-0" aria-hidden="true" />
                 Add Widget
               </button>
               <Show when={showWidgetPicker()}>
                 <div class="absolute right-0 top-10 z-20 bg-[#1a1a26] border border-[#2a2a3a] rounded-xl shadow-2xl overflow-hidden w-52">
                   <div class="px-3 py-2 text-[10px] font-bold text-[#5b5b6e] uppercase tracking-wider border-b border-[#2a2a3a]">Choose Widget Type</div>
-                  {([
-                    { type: "button", icon: "▶", label: "Button", desc: "Trigger a workflow run", color: "text-blue-400" },
-                    { type: "form",   icon: "📝", label: "Form",   desc: "Button with input fields", color: "text-purple-400" },
-                    { type: "survey", icon: "📋", label: "Survey / Wizard", desc: "Multi-step sequential forms", color: "text-indigo-400" },
-                    { type: "chart",  icon: "📈", label: "Chart",  desc: "Auto-load chart data", color: "text-pink-400" },
-                    { type: "table",  icon: "📊", label: "Table",  desc: "Auto-load table data", color: "text-emerald-400" },
-                    { type: "news",   icon: "📰", label: "News Alert", desc: "IF/ELSE color & text news feed", color: "text-amber-400" },
-                    { type: "toggle", icon: "🎛️", label: "Toggle Switch", desc: "Interactive ON/OFF workflow switch", color: "text-cyan-400" },
-                    { type: "infographic", icon: "🦋", label: "Infographic", desc: "Rich SVG infographic from AntV", color: "text-rose-400" },
-                    { type: "pipeline", icon: "🔗", label: "Pipeline", desc: "Connected workflow step bubbles", color: "text-teal-400" },
-                  ] as const).map(opt => (
-
-                    <button
-                      onClick={() => addWidget(opt.type)}
-                      class="w-full text-left px-4 py-3 hover:bg-[#252535] transition-colors flex items-start gap-3 border-b border-[#2a2a3a]/50 last:border-0"
-                    >
-                      <span class={`text-lg leading-none mt-0.5 ${opt.color}`}>{opt.icon}</span>
-                      <div>
-                        <div class={`text-sm font-bold ${opt.color}`}>{opt.label}</div>
-                        <div class="text-[10px] text-[#5b5b6e]">{opt.desc}</div>
-                      </div>
-                    </button>
-                  ))}
+                  <For
+                    each={([
+                      { type: "button", label: "Button", desc: "Trigger a workflow run", color: "text-blue-400" },
+                      { type: "form", label: "Form", desc: "Button with input fields", color: "text-purple-400" },
+                      { type: "survey", label: "Survey / Wizard", desc: "Multi-step sequential forms", color: "text-indigo-400" },
+                      { type: "chart", label: "Chart", desc: "Auto-load chart data", color: "text-pink-400" },
+                      { type: "table", label: "Table", desc: "Auto-load table data", color: "text-emerald-400" },
+                      { type: "news", label: "News Alert", desc: "IF/ELSE color & text news feed", color: "text-amber-400" },
+                      { type: "toggle", label: "Toggle Switch", desc: "Interactive ON/OFF workflow switch", color: "text-cyan-400" },
+                      { type: "infographic", label: "Infographic", desc: "Rich SVG infographic from AntV", color: "text-rose-400" },
+                      { type: "pipeline", label: "Pipeline", desc: "Connected workflow step bubbles", color: "text-teal-400" },
+                    ] as const)}
+                  >
+                    {(opt) => (
+                      <button
+                        onClick={() => addWidget(opt.type)}
+                        class="w-full text-left px-4 py-3 hover:bg-[#252535] transition-colors flex items-start gap-3 border-b border-[#2a2a3a]/50 last:border-0"
+                      >
+                        <span class={`mt-0.5 shrink-0 ${opt.color}`}>
+                          <Switch fallback={<Play size={16} class="shrink-0" aria-hidden="true" />}>
+                            <Match when={opt.type === "form"}><FileText size={16} class="shrink-0" aria-hidden="true" /></Match>
+                            <Match when={opt.type === "survey"}><ClipboardList size={16} class="shrink-0" aria-hidden="true" /></Match>
+                            <Match when={opt.type === "chart"}><BarChart3 size={16} class="shrink-0" aria-hidden="true" /></Match>
+                            <Match when={opt.type === "table"}><Table2 size={16} class="shrink-0" aria-hidden="true" /></Match>
+                            <Match when={opt.type === "news"}><Newspaper size={16} class="shrink-0" aria-hidden="true" /></Match>
+                            <Match when={opt.type === "toggle"}><SlidersHorizontal size={16} class="shrink-0" aria-hidden="true" /></Match>
+                            <Match when={opt.type === "infographic"}><Sparkles size={16} class="shrink-0" aria-hidden="true" /></Match>
+                            <Match when={opt.type === "pipeline"}><Link2 size={16} class="shrink-0" aria-hidden="true" /></Match>
+                          </Switch>
+                        </span>
+                        <div>
+                          <div class={`text-sm font-bold ${opt.color}`}>{opt.label}</div>
+                          <div class="text-[10px] text-[#5b5b6e]">{opt.desc}</div>
+                        </div>
+                      </button>
+                    )}
+                  </For>
                 </div>
               </Show>
             </div>
@@ -938,7 +984,7 @@ export default function DashboardBuilder() {
                   wt() === "table" ? "border-l-emerald-500" :
                   wt() === "form"  ? "border-l-purple-500" : wt() === "survey" ? "border-l-indigo-500" : wt() === "infographic" ? "border-l-rose-500" : wt() === "pipeline" ? "border-l-teal-500" : "border-l-blue-500";
                 const typeLabel: Record<string, string> = {
-                  button: "⚡ Button", form: "📝 Form", survey: "📋 Survey", chart: "📈 Chart", table: "📊 Table", infographic: "🦋 Infographic", pipeline: "🔗 Pipeline"
+                  button: "Button", form: "Form", survey: "Survey", chart: "Chart", table: "Table", infographic: "Infographic", pipeline: "Pipeline"
                 };
                 const typeBadgeCls = () =>
                   wt() === "chart" ? "text-pink-400 bg-pink-500/10 border-pink-500/20" :
@@ -988,22 +1034,45 @@ export default function DashboardBuilder() {
                     </Show>
 
                     <button onClick={() => removeButton(index())} class="absolute top-4 right-4 text-[#5b5b6e] hover:text-red-400 opacity-0 group-hover:opacity-100 transition-opacity z-10" title="Remove widget">
-                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18"></path><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><line x1="10" y1="11" x2="10" y2="17"></line><line x1="14" y1="11" x2="14" y2="17"></line></svg>
+                      <Trash2 size={18} class="shrink-0" aria-hidden="true" />
                     </button>
 
                     {/* Type badge & workflow variable status badge */}
                     <div class="mb-5 flex flex-wrap items-center gap-3 border-b border-[#2a2a3a] pb-4 pr-6 relative z-10">
                       <span class="min-w-0 truncate text-sm font-semibold text-white">{index() + 1}. {btn.label || "Untitled widget"}</span>
-                      <span class={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${typeBadgeCls()}`}>{typeLabel[wt()] || (wt() === "news" ? "📰 News Alert" : "🎛️ Toggle Switch")}</span>
+                      <span class={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full border ${typeBadgeCls()}`}>
+                        <Switch fallback={<Zap size={10} class="shrink-0" aria-hidden="true" />}>
+                          <Match when={wt() === "form"}><FileText size={10} class="shrink-0" aria-hidden="true" /></Match>
+                          <Match when={wt() === "survey"}><ClipboardList size={10} class="shrink-0" aria-hidden="true" /></Match>
+                          <Match when={wt() === "chart"}><BarChart3 size={10} class="shrink-0" aria-hidden="true" /></Match>
+                          <Match when={wt() === "table"}><Table2 size={10} class="shrink-0" aria-hidden="true" /></Match>
+                          <Match when={wt() === "news"}><Newspaper size={10} class="shrink-0" aria-hidden="true" /></Match>
+                          <Match when={wt() === "toggle"}><SlidersHorizontal size={10} class="shrink-0" aria-hidden="true" /></Match>
+                          <Match when={wt() === "infographic"}><Sparkles size={10} class="shrink-0" aria-hidden="true" /></Match>
+                          <Match when={wt() === "pipeline"}><Link2 size={10} class="shrink-0" aria-hidden="true" /></Match>
+                        </Switch>
+                        <span>{typeLabel[wt()] || (wt() === "news" ? "News Alert" : "Toggle Switch")}</span>
+                      </span>
                       <Show when={varStatus().hasVariables}>
                         <span
-                          class={`text-[10px] font-bold px-2 py-0.5 rounded-full border transition-colors ${
+                          class={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full border transition-colors ${
                             varStatus().allConfigured
                               ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/40"
                               : "bg-red-500/20 text-red-300 border-red-500/40"
                           }`}
                         >
-                          {varStatus().allConfigured ? "✓ All Vars Configured" : "⚠️ Vars Unconfigured"}
+                          <Show
+                            when={varStatus().allConfigured}
+                            fallback={
+                              <>
+                                <AlertTriangle size={10} class="shrink-0" aria-hidden="true" />
+                                <span>Vars Unconfigured</span>
+                              </>
+                            }
+                          >
+                            <Check size={10} class="shrink-0" aria-hidden="true" />
+                            <span>All Vars Configured</span>
+                          </Show>
                         </span>
                       </Show>
                     </div>
@@ -1083,7 +1152,7 @@ export default function DashboardBuilder() {
                             <option value="" disabled>No workflows available</option>
                           </Show>
                           <Show when={!workflows.loading && (workflows() || []).length > 0}>
-                            <For each={workflows()}>{(w: any) => <option value={w.id} selected={w.id === btn.workflowId}>{w.direction === "write" ? "📤 (Write) " : "📥 (Read) "}{w.name}</option>}</For>
+                            <For each={workflows()}>{(w: any) => <option value={w.id} selected={w.id === btn.workflowId}>{w.direction === "write" ? "(Write) " : "(Read) "}{w.name}</option>}</For>
                           </Show>
                         </select>
                       </div>
@@ -1095,19 +1164,23 @@ export default function DashboardBuilder() {
                             <div class="flex items-center justify-between flex-wrap gap-2">
                               <div class="flex items-center gap-2">
                                 <span class="text-xs font-bold text-white flex items-center gap-1.5">
-                                  <span>{varStatus().allConfigured ? "🟢" : "🔴"}</span>
+                                  <span class={`inline-block h-2 w-2 rounded-full shrink-0 ${varStatus().allConfigured ? "bg-emerald-400" : "bg-red-400"}`} aria-hidden="true" />
                                   <span>Workflow Downstream Variables</span>
                                 </span>
                                 <span
-                                  class={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                                  class={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full border ${
                                     varStatus().allConfigured
                                       ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/40"
                                       : "bg-red-500/20 text-red-300 border-red-500/40"
                                   }`}
                                 >
-                                  {varStatus().allConfigured
-                                    ? "✓ All Variables Set"
-                                    : `${varStatus().missingVars.length} of ${varStatus().reqVars.length} Need Values`}
+                                  <Show
+                                    when={varStatus().allConfigured}
+                                    fallback={<span>{varStatus().missingVars.length} of {varStatus().reqVars.length} Need Values</span>}
+                                  >
+                                    <Check size={10} class="shrink-0" aria-hidden="true" />
+                                    <span>All Variables Set</span>
+                                  </Show>
                                 </span>
                               </div>
                               <Show when={!varStatus().allConfigured && (wt() === "button" || wt() === "form" || wt() === "survey")}>
@@ -1141,7 +1214,7 @@ export default function DashboardBuilder() {
                                     }`}
                                   >
                                     <div class="flex items-center gap-2 overflow-hidden min-w-0">
-                                      <span class="text-xs shrink-0">{item.isConfigured ? "🟢" : "🔴"}</span>
+                                      <span class={`inline-block h-2 w-2 rounded-full shrink-0 ${item.isConfigured ? "bg-emerald-400" : "bg-red-400"}`} aria-hidden="true" />
                                       <div class="truncate">
                                         <div class="font-mono text-xs font-semibold truncate">
                                           {`{{ ${item.name} }}`}
@@ -1197,12 +1270,15 @@ export default function DashboardBuilder() {
                                           </Show>
                                         }
                                       >
-                                        <span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                                          {item.satisfiedByDefault
-                                            ? "✓ Workflow Default"
-                                            : wt() === "toggle"
-                                              ? "✓ Set via Input"
-                                              : "✓ Set in Form"}
+                                        <span class="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                                          <Check size={10} class="shrink-0" aria-hidden="true" />
+                                          <span>
+                                            {item.satisfiedByDefault
+                                              ? "Workflow Default"
+                                              : wt() === "toggle"
+                                                ? "Set via Input"
+                                                : "Set in Form"}
+                                          </span>
                                         </span>
                                       </Show>
                                     </div>
@@ -1221,7 +1297,7 @@ export default function DashboardBuilder() {
                             <div class="flex items-center justify-between flex-wrap gap-2">
                               <div class="flex items-center gap-2">
                                 <span class="text-xs font-bold text-emerald-400 flex items-center gap-1.5">
-                                  <span>🟢</span>
+                                  <span class="inline-block h-2 w-2 rounded-full shrink-0 bg-emerald-400" aria-hidden="true" />
                                   <span>Workflow Upstream Variables (Outputs from {condWf()?.name || "Workflow"})</span>
                                 </span>
                                 <span class="text-[10px] font-bold px-2 py-0.5 rounded-full border bg-emerald-500/20 text-emerald-300 border-emerald-500/40">
@@ -1302,7 +1378,7 @@ export default function DashboardBuilder() {
                             >
                               <option value="bar">Bar</option>
                               <option value="line">Line</option>
-                              <option value="multi">🧩 Multi-Chart (combine series)</option>
+                              <option value="multi">Multi-Chart (combine series)</option>
                               <option value="pie">Pie</option>
                               <option value="doughnut">Doughnut</option>
                               <option value="scatter">Scatter</option>
@@ -1475,7 +1551,7 @@ export default function DashboardBuilder() {
                         <div class="col-span-2 pt-3 border-t border-[#2a2a3a]/50">
                           <div class="flex items-center justify-between mb-2">
                             <label class="text-xs font-bold text-[#8b8b9e] flex items-center gap-1.5">
-                              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg>
+                              <FileText size={12} class="shrink-0" aria-hidden="true" />
                               Form Fields
                             </label>
                             <button onClick={() => {
@@ -1488,13 +1564,13 @@ export default function DashboardBuilder() {
                           {/* Auto-detect hint */}
                           <Show when={btn.workflowId && btn.formConfig?.length > 0}>
                             <div class="mb-2 px-2 py-1.5 rounded-lg bg-blue-500/10 border border-blue-500/20 text-[10px] text-blue-300 flex items-center gap-1.5">
-                              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
+                              <Info size={11} class="shrink-0" aria-hidden="true" />
                               Fields auto-detected from workflow variables (<code class="font-mono text-blue-200">{`{{ form.* }}`}</code> and downstream <code class="font-mono text-blue-200">{`{{ parameters }}`}</code>). You can edit or add more.
                             </div>
                           </Show>
                           <Show when={btn.workflowId && (!btn.formConfig || btn.formConfig.length === 0)}>
                             <div class="mb-2 px-2 py-1.5 rounded-lg bg-[#1e1e2e] border border-dashed border-[#2a2a3a] text-[10px] text-[#5b5b6e] flex items-center gap-1.5">
-                              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="16"></line></svg>
+                              <Info size={11} class="shrink-0" aria-hidden="true" />
                               No workflow input variables found — no required fields. Add fields manually if needed.
                             </div>
                           </Show>
@@ -1559,7 +1635,7 @@ export default function DashboardBuilder() {
                                         </select>
                                       </div>
                                       <button onClick={() => { const c=btn.formConfig.filter((_:any,i:number)=>i!==fIdx()); updateButton(index(),"formConfig",c); }} class="text-[#5b5b6e] hover:text-red-400 mt-3 shrink-0">
-                                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+                                        <X size={13} class="shrink-0" aria-hidden="true" />
                                       </button>
                                     </div>
                                     <Show when={field.type === "rating"}>
@@ -1674,7 +1750,10 @@ export default function DashboardBuilder() {
                       <Show when={wt() === "form"}>
                         <div class="col-span-2 pt-3 border-t border-[#2a2a3a]/50">
                           <div class="p-3 rounded-xl border border-indigo-500/30 bg-[#12121c] space-y-2.5">
-                            <div class="text-xs font-bold text-indigo-300">⏭ Sequential Form Flow (One After Another)</div>
+                            <div class="text-xs font-bold text-indigo-300 flex items-center gap-1.5">
+                              <SkipForward size={13} class="shrink-0" aria-hidden="true" />
+                              <span>Sequential Form Flow (One After Another)</span>
+                            </div>
                             <p class="text-[11px] text-[#8b8b9e]">
                               Hide this form after it is submitted and reveal another form in the same spot.
                             </p>
@@ -1737,7 +1816,7 @@ export default function DashboardBuilder() {
                         <div class="col-span-2 pt-3 border-t border-[#2a2a3a]/50">
                           <div class="flex items-center justify-between mb-2 flex-wrap gap-2">
                             <label class="text-xs font-bold text-emerald-400 flex items-center gap-1.5">
-                              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline></svg>
+                              <Activity size={12} class="shrink-0" aria-hidden="true" />
                               Output / Response Field
                             </label>
                             <div class="flex items-center gap-3">
@@ -1830,7 +1909,7 @@ export default function DashboardBuilder() {
                                         class="text-[#5b5b6e] hover:text-red-400 mt-4 shrink-0 p-1"
                                         title="Remove output field"
                                       >
-                                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+                                        <X size={13} class="shrink-0" aria-hidden="true" />
                                       </button>
                                     </div>
 
@@ -1878,7 +1957,8 @@ export default function DashboardBuilder() {
                       <div class="col-span-2 pt-3 border-t border-[#2a2a3a]/50 space-y-3">
                         <div class="flex items-center justify-between flex-wrap gap-2">
                           <label class="text-xs font-bold text-cyan-400 flex items-center gap-1.5">
-                            🎛️ Conditional Rules (show/hide/style based on workflow outcome)
+                            <SlidersHorizontal size={13} class="shrink-0" aria-hidden="true" />
+                            <span>Conditional Rules (show/hide/style based on workflow outcome)</span>
                           </label>
                           <div class="flex items-center gap-2">
                             <select
@@ -1891,7 +1971,7 @@ export default function DashboardBuilder() {
                               <For each={workflows()}>
                                 {(w: any) => (
                                   <option value={w.id}>
-                                    Source: {w.direction === "write" ? "📤 " : "📥 "}{w.name}
+                                    Source: {w.direction === "write" ? "(Write) " : "(Read) "}{w.name}
                                   </option>
                                 )}
                               </For>
@@ -2006,7 +2086,7 @@ export default function DashboardBuilder() {
                                     </div>
                                     <div class="col-span-1">
                                       <button onClick={() => { const c=(btn.conditionRules||[]).filter((_:any,i:number)=>i!==rIdx()); updateButton(index(),"conditionRules",c); }} class="text-[#5b5b6e] hover:text-red-400 shrink-0">
-                                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+                                        <X size={13} class="shrink-0" aria-hidden="true" />
                                       </button>
                                     </div>
                                   </div>
@@ -2028,11 +2108,11 @@ export default function DashboardBuilder() {
                                           value={rule.targetValue ?? "blue"}
                                           onChange={(e) => { updateButton(index(), "conditionRules", rIdx(), (r: any) => ({ ...r, targetValue: e.currentTarget.value })); }}
                                         >
-                                          <option value="blue">🔵 Blue</option>
-                                          <option value="red">🔴 Red</option>
-                                          <option value="emerald">🟢 Emerald</option>
-                                          <option value="purple">🟣 Purple</option>
-                                          <option value="slate">⚫ Slate</option>
+                                          <option value="blue">Blue</option>
+                                          <option value="red">Red</option>
+                                          <option value="emerald">Emerald</option>
+                                          <option value="purple">Purple</option>
+                                          <option value="slate">Slate</option>
                                         </select>
                                       </Show>
                                     </div>
@@ -2086,7 +2166,8 @@ export default function DashboardBuilder() {
                         <div class="col-span-2 pt-3 border-t border-[#2a2a3a]/50 space-y-3">
                           <div class="flex items-center justify-between">
                             <label class="text-xs font-bold text-amber-400 flex items-center gap-1.5">
-                              📰 News Rules (IF / ELSE Conditions)
+                              <Newspaper size={13} class="shrink-0" aria-hidden="true" />
+                              <span>News Rules (IF / ELSE Conditions)</span>
                             </label>
                             <button
                               onClick={() => {
@@ -2175,7 +2256,7 @@ export default function DashboardBuilder() {
                                       }}
                                       class="text-[#5b5b6e] hover:text-red-400"
                                     >
-                                      ✕
+                                      <X size={13} class="shrink-0" aria-hidden="true" />
                                     </button>
                                   </div>
                                   <div>
@@ -2314,7 +2395,8 @@ export default function DashboardBuilder() {
                             <div class="col-span-2 pt-3 border-t border-[#2a2a3a]/50 space-y-3">
                               <div class="flex flex-wrap items-center justify-between gap-2">
                                 <label class="text-xs font-bold text-teal-400 flex items-center gap-1.5">
-                                  🔗 Pipeline Display Settings
+                                  <Link2 size={13} class="shrink-0" aria-hidden="true" />
+                                  <span>Pipeline Display Settings</span>
                                 </label>
                                 <Show when={boundWf()}>
                                   <span class="text-[10px] font-mono px-2 py-0.5 rounded-full bg-teal-500/10 border border-teal-500/25 text-teal-300">
@@ -2407,7 +2489,7 @@ export default function DashboardBuilder() {
                 class="text-xs text-purple-400 hover:text-purple-300 flex items-center gap-1 normal-case tracking-normal font-semibold"
                 title="Arrange widgets in 12-column canvas"
               >
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"></rect><rect x="14" y="3" width="7" height="7"></rect><rect x="14" y="14" width="7" height="7"></rect><rect x="3" y="14" width="7" height="7"></rect></svg>
+                <LayoutGrid size={12} class="shrink-0" aria-hidden="true" />
                 Arrange
               </button>
               <Show when={previewSequence.hasSequence()}>
@@ -2417,13 +2499,14 @@ export default function DashboardBuilder() {
                   class="text-xs text-indigo-300 hover:text-indigo-200 flex items-center gap-1 normal-case tracking-normal font-semibold"
                   title="Restart the sequential form flow preview"
                 >
-                  ↺ Reset Form Flow
+                  <RotateCcw size={12} class="shrink-0" aria-hidden="true" />
+                  <span>Reset Form Flow</span>
                 </button>
               </Show>
               <Show when={savedPublished() && !isNew()}>
                 <A href={savedPath()} target="_blank" class="text-xs text-blue-400 hover:underline flex items-center gap-1 normal-case tracking-normal font-semibold">
                   Public View
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line></svg>
+                  <ExternalLink size={12} class="shrink-0" aria-hidden="true" />
                 </A>
               </Show>
             </div>
@@ -2470,7 +2553,7 @@ export default function DashboardBuilder() {
             <div>
               <div class="flex items-center gap-2">
                 <h2 class="text-lg font-bold text-white flex items-center gap-2">
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="text-purple-400"><rect x="3" y="3" width="7" height="7"></rect><rect x="14" y="3" width="7" height="7"></rect><rect x="14" y="14" width="7" height="7"></rect><rect x="3" y="14" width="7" height="7"></rect></svg>
+                  <LayoutGrid size={20} class="shrink-0 text-purple-400" aria-hidden="true" />
                   12-Column Grid Canvas Arranger
                 </h2>
                 <span class="rounded-full bg-purple-500/20 px-2.5 py-0.5 text-[10px] font-bold text-purple-300 uppercase">
@@ -2489,7 +2572,7 @@ export default function DashboardBuilder() {
                 class="btn-secondary text-xs flex items-center gap-1.5"
                 title="Sequentially pack widgets into 12 columns"
               >
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path></svg>
+                <Box size={14} class="shrink-0" aria-hidden="true" />
                 Auto Pack
               </button>
 
@@ -2499,7 +2582,7 @@ export default function DashboardBuilder() {
                 onClick={() => saveDashboard(false)}
                 class="btn-primary bg-purple-600 hover:bg-purple-500 text-white text-xs flex items-center gap-1.5"
               >
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path><polyline points="17 21 17 13 7 13 7 21"></polyline><polyline points="7 3 7 8 15 8"></polyline></svg>
+                <Save size={14} class="shrink-0" aria-hidden="true" />
                 Save Layout
               </button>
 
@@ -2510,7 +2593,7 @@ export default function DashboardBuilder() {
                   class="flex items-center gap-1.5 rounded-lg border border-blue-500/30 bg-blue-500/10 px-3 py-2 text-xs font-semibold text-blue-300 hover:bg-blue-500/20"
                 >
                   <span>Public View</span>
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line></svg>
+                  <ExternalLink size={12} class="shrink-0" aria-hidden="true" />
                 </A>
               </Show>
             </div>
@@ -2521,7 +2604,9 @@ export default function DashboardBuilder() {
               when={buttons.length > 0}
               fallback={
                 <div class="py-24 text-center text-[#5b5b6e] text-sm">
-                  <div class="mb-3 text-2xl">📐</div>
+                  <div class="mb-3 flex justify-center text-zinc-500">
+                    <LayoutGrid size={28} class="shrink-0" aria-hidden="true" />
+                  </div>
                   <p class="font-semibold text-white">No widgets to arrange yet</p>
                   <p class="mt-1 text-xs">Switch to "Configure" tab to add your buttons, charts, tables, or alerts.</p>
                   <button
@@ -2657,15 +2742,31 @@ function PreviewWidget(props: { btn: any; dashboardId?: string }) {
   return (
     <div class="w-full rounded-xl border border-[#2a2a3a] bg-[#0e0e15] p-3 shadow-md text-left">
       <div class="flex items-center justify-between mb-2 pb-1.5 border-b border-[#2a2a3a]">
-        <h3 class={`text-[10px] font-bold uppercase tracking-wider ${kind() === "table" ? "text-emerald-400" : "text-purple-400"}`}>
-          {kind() === "table" ? "📊 Table Preview" : kind() === "infographic" ? "🦋 Infographic Preview" : "📈 Chart Preview"}: {props.btn.label}
+        <h3 class={`inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider ${kind() === "table" ? "text-emerald-400" : "text-purple-400"}`}>
+          <Show
+            when={kind() === "table"}
+            fallback={
+              <Show
+                when={kind() === "infographic"}
+                fallback={
+                  <>
+                    <BarChart3 size={12} class="shrink-0" aria-hidden="true" />
+                    <span>Chart Preview: {props.btn.label}</span>
+                  </>
+                }
+              >
+                <Sparkles size={12} class="shrink-0" aria-hidden="true" />
+                <span>Infographic Preview: {props.btn.label}</span>
+              </Show>
+            }
+          >
+            <Table2 size={12} class="shrink-0" aria-hidden="true" />
+            <span>Table Preview: {props.btn.label}</span>
+          </Show>
         </h3>
         <div class="flex items-center gap-2">
           <Show when={status() === "loading"}>
-            <svg class="animate-spin h-3 w-3 text-blue-500" viewBox="0 0 24 24" fill="none">
-              <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
-              <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
-            </svg>
+            <Loader2 size={12} class="shrink-0 animate-spin text-blue-500" aria-hidden="true" />
           </Show>
           <button 
             onClick={loadPreview} 
@@ -2691,8 +2792,9 @@ function PreviewWidget(props: { btn: any; dashboardId?: string }) {
       </Show>
 
       <Show when={status() === "error"}>
-        <div class="rounded-lg border border-red-500/20 bg-red-500/10 p-2 text-[10px] text-red-400">
-          ✗ {error()}
+        <div class="rounded-lg border border-red-500/20 bg-red-500/10 p-2 text-[10px] text-red-400 flex items-center gap-1.5">
+          <XCircle size={12} class="shrink-0" aria-hidden="true" />
+          <span>{error()}</span>
         </div>
       </Show>
 

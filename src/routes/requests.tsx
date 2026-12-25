@@ -1,6 +1,27 @@
 import { createSignal, createEffect, Show, For, Index, onMount } from "solid-js";
 import { createClientResource } from "~/lib/clientResource";
 import { isServer } from "solid-js/web";
+import {
+  AlertCircle,
+  Check,
+  Clock,
+  Code2,
+  Download,
+  FileCode2,
+  Flag,
+  Globe,
+  Loader2,
+  Plus,
+  Radio,
+  Send,
+  Settings,
+  SlidersHorizontal,
+  Table2,
+  Upload,
+  X,
+  XCircle,
+  Zap,
+} from "lucide-solid";
 import { parseProtoContent, generateSkeleton, type ParsedProto, type ProtoMethod } from "~/lib/protoParser";
 import { downloadSvgString, exportChartJsToSvg, sanitizeSvgFilename } from "~/lib/svgExport";
 import { Line } from "solid-chartjs";
@@ -565,10 +586,7 @@ export default function RequestsClient() {
           <div>
             <div class="flex items-center gap-3 mb-2">
               <div class="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-500 to-cyan-600 shadow-lg shadow-emerald-500/20">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z" />
-                  <line x1="4" y1="22" x2="4" y2="15" />
-                </svg>
+                <Flag size={18} class="text-white" aria-hidden="true" />
               </div>
               <h1 class="text-2xl font-bold tracking-tight text-white">Requests Client</h1>
             </div>
@@ -590,7 +608,7 @@ export default function RequestsClient() {
                   : "text-[#8b8b9e] hover:text-white border border-transparent"
               }`}
             >
-              <span>⚡</span> gRPC Protocol
+              <Zap size={13} aria-hidden="true" /> gRPC Protocol
             </button>
             <button
               onClick={() => {
@@ -605,7 +623,7 @@ export default function RequestsClient() {
                   : "text-[#8b8b9e] hover:text-white border border-transparent"
               }`}
             >
-              <span>🌐</span> HTTP / REST
+              <Globe size={13} aria-hidden="true" /> HTTP / REST
             </button>
             <button
               onClick={() => setIsStreaming(!isStreaming())}
@@ -615,7 +633,7 @@ export default function RequestsClient() {
                   : "text-[#8b8b9e] hover:text-white border-transparent"
               }`}
             >
-              <span>📡</span> {isStreaming() ? "Stream ON" : "Stream OFF"}
+              <Radio size={13} aria-hidden="true" /> {isStreaming() ? "Stream ON" : "Stream OFF"}
             </button>
           </div>
 
@@ -631,10 +649,7 @@ export default function RequestsClient() {
               <div class="card p-4">
                 <div class="flex items-center justify-between mb-3">
                   <div class="flex items-center gap-2">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#8b8b9e" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-                      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-                      <polyline points="14 2 14 8 20 8" />
-                    </svg>
+                    <FileCode2 size={16} class="text-[#8b8b9e]" aria-hidden="true" />
                     <h2 class="text-sm font-semibold text-white">Proto Definition</h2>
                   </div>
                   
@@ -669,11 +684,7 @@ export default function RequestsClient() {
                       }}
                     />
                     <span class="inline-flex items-center gap-1.5 rounded-lg border border-[#1e1e2e] bg-[#12121a] px-3 py-1.5 text-xs font-medium text-[#8b8b9e] transition-colors hover:border-[#2a2a3e] hover:text-white">
-                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-                        <polyline points="17 8 12 3 7 8" />
-                        <line x1="12" y1="3" x2="12" y2="15" />
-                      </svg>
+                      <Upload size={12} aria-hidden="true" />
                       Upload
                     </span>
                   </label>
@@ -681,10 +692,7 @@ export default function RequestsClient() {
                     onClick={loadSample}
                     class="inline-flex items-center gap-1.5 rounded-lg border border-[#1e1e2e] bg-[#12121a] px-3 py-1.5 text-xs font-medium text-[#8b8b9e] transition-colors hover:border-[#2a2a3e] hover:text-white"
                   >
-                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                      <path d="M12 3v12" />
-                      <circle cx="12" cy="12" r="1" />
-                    </svg>
+                    <Code2 size={12} aria-hidden="true" />
                     Sample
                   </button>
                 </div>
@@ -704,11 +712,7 @@ export default function RequestsClient() {
                     when={protoContent()}
                     fallback={
                       <div class="flex flex-col items-center justify-center py-12 text-center">
-                        <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#5a5a6e" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="mb-3">
-                          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-                          <polyline points="17 8 12 3 7 8" />
-                          <line x1="12" y1="3" x2="12" y2="15" />
-                        </svg>
+                        <Upload size={32} class="mb-3 text-[#5a5a6e]" aria-hidden="true" />
                         <p class="text-sm text-[#5a5a6e]">Drag & drop a .proto file here</p>
                         <p class="text-xs text-[#3a3a4e] mt-1">or use the buttons above</p>
                       </div>
@@ -727,20 +731,14 @@ export default function RequestsClient() {
                 {/* Parse status */}
                 <Show when={parseError()}>
                   <div class="mt-3 flex items-start gap-2 rounded-lg bg-red-500/10 border border-red-500/20 p-3">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#f43f5e" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="mt-0.5 shrink-0">
-                      <circle cx="12" cy="12" r="10" />
-                      <line x1="15" y1="9" x2="9" y2="15" />
-                      <line x1="9" y1="9" x2="15" y2="15" />
-                    </svg>
+                    <XCircle size={14} class="mt-0.5 shrink-0 text-rose-500" aria-hidden="true" />
                     <p class="text-xs text-red-400">{parseError()}</p>
                   </div>
                 </Show>
 
                 <Show when={parsedProto()}>
                   <div class="mt-3 flex items-center gap-2 rounded-lg bg-emerald-500/10 border border-emerald-500/20 p-3">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#10b981" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="shrink-0">
-                      <polyline points="20 6 9 17 4 12" />
-                    </svg>
+                    <Check size={14} class="shrink-0 text-emerald-500" aria-hidden="true" />
                     <p class="text-xs text-emerald-400">
                       Parsed: {parsedProto()!.services.length} service(s), {" "}
                       {parsedProto()!.services.reduce((a, s) => a + s.methods.length, 0)} method(s)
@@ -752,10 +750,7 @@ export default function RequestsClient() {
               {/* gRPC Connection Card */}
               <div class="card p-4">
                 <div class="flex items-center gap-2 mb-3">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#8b8b9e" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M5 12h14" />
-                    <path d="M12 5v14" />
-                  </svg>
+                  <Plus size={16} class="text-[#8b8b9e]" aria-hidden="true" />
                   <h2 class="text-sm font-semibold text-white">Connection</h2>
                 </div>
 
@@ -793,10 +788,7 @@ export default function RequestsClient() {
               <Show when={parsedProto()}>
                 <div class="card p-4">
                   <div class="flex items-center gap-2 mb-3">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#8b8b9e" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-                      <circle cx="12" cy="12" r="3" />
-                      <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" />
-                    </svg>
+                    <Settings size={16} class="text-[#8b8b9e]" aria-hidden="true" />
                     <h2 class="text-sm font-semibold text-white">Service & Method</h2>
                   </div>
 
@@ -866,11 +858,7 @@ export default function RequestsClient() {
               {/* HTTP Connection Card */}
               <div class="card p-4 space-y-4">
                 <div class="flex items-center gap-2 mb-1">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#8b8b9e" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-                    <circle cx="12" cy="12" r="10" />
-                    <line x1="2" y1="12" x2="22" y2="12" />
-                    <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
-                  </svg>
+                  <Globe size={16} class="text-[#8b8b9e]" aria-hidden="true" />
                   <h2 class="text-sm font-semibold text-white">HTTP Target Endpoint</h2>
                 </div>
 
@@ -910,12 +898,7 @@ export default function RequestsClient() {
             <div class="card p-4">
               <div class="flex items-center justify-between mb-3">
                 <div class="flex items-center gap-2">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#8b8b9e" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M20 7h-9" />
-                    <path d="M14 17H5" />
-                    <circle cx="17" cy="17" r="3" />
-                    <circle cx="7" cy="7" r="3" />
-                  </svg>
+                  <SlidersHorizontal size={16} class="text-[#8b8b9e]" aria-hidden="true" />
                   <h2 class="text-sm font-semibold text-white">
                     {requestType() === "grpc" ? "Metadata Headers" : "HTTP Headers"}
                   </h2>
@@ -962,7 +945,7 @@ export default function RequestsClient() {
                         }}
                         class="text-[#5a5a6e] hover:text-red-400 transition-colors px-1"
                       >
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg>
+                        <X size={14} aria-hidden="true" />
                       </button>
                     </div>
                   )}
@@ -981,10 +964,7 @@ export default function RequestsClient() {
             <div class="card p-4">
               <div class="flex items-center justify-between mb-3">
                 <div class="flex items-center gap-2">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#8b8b9e" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-                    <polyline points="16 18 22 12 16 6" />
-                    <polyline points="8 6 2 12 8 18" />
-                  </svg>
+                  <Code2 size={16} class="text-[#8b8b9e]" aria-hidden="true" />
                   <h2 class="text-sm font-semibold text-white">
                     {requestType() === "grpc" ? "Request Message Body" : "HTTP Request Body"}
                   </h2>
@@ -1004,16 +984,9 @@ export default function RequestsClient() {
                 >
                   <Show
                     when={!isLoading()}
-                    fallback={
-                      <svg width="14" height="14" viewBox="0 0 24 24" class="animate-spin">
-                        <circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3" fill="none" stroke-dasharray="31.4" stroke-dashoffset="10" stroke-linecap="round" />
-                      </svg>
-                    }
+                    fallback={<Loader2 size={14} class="animate-spin" aria-hidden="true" />}
                   >
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-                      <line x1="22" y1="2" x2="11" y2="13" />
-                      <polygon points="22 2 15 22 11 13 2 9 22 2" />
-                    </svg>
+                    <Send size={14} aria-hidden="true" />
                   </Show>
                   {isLoading() ? "Sending..." : "Send Request"}
                 </button>
@@ -1086,11 +1059,7 @@ export default function RequestsClient() {
                 <div class="p-4">
                   <Show when={requestError()}>
                     <div class="flex items-start gap-2 rounded-lg bg-red-500/10 border border-red-500/20 p-4">
-                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#f43f5e" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="mt-0.5 shrink-0">
-                        <circle cx="12" cy="12" r="10" />
-                        <line x1="12" y1="8" x2="12" y2="12" />
-                        <line x1="12" y1="16" x2="12.01" y2="16" />
-                      </svg>
+                      <AlertCircle size={16} class="mt-0.5 shrink-0 text-rose-500" aria-hidden="true" />
                       <div>
                         <p class="text-sm font-medium text-red-400">Request failed</p>
                         <p class="text-xs text-red-400/70 mt-1">{requestError()}</p>
@@ -1126,20 +1095,14 @@ export default function RequestsClient() {
 
                   <Show when={!response() && !requestError() && !isLoading()}>
                     <div class="flex flex-col items-center justify-center py-12 text-center">
-                      <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#3a3a4e" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="mb-3">
-                        <line x1="22" y1="2" x2="11" y2="13" />
-                        <polygon points="22 2 15 22 11 13 2 9 22 2" />
-                      </svg>
+                      <Send size={32} class="mb-3 text-[#3a3a4e]" aria-hidden="true" />
                       <p class="text-sm text-[#5a5a6e]">Send a request to see the response</p>
                     </div>
                   </Show>
 
                   <Show when={isLoading()}>
                     <div class="flex flex-col items-center justify-center py-12 text-center">
-                      <svg width="24" height="24" viewBox="0 0 24 24" class="animate-spin mb-3">
-                        <circle cx="12" cy="12" r="10" stroke="#3a3a4e" stroke-width="3" fill="none" />
-                        <circle cx="12" cy="12" r="10" stroke="#10b981" stroke-width="3" fill="none" stroke-dasharray="31.4" stroke-dashoffset="10" stroke-linecap="round" />
-                      </svg>
+                      <Loader2 size={24} class="animate-spin mb-3 text-emerald-500" aria-hidden="true" />
                       <p class="text-sm text-[#5a5a6e]">Waiting for response...</p>
                     </div>
                   </Show>
@@ -1153,10 +1116,7 @@ export default function RequestsClient() {
                     when={history().length > 0}
                     fallback={
                       <div class="flex flex-col items-center justify-center py-12 text-center">
-                        <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#3a3a4e" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="mb-3">
-                          <circle cx="12" cy="12" r="10" />
-                          <polyline points="12 6 12 12 16 14" />
-                        </svg>
+                        <Clock size={32} class="mb-3 text-[#3a3a4e]" aria-hidden="true" />
                         <p class="text-sm text-[#5a5a6e]">No requests yet</p>
                       </div>
                     }
@@ -1235,11 +1195,7 @@ export default function RequestsClient() {
                     when={parsedChartData().datasets?.length > 0}
                     fallback={
                       <div class="flex flex-col items-center justify-center py-12 text-center rounded-xl bg-[#12121a] border border-[#1e1e2e] border-dashed">
-                        <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#3a3a4e" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="mb-3">
-                          <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
-                          <line x1="3" y1="9" x2="21" y2="9" />
-                          <line x1="9" y1="21" x2="9" y2="9" />
-                        </svg>
+                        <Table2 size={32} class="mb-3 text-[#3a3a4e]" aria-hidden="true" />
                         <p class="text-sm text-[#5a5a6e]">No valid array data found at path</p>
                         <p class="text-xs text-[#3a3a4e] mt-1">Make a request and check your Array Data Path</p>
                       </div>
@@ -1262,11 +1218,7 @@ export default function RequestsClient() {
                         title="Export chart as vector SVG"
                         aria-label="Export SVG"
                       >
-                        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-                          <polyline points="7 10 12 15 17 10" />
-                          <line x1="12" y1="15" x2="12" y2="3" />
-                        </svg>
+                        <Download size={11} aria-hidden="true" />
                         <span>SVG</span>
                       </button>
                       {/* @ts-ignore */}
@@ -1340,7 +1292,7 @@ export default function RequestsClient() {
                               }}
                               class="text-[#5a5a6e] hover:text-red-400 transition-colors"
                             >
-                              ✕
+                              <X size={13} aria-hidden="true" />
                             </button>
                           </div>
                         )}
@@ -1357,11 +1309,7 @@ export default function RequestsClient() {
                     when={parsedTableData() !== null}
                     fallback={
                       <div class="flex flex-col items-center justify-center py-12 text-center rounded-xl bg-[#12121a] border border-[#1e1e2e] border-dashed">
-                        <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#3a3a4e" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="mb-3">
-                          <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
-                          <line x1="3" y1="9" x2="21" y2="9" />
-                          <line x1="9" y1="21" x2="9" y2="9" />
-                        </svg>
+                        <Table2 size={32} class="mb-3 text-[#3a3a4e]" aria-hidden="true" />
                         <p class="text-sm text-[#5a5a6e]">No valid array data found at path</p>
                         <p class="text-xs text-[#3a3a4e] mt-1">Make a request and check your Array Data Path</p>
                       </div>
