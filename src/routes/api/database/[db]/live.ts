@@ -1,15 +1,22 @@
 import { APIEvent } from "@solidjs/start/server";
 import { getDynamicDb } from "~/lib/db";
+import { isValidDatabaseIdentifier, requireDatabaseAccess } from "~/lib/databaseAuth";
 import { attachAbortListener, SSE_RESPONSE_HEADERS } from "~/lib/sseHelpers";
 
 export async function GET(event: APIEvent) {
   try {
     const dbName = event.params.db;
+    const access = await requireDatabaseAccess(event.request, dbName, "view");
+    if (!access.ok) return access.response;
+
     const url = new URL(event.request.url);
     const table = url.searchParams.get("table") || url.searchParams.get("target") || "workflow_run";
 
-    if (!dbName || !/^[a-zA-Z0-9_]+$/.test(dbName)) {
-      return new Response(JSON.stringify({ success: false, error: "Invalid database name" }), { status: 400 });
+    if (!isValidDatabaseIdentifier(table)) {
+      return new Response(JSON.stringify({ success: false, error: "Invalid table name" }), {
+        status: 400,
+        headers: { "Content-Type": "application/json" },
+      });
     }
 
     let activeCleanup: (() => void) | null = null;
@@ -44,7 +51,7 @@ export async function GET(event: APIEvent) {
         sendEvent("status", { message: `Subscribing to live query on table '${table}' in db '${dbName}'` });
 
         try {
-          db = await getDynamicDb(dbName);
+          db = await getDynamicDb(dbName!);
           if (closed) return;
 
           queryUuid = await db.live(table, (action: string, result: any) => {

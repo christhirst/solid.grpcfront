@@ -1,25 +1,31 @@
 import { APIEvent } from "@solidjs/start/server";
 import { getDynamicDb } from "~/lib/db";
+import { requireDatabaseAccess } from "~/lib/databaseAuth";
+import { parseDatabaseTables } from "~/lib/surrealSchema";
 
-export async function GET({ params }: APIEvent) {
+export async function GET({ params, request }: APIEvent) {
   try {
     const dbName = params.db;
-    if (!dbName || !/^[a-zA-Z0-9_]+$/.test(dbName)) {
-      return new Response(JSON.stringify({ success: false, error: "Invalid database name" }), { status: 400 });
-    }
+    const access = await requireDatabaseAccess(request, dbName, "view");
+    if (!access.ok) return access.response;
 
-    const db = await getDynamicDb(dbName);
-    
-    // INFO FOR DATABASE returns an object with a 'tables' property map
+    const db = await getDynamicDb(dbName!);
+
+    // INFO FOR DATABASE returns an object with a 'tables' map of table name -> DEFINE TABLE DDL
     const info = await db.query("INFO FOR DATABASE;");
-    const tablesObj = (info[0] as any)?.tables || {};
-    
-    // the keys of the tables object are the table names
-    const tables = Object.keys(tablesObj);
-    
-    return new Response(JSON.stringify({ success: true, data: tables }), {
-      headers: { "content-type": "application/json" },
-    });
+    const tables = parseDatabaseTables(info?.[0]);
+
+    return new Response(
+      JSON.stringify({
+        success: true,
+        // Keep `data` as string[] for backwards compatibility
+        data: tables.map((t) => t.name),
+        tables,
+      }),
+      {
+        headers: { "content-type": "application/json" },
+      }
+    );
   } catch (err: any) {
     return new Response(JSON.stringify({ success: false, error: err.message }), {
       status: 500,

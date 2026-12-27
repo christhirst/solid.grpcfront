@@ -3,7 +3,15 @@ import { RecordId } from "surrealdb";
 import { getDb } from "~/lib/db";
 import { readJsonBody } from "~/lib/requestUtils";
 import { getEffectiveAccessContext, getOwnerFromRequest } from "~/lib/auth";
-import { canAccessResource, getResourcePermissions, normalizeGroupName } from "~/lib/groupAuth";
+import { canAccessResource, normalizeGroupName } from "~/lib/groupAuth";
+import {
+  buildDatabaseMetaResponse,
+  isDatabaseAccessible,
+  isValidDatabaseIdentifier,
+  loadDatabaseMeta,
+  normalizeDatabaseMeta,
+  unwrapQueryRows,
+} from "~/lib/databaseAuth";
 
 export async function GET(event: APIEvent) {
   try {
@@ -29,11 +37,11 @@ export async function GET(event: APIEvent) {
       databases = [process.env.SURREALDB_DB || "main"];
     }
 
-    // Load database_meta records for ownership and group tags
+    // Load database_meta records for ownership, description, and group tags
     const metaMap: Record<string, any> = {};
     try {
       const metaRes = await db.query("SELECT * FROM database_meta;");
-      const rows = (metaRes?.[0] as any[]) || [];
+      const rows = unwrapQueryRows(metaRes);
       for (const r of rows) {
         if (r?.name) {
           metaMap[r.name] = r;
@@ -47,25 +55,10 @@ export async function GET(event: APIEvent) {
     const metaOutput: Record<string, any> = {};
 
     for (const dbName of databases) {
-      const meta = metaMap[dbName] || { name: dbName, owner: "anonymous", tags: [] };
-      const hasRealOwner = Boolean(meta.owner && meta.owner !== "anonymous");
-      const hasTags = Array.isArray(meta.tags) && meta.tags.length > 0;
-
-      let allowed = false;
-      if (ctx.sub === "anonymous") {
-        allowed = !hasRealOwner && !hasTags;
-      } else {
-        allowed = canAccessResource(ctx, meta, "view");
-      }
-
-      if (allowed) {
+      const meta = normalizeDatabaseMeta(dbName, metaMap[dbName]);
+      if (isDatabaseAccessible(ctx, meta, "view")) {
         visibleDatabases.push(dbName);
-        metaOutput[dbName] = {
-          name: dbName,
-          owner: meta.owner || "anonymous",
-          tags: Array.isArray(meta.tags) ? meta.tags : [],
-          permissions: getResourcePermissions(ctx, meta),
-        };
+        metaOutput[dbName] = buildDatabaseMetaResponse(ctx, meta);
       }
     }
 
@@ -97,7 +90,7 @@ export async function POST(event: APIEvent) {
       });
     }
 
-    if (!/^[a-zA-Z0-9_]+$/.test(name)) {
+    if (!isValidDatabaseIdentifier(name)) {
       return new Response(JSON.stringify({ success: false, error: "Invalid database name" }), {
         status: 400,
       });
@@ -115,6 +108,10 @@ export async function POST(event: APIEvent) {
     const tags = Array.isArray(body.tags)
       ? body.tags.map((t: unknown) => normalizeGroupName(String(t).split(":")[0] || "")).filter(Boolean)
       : [];
+    const description =
+      typeof body.description === "string" && body.description.trim()
+        ? body.description.trim()
+        : undefined;
 
     await db.query(`DEFINE DATABASE ${name};`);
 
@@ -124,6 +121,7 @@ export async function POST(event: APIEvent) {
       name,
       owner,
       tags,
+      ...(description ? { description } : {}),
       created_at: now,
       updated_at: now,
     };
@@ -132,12 +130,7 @@ export async function POST(event: APIEvent) {
     return new Response(
       JSON.stringify({
         success: true,
-        data: {
-          name,
-          owner,
-          tags,
-          permissions: getResourcePermissions(ctx, metaData),
-        },
+        data: buildDatabaseMetaResponse(ctx, normalizeDatabaseMeta(name, metaData)),
       }),
       {
         headers: { "content-type": "application/json" },
@@ -155,7 +148,7 @@ export async function PUT(event: APIEvent) {
   try {
     const body = await readJsonBody(event);
     const name = body?.name;
-    if (!name || typeof name !== "string" || !/^[a-zA-Z0-9_]+$/.test(name)) {
+    if (!isValidDatabaseIdentifier(name)) {
       return Response.json({ success: false, error: "Valid database name is required." }, { status: 400 });
     }
 
@@ -191,11 +184,16 @@ export async function PUT(event: APIEvent) {
         : ctx.sub !== "anonymous"
           ? ctx.sub
           : "anonymous";
+    const description =
+      typeof body.description === "string"
+        ? body.description.trim() || undefined
+        : (await loadDatabaseMeta(db, name)).description;
     const now = new Date().toISOString();
     const updatedMeta = {
       name,
       owner,
       tags,
+      ...(description ? { description } : {}),
       created_at: existing?.created_at || now,
       updated_at: now,
     };
@@ -204,10 +202,7 @@ export async function PUT(event: APIEvent) {
 
     return Response.json({
       success: true,
-      data: {
-        ...updatedMeta,
-        permissions: getResourcePermissions(ctx, updatedMeta),
-      },
+      data: buildDatabaseMetaResponse(ctx, normalizeDatabaseMeta(name, updatedMeta)),
     });
   } catch (err: any) {
     return Response.json({ success: false, error: err.message }, { status: 500 });

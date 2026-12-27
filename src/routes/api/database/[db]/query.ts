@@ -1,31 +1,24 @@
 import { APIEvent } from "@solidjs/start/server";
-import { getDb, getDynamicDb } from "~/lib/db";
+import { getDynamicDb } from "~/lib/db";
 import { readJsonBody } from "~/lib/requestUtils";
-import { getEffectiveAccessContext } from "~/lib/auth";
+import { requireDatabaseAccess } from "~/lib/databaseAuth";
 
 export async function POST(event: APIEvent) {
   try {
-    const mainDb = await getDb();
-    const ctx = await getEffectiveAccessContext(event.request, mainDb);
-    if (!ctx.capabilities.canManageDatabase) {
-      return Response.json(
-        { success: false, error: "Admin role is required to execute database console queries." },
-        { status: 403 }
-      );
-    }
     const dbName = event.params.db;
-    
-    if (!dbName || !/^[a-zA-Z0-9_]+$/.test(dbName)) {
-      return new Response(JSON.stringify({ success: false, error: "Invalid database name" }), { status: 400 });
-    }
+    const access = await requireDatabaseAccess(event.request, dbName, "write", {
+      requireManageCapability: true,
+      manageErrorMessage: "Admin role is required to execute database console queries.",
+    });
+    if (!access.ok) return access.response;
 
     const { query } = await readJsonBody(event);
     if (!query || typeof query !== "string") {
       return new Response(JSON.stringify({ success: false, error: "Query string required" }), { status: 400 });
     }
 
-    const db = await getDynamicDb(dbName);
-    
+    const db = await getDynamicDb(dbName!);
+
     const result = await db.query(query);
 
     return new Response(JSON.stringify({ success: true, data: result }), {

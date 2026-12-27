@@ -1,14 +1,25 @@
 import { APIEvent } from "@solidjs/start/server";
 import { getDynamicDb } from "~/lib/db";
 import { readJsonBody } from "~/lib/requestUtils";
+import {
+  isValidDatabaseIdentifier,
+  requireDatabaseAccess,
+  unwrapQueryRows,
+} from "~/lib/databaseAuth";
 
 export async function GET({ params, request }: APIEvent) {
   try {
     const dbName = params.db;
     const tableName = params.table;
-    
-    if (!dbName || !/^[a-zA-Z0-9_]+$/.test(dbName) || !tableName || !/^[a-zA-Z0-9_]+$/.test(tableName)) {
-      return new Response(JSON.stringify({ success: false, error: "Invalid database or table name" }), { status: 400 });
+
+    const access = await requireDatabaseAccess(request, dbName, "view");
+    if (!access.ok) return access.response;
+
+    if (!isValidDatabaseIdentifier(tableName)) {
+      return new Response(JSON.stringify({ success: false, error: "Invalid table name" }), {
+        status: 400,
+        headers: { "content-type": "application/json" },
+      });
     }
 
     const url = new URL(request.url);
@@ -17,11 +28,15 @@ export async function GET({ params, request }: APIEvent) {
     const limit = Number.isFinite(parsedLimit) ? Math.min(5000, Math.max(1, parsedLimit)) : 500;
     const start = Number.isFinite(parsedStart) ? Math.max(0, parsedStart) : 0;
 
-    const db = await getDynamicDb(dbName);
-    
-    // Select paginated records from the table
-    const records = await db.query(`SELECT * FROM ${tableName} LIMIT $limit START $start`, { limit, start });
-    
+    const db = await getDynamicDb(dbName!);
+
+    // Select paginated records and unwrap SurrealDB v2 statement result (`[rows]`) to a flat array
+    const result = await db.query(`SELECT * FROM \`${tableName}\` LIMIT $limit START $start`, {
+      limit,
+      start,
+    });
+    const records = unwrapQueryRows(result);
+
     return new Response(JSON.stringify({ success: true, data: records }), {
       headers: { "content-type": "application/json" },
     });
@@ -37,22 +52,33 @@ export async function POST(event: APIEvent) {
   try {
     const dbName = event.params.db;
     const tableName = event.params.table;
-    
-    if (!dbName || !/^[a-zA-Z0-9_]+$/.test(dbName) || !tableName || !/^[a-zA-Z0-9_]+$/.test(tableName)) {
-      return new Response(JSON.stringify({ success: false, error: "Invalid database or table name" }), { status: 400 });
+
+    const access = await requireDatabaseAccess(event.request, dbName, "write", {
+      requireManageCapability: true,
+      manageErrorMessage: "Admin role is required to create database records.",
+    });
+    if (!access.ok) return access.response;
+
+    if (!isValidDatabaseIdentifier(tableName)) {
+      return new Response(JSON.stringify({ success: false, error: "Invalid table name" }), {
+        status: 400,
+        headers: { "content-type": "application/json" },
+      });
     }
 
     const { data } = await readJsonBody(event);
     if (!data || typeof data !== "object") {
-      return new Response(JSON.stringify({ success: false, error: "Data object required" }), { status: 400 });
+      return new Response(JSON.stringify({ success: false, error: "Data object required" }), {
+        status: 400,
+        headers: { "content-type": "application/json" },
+      });
     }
 
-    const db = await getDynamicDb(dbName);
-    
-    // Create new record in the table
-    const result = await db.query(`CREATE ${tableName} CONTENT $data`, { data });
+    const db = await getDynamicDb(dbName!);
 
-    return new Response(JSON.stringify({ success: true, data: result }), {
+    const result = await db.query(`CREATE \`${tableName}\` CONTENT $data`, { data });
+
+    return new Response(JSON.stringify({ success: true, data: unwrapQueryRows(result) }), {
       headers: { "content-type": "application/json" },
     });
   } catch (err: any) {
