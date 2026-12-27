@@ -422,11 +422,11 @@ function createWorkflowStepNodeCard(opts: {
                 #{stepNumber()}
               </span>
             </Show>
-            <span class="shrink-0 flex items-center" style={{ color: theme().badgeText }}>
+            <span class="wf-node-icon shrink-0 flex items-center" style={{ color: theme().badgeText }}>
               <StepTypeIcon type={props.data.stepType} size={14} />
             </span>
             <span
-              class="px-1.5 py-0.5 rounded text-[9px] font-extrabold tracking-wider uppercase shrink-0"
+              class="wf-node-protocol px-1.5 py-0.5 rounded text-[9px] font-extrabold tracking-wider uppercase shrink-0"
               style={{ background: theme().badgeBg, color: theme().badgeText }}
             >
               {theme().protocolLabel}
@@ -581,7 +581,7 @@ function createWorkflowStepNodeCard(opts: {
                   <For each={props.data.loopBodyTargets}>
                     {(bt) => (
                       <span
-                        class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9.5px] font-semibold border"
+                        class="wf-node-target-chip inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9.5px] font-semibold border"
                         style={{
                           "border-color": `${bt.color}66`,
                           background: `${bt.color}1f`,
@@ -624,7 +624,7 @@ function createWorkflowStepNodeCard(opts: {
                         payload={input!.socket}
                       />
                       <span
-                        class="text-[10px] font-semibold truncate"
+                        class="wf-node-port-label text-[10px] font-semibold truncate"
                         style={{ color: branchMeta() ? branchMeta()!.color : "#9ca3af" }}
                         title={branchMeta() ? `Connected from ${branchMeta()!.sourceId}` : input!.label || "Input"}
                       >
@@ -664,7 +664,7 @@ function createWorkflowStepNodeCard(opts: {
             <For each={props.data.outgoingTargets}>
               {(tgt) => (
                 <span
-                  class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-semibold border"
+                  class="wf-node-target-chip inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-semibold border"
                   style={{
                     "border-color": `${tgt.color}88`,
                     background: `${tgt.color}22`,
@@ -1942,7 +1942,7 @@ export default function ReteWorkflowEditor(props: ReteWorkflowEditorProps) {
             </button>
 
             <Show when={showAddMenu()}>
-              <div class="absolute left-0 mt-2 w-72 max-h-[min(65vh,max(200px,calc(100dvh-19rem)))] overflow-y-auto custom-scrollbar rounded-2xl bg-[#181824] border border-[#2a2a3a] shadow-2xl z-50 py-1 divide-y divide-[#2a2a3a]/50">
+              <div class="wf-floating-menu absolute left-0 mt-2 w-72 max-h-[min(65vh,max(200px,calc(100dvh-19rem)))] overflow-y-auto custom-scrollbar rounded-2xl bg-[#181824] border border-[#2a2a3a] shadow-2xl z-50 py-1 divide-y divide-[#2a2a3a]/50">
                 {/* 1. SOURCES */}
                 <div class="p-1">
                   <div class="px-3 py-1.5 text-[10px] font-bold text-blue-400 uppercase tracking-wider flex items-center gap-1.5">
@@ -2187,7 +2187,7 @@ export default function ReteWorkflowEditor(props: ReteWorkflowEditorProps) {
                   <span>Fork</span>
                 </button>
                 <Show when={showForkMenu()}>
-                  <div class="absolute left-0 mt-2 w-56 rounded-xl bg-[#14141f] border border-white/[0.1] shadow-2xl shadow-black/60 z-50 p-1.5 space-y-0.5">
+                  <div class="wf-floating-menu absolute left-0 mt-2 w-56 rounded-xl bg-[#14141f] border border-white/[0.1] shadow-2xl shadow-black/60 z-50 p-1.5 space-y-0.5">
                     <div class="px-2.5 py-1 text-[11px] font-semibold text-zinc-400 uppercase tracking-wider truncate">
                       Split from {selectedNodeId()}
                     </div>

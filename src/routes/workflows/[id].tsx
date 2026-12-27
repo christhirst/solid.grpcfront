@@ -1302,24 +1302,6 @@ export default function WorkflowBuilder() {
     }
   };
 
-  const moveStep = (fromIndex: number, toIndex: number) => {
-    if (
-      fromIndex === toIndex ||
-      fromIndex < 0 ||
-      toIndex < 0 ||
-      fromIndex >= steps.length ||
-      toIndex >= steps.length
-    ) {
-      return;
-    }
-    setSteps(
-      produce((draft: any[]) => {
-        const [moved] = draft.splice(fromIndex, 1);
-        draft.splice(toIndex, 0, moved);
-      })
-    );
-  };
-
   const removeStep = (index: number) => {
     const target = steps[index];
     if (!target) return;
@@ -2766,23 +2748,6 @@ export default function WorkflowBuilder() {
                             </IconButton>
                           )}
                         >
-                          <Show when={steps.length > 1}>
-                            <MenuItem
-                              icon={<ArrowUp size={13} />}
-                              disabled={index() === 0}
-                              onSelect={() => moveStep(index(), index() - 1)}
-                            >
-                              Move earlier
-                            </MenuItem>
-                            <MenuItem
-                              icon={<ArrowDown size={13} />}
-                              disabled={index() === steps.length - 1}
-                              onSelect={() => moveStep(index(), index() + 1)}
-                            >
-                              Move later
-                            </MenuItem>
-                            <MenuSeparator />
-                          </Show>
                           <Show when={stepCat() !== "target" && step.type !== "join" && step.type !== "timer"}>
                             <MenuCheckbox
                               checked={Boolean(step.skipFailure)}
@@ -2809,7 +2774,9 @@ export default function WorkflowBuilder() {
                               Run after loop
                             </MenuCheckbox>
                           </Show>
-                          <MenuSeparator />
+                          <Show when={(stepCat() !== "target" && step.type !== "join" && step.type !== "timer") || isExternalStepType(step.type) || (parentLoopStep() && step.type !== "loop")}>
+                            <MenuSeparator />
+                          </Show>
                           <MenuItem
                             destructive
                             icon={<Trash2 size={13} />}
