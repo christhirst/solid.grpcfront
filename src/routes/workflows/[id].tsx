@@ -1574,7 +1574,7 @@ export default function WorkflowBuilder() {
   };
 
   return (
-    <main class="w-full min-h-[calc(100dvh-4.375rem)] lg:h-[calc(100dvh-4.375rem)] flex flex-col lg:overflow-hidden bg-[#0a0a0f]">
+    <main class="w-full h-[calc(100dvh-4.375rem)] pb-16 sm:pb-0 flex flex-col overflow-hidden bg-[#0a0a0f]">
       {/* Compact Studio Top Bar */}
       <header class="shrink-0 border-b border-white/[0.08] bg-[#0e0e16]/95 backdrop-blur-md px-3 sm:px-4 py-2 flex items-center justify-between gap-2 z-30">
         <div class="flex items-center gap-2 min-w-0">
@@ -1996,7 +1996,7 @@ export default function WorkflowBuilder() {
       >
         {/* Left Pane: Node Graph Canvas + Pinned Flow Inputs */}
         <section
-          class={`relative min-h-[540px] lg:min-h-0 lg:h-full flex flex-col shrink-0 ${
+          class={`relative flex-1 lg:flex-none min-h-0 h-full flex flex-col lg:shrink-0 ${
             mobilePane() === "inspector" ? "hidden lg:flex" : "flex"
           }`}
           style={isDesktopViewport() ? { width: `${splitPercent()}%` } : undefined}

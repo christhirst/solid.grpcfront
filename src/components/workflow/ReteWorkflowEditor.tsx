@@ -956,6 +956,8 @@ export function getStepDisplayInfo(type: string, category?: StepCategory) {
 export default function ReteWorkflowEditor(props: ReteWorkflowEditorProps) {
   let containerRef!: HTMLDivElement;
   let editorRootRef!: HTMLDivElement;
+  let addMenuRef: HTMLDivElement | undefined;
+  let forkMenuRef: HTMLDivElement | undefined;
   let editor: NodeEditor<Schemes> | null = null;
   let area: AreaPlugin<Schemes, AreaExtra> | null = null;
   let isInternalSync = false;
@@ -1510,9 +1512,20 @@ export default function ReteWorkflowEditor(props: ReteWorkflowEditorProps) {
       } else {
         canvasHasFocus = false;
       }
+      if (showAddMenu() && addMenuRef && !addMenuRef.contains(e.target as Node)) {
+        setShowAddMenu(false);
+      }
+      if (showForkMenu() && forkMenuRef && !forkMenuRef.contains(e.target as Node)) {
+        setShowForkMenu(false);
+      }
     };
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setShowAddMenu(false);
+        setShowForkMenu(false);
+        return;
+      }
       if (e.key !== "Delete" && e.key !== "Backspace") return;
       if (!canvasHasFocus) return;
       const active = document.activeElement;
@@ -1860,13 +1873,13 @@ export default function ReteWorkflowEditor(props: ReteWorkflowEditorProps) {
       onPointerDown={() => { canvasHasFocus = true; }}
       class={`relative flex flex-col w-full ${
         props.fillHeight
-          ? "h-full"
+          ? "flex-1 min-h-0 h-full"
           : "h-[620px] rounded-2xl border border-[#2a2a3a] shadow-2xl"
-      } bg-[#0c0c14] overflow-hidden ${props.isExecuting ? "workflow-executing" : ""}`}
+      } bg-[#0c0c14] ${props.isExecuting ? "workflow-executing" : ""}`}
     >
       {/* Pinned Windmill-Style Flow Inputs Bar */}
       <Show when={props.onSelectFlowInputs}>
-        <div class="shrink-0 px-3 pt-2.5 pb-1.5 border-b border-white/[0.06] bg-[#0e0e16]/95 z-20">
+        <div class="relative shrink-0 px-3 pt-2.5 pb-1.5 border-b border-white/[0.06] bg-[#0e0e16]/95 z-20">
           <button
             type="button"
             onClick={() => {
@@ -1910,11 +1923,11 @@ export default function ReteWorkflowEditor(props: ReteWorkflowEditorProps) {
       </Show>
 
       {/* Compact Canvas Toolbar */}
-      <div class="shrink-0 z-20 px-3 py-2 border-b border-white/[0.06] bg-[#0e0e16]/95 flex flex-wrap items-center justify-between gap-2">
+      <div class="relative shrink-0 z-30 px-3 py-2 border-b border-white/[0.06] bg-[#0e0e16]/95 flex flex-wrap items-center justify-between gap-2">
         {/* Left Action Buttons */}
         <div class="flex flex-wrap items-center gap-1.5">
           {/* Add Node Dropdown */}
-          <div class="relative">
+          <div ref={addMenuRef} class="relative">
             <button
               type="button"
               onClick={() => {
@@ -1929,7 +1942,7 @@ export default function ReteWorkflowEditor(props: ReteWorkflowEditorProps) {
             </button>
 
             <Show when={showAddMenu()}>
-              <div class="absolute left-0 mt-2 w-72 max-h-[65vh] overflow-y-auto custom-scrollbar rounded-2xl bg-[#181824] border border-[#2a2a3a] shadow-2xl z-50 py-1 divide-y divide-[#2a2a3a]/50">
+              <div class="absolute left-0 mt-2 w-72 max-h-[min(65vh,max(200px,calc(100dvh-19rem)))] overflow-y-auto custom-scrollbar rounded-2xl bg-[#181824] border border-[#2a2a3a] shadow-2xl z-50 py-1 divide-y divide-[#2a2a3a]/50">
                 {/* 1. SOURCES */}
                 <div class="p-1">
                   <div class="px-3 py-1.5 text-[10px] font-bold text-blue-400 uppercase tracking-wider flex items-center gap-1.5">
@@ -2160,7 +2173,7 @@ export default function ReteWorkflowEditor(props: ReteWorkflowEditorProps) {
 
           <Show when={selectedNodeId()}>
             <Show when={selectedNodeCategory() !== "target"}>
-              <div class="relative">
+              <div ref={forkMenuRef} class="relative">
                 <button
                   type="button"
                   onClick={() => {
@@ -2239,7 +2252,7 @@ export default function ReteWorkflowEditor(props: ReteWorkflowEditorProps) {
       </div>
 
       {/* Rete Canvas Mount Target */}
-      <div class="relative flex-1 min-h-0 w-full">
+      <div class={`relative flex-1 min-h-0 w-full overflow-hidden ${props.fillHeight ? "" : "rounded-b-2xl"}`}>
         <div
           ref={containerRef}
           class="w-full h-full cursor-grab active:cursor-grabbing select-none"
