@@ -1,9 +1,11 @@
 import { Router } from "@solidjs/router";
 import { FileRoutes } from "@solidjs/start/router";
-import { Suspense, ErrorBoundary } from "solid-js";
+import { Suspense, ErrorBoundary, lazy } from "solid-js";
 import { AlertTriangle } from "lucide-solid";
 import Nav from "~/components/Nav";
 import "./app.css";
+
+const AiAgentWidget = lazy(() => import("~/components/agent/AiAgentWidget"));
 
 function AppErrorFallback(props: { error: Error }) {
   return (
@@ -36,6 +38,11 @@ export default function App() {
           <ErrorBoundary fallback={(err) => <AppErrorFallback error={err} />}>
             <Suspense fallback={<div class="min-h-[50vh] flex items-center justify-center text-sm text-[#8b8b9e]">Loading...</div>}>
               {props.children}
+            </Suspense>
+          </ErrorBoundary>
+          <ErrorBoundary fallback={() => null}>
+            <Suspense>
+              <AiAgentWidget />
             </Suspense>
           </ErrorBoundary>
         </>

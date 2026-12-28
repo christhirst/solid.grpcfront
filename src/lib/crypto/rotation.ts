@@ -306,6 +306,61 @@ export async function rotateEncryptionKeys(
     });
   }
 
+  // 3b. Rotate ai_agent_config:main secrets if stored in SurrealDB
+  try {
+    const aiRes = await db.select(new RecordId("ai_agent_config", "main")).catch(() => null);
+    const aiCfg = Array.isArray(aiRes) ? aiRes[0] : aiRes;
+    const aiSecretFields = ["apiAgentAuthToken", "rrmAuthPassword", "rrmBearerToken"] as const;
+    const hasAiSecret =
+      aiCfg &&
+      typeof aiCfg === "object" &&
+      aiSecretFields.some(
+        (field) =>
+          typeof aiCfg[field] === "string" &&
+          aiCfg[field].trim().length > 0 &&
+          !isVaultSecretRef(aiCfg[field])
+      );
+    if (hasAiSecret) {
+      const aiResult = rotateRecordEnvelope(
+        { ...aiCfg, id: "ai_agent_config:main" },
+        {
+          mode,
+          includeLegacyCleartext,
+          secretFields: aiSecretFields,
+          explicitRecordId: "ai_agent_config:main",
+        }
+      );
+
+      if (aiResult.changed) {
+        if (!dryRun) {
+          const patch: Record<string, any> = {
+            encrypted_dek: aiResult.updated.encrypted_dek,
+            key_version: aiResult.updated.key_version,
+            key_rotated_at: aiResult.updated.key_rotated_at,
+            updatedAt: new Date().toISOString(),
+          };
+          if (aiResult.action !== "rewrapped") {
+            for (const field of aiSecretFields) {
+              if (aiResult.updated[field] !== undefined) {
+                patch[field] = aiResult.updated[field];
+              }
+            }
+          }
+          await db.query("UPDATE ai_agent_config:main MERGE $data", { data: patch });
+          try {
+            const { clearAiAgentConfigCache } = await import("~/lib/aiAgentConfig");
+            clearAiAgentConfigCache();
+          } catch {}
+        }
+      }
+    }
+  } catch (err: any) {
+    failed.push({
+      id: "ai_agent_config:main",
+      error: err?.message || "Failed to rotate ai_agent_config:main secrets",
+    });
+  }
+
   // 4. Count any remaining outdated encrypted connections
   let remainingOutdatedCount = 0;
   try {

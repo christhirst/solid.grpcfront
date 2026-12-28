@@ -1,0 +1,129 @@
+import { createMemo, createSignal, For, Show } from "solid-js";
+import { Check, Copy } from "lucide-solid";
+
+type Segment =
+  | { kind: "code"; lang: string; content: string }
+  | { kind: "text"; content: string };
+
+type InlineToken =
+  | { kind: "code"; content: string }
+  | { kind: "text"; content: string };
+
+function parseSegments(raw: string): Segment[] {
+  const text = raw || "";
+  const segments: Segment[] = [];
+  const regex = /```([a-zA-Z0-9_-]*)\r?\n?([\s\S]*?)```/g;
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = regex.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      const before = text.slice(lastIndex, match.index);
+      if (before) segments.push({ kind: "text", content: before });
+    }
+    segments.push({
+      kind: "code",
+      lang: match[1] || "",
+      content: match[2].replace(/\n$/, ""),
+    });
+    lastIndex = match.index + match[0].length;
+  }
+
+  if (lastIndex < text.length) {
+    const rest = text.slice(lastIndex);
+    if (rest) segments.push({ kind: "text", content: rest });
+  }
+
+  return segments;
+}
+
+function parseInlineTokens(line: string): InlineToken[] {
+  const tokens: InlineToken[] = [];
+  const regex = /`([^`\n]+)`/g;
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = regex.exec(line)) !== null) {
+    if (match.index > lastIndex) {
+      tokens.push({ kind: "text", content: line.slice(lastIndex, match.index) });
+    }
+    tokens.push({ kind: "code", content: match[1] });
+    lastIndex = match.index + match[0].length;
+  }
+
+  if (lastIndex < line.length) {
+    tokens.push({ kind: "text", content: line.slice(lastIndex) });
+  }
+  return tokens;
+}
+
+function CodeBlock(props: { lang: string; content: string }) {
+  const [copied, setCopied] = createSignal(false);
+
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(props.content);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {}
+  };
+
+  return (
+    <div class="my-2 overflow-hidden rounded-lg border border-zinc-800 bg-zinc-950/90">
+      <div class="flex items-center justify-between border-b border-zinc-800/80 bg-zinc-900/70 px-3 py-1">
+        <span class="font-mono text-[10px] uppercase tracking-wider text-zinc-400">
+          {props.lang || "text"}
+        </span>
+        <button
+          type="button"
+          onClick={handleCopy}
+          class="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-zinc-400 hover:bg-zinc-800 hover:text-white transition-colors"
+          aria-label="Copy code block"
+        >
+          <Show when={copied()} fallback={<Copy size={11} aria-hidden="true" />}>
+            <Check size={11} class="text-emerald-400" aria-hidden="true" />
+          </Show>
+          <span>{copied() ? "Copied" : "Copy"}</span>
+        </button>
+      </div>
+      <pre class="overflow-x-auto p-3 text-xs leading-relaxed text-zinc-200 font-mono">
+        <code>{props.content}</code>
+      </pre>
+    </div>
+  );
+}
+
+/**
+ * XSS-safe message content renderer supporting fenced code blocks, inline code,
+ * and preserved line breaks without raw HTML injection.
+ */
+export function AiAgentMessageContent(props: { content: string }) {
+  const segments = createMemo(() => parseSegments(props.content));
+
+  return (
+    <div class="space-y-1.5 break-words text-sm leading-relaxed">
+      <For each={segments()}>
+        {(seg) => (
+          <Show
+            when={seg.kind === "code"}
+            fallback={
+              <div class="whitespace-pre-wrap">
+                <For each={parseInlineTokens(seg.content)}>
+                  {(tok) => (
+                    <Show when={tok.kind === "code"} fallback={<span>{tok.content}</span>}>
+                      <code class="rounded bg-zinc-800/90 px-1.5 py-0.5 font-mono text-[12px] text-purple-200">
+                        {tok.content}
+                      </code>
+                    </Show>
+                  )}
+                </For>
+              </div>
+            }
+          >
+            <CodeBlock lang={seg.kind === "code" ? seg.lang : ""} content={seg.content} />
+          </Show>
+        )}
+      </For>
+    </div>
+  );
+}

@@ -1,0 +1,287 @@
+/**
+ * Client- and server-safe SSE frame parser, api-agent event types, and
+ * page-context prefix helpers. Must NOT import server-only modules.
+ */
+
+export type ApiAgentProtocol = "http" | "grpc" | "mcp";
+
+export interface ApiAgentManagedApp {
+  id: string;
+  slug: string;
+  name: string;
+  description: string;
+  protocol: ApiAgentProtocol;
+  config: Record<string, any>;
+  enabled: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ApiAgentDiscoveredTool {
+  id: string;
+  app_id: string;
+  app_slug: string;
+  name: string;
+  qualified_name: string;
+  description: string;
+  protocol: ApiAgentProtocol;
+  input_schema: Record<string, any>;
+  metadata: Record<string, any>;
+  updated_at: string;
+}
+
+export interface ApiAgentToolCallRecord {
+  call_id: string;
+  app_id: string;
+  app_slug: string;
+  tool_name: string;
+  protocol: ApiAgentProtocol;
+  arguments: any;
+  output?: any;
+  error?: string;
+  success: boolean;
+  duration_ms: number;
+  timestamp: string;
+}
+
+export interface ApiAgentChatMessage {
+  role: "system" | "user" | "assistant" | "tool";
+  content?: string | null;
+  tool_calls?: Array<{ id: string; name: string; arguments: string }>;
+  tool_call_id?: string | null;
+  name?: string | null;
+}
+
+export interface ApiAgentSession {
+  id: string;
+  title?: string | null;
+  app_ids: string[];
+  messages: ApiAgentChatMessage[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ApiAgentRun {
+  id: string;
+  session_id: string;
+  prompt: string;
+  app_ids: string[];
+  status: "running" | "completed" | "failed";
+  final_response?: string | null;
+  tool_calls: ApiAgentToolCallRecord[];
+  error?: string | null;
+  created_at: string;
+  completed_at?: string | null;
+}
+
+export type AgentStreamEvent =
+  | {
+      event: "authz";
+      mode: "allow_all" | "rrm_audit" | "rrm_enforce" | string;
+      allowed: boolean;
+      enforced?: boolean;
+      namespace?: string;
+      reason?: string;
+      determining_policies?: string[];
+      latencyMs?: number;
+    }
+  | {
+      event: "run_started";
+      run_id: string;
+      session_id: string;
+      timestamp: string;
+    }
+  | {
+      event: "thinking";
+      run_id: string;
+      session_id: string;
+      step: number;
+      message?: string | null;
+      timestamp: string;
+    }
+  | {
+      event: "tool_call_started";
+      run_id: string;
+      session_id: string;
+      call_id: string;
+      app_id: string;
+      app_slug: string;
+      tool_name: string;
+      protocol: ApiAgentProtocol;
+      arguments: any;
+      timestamp: string;
+    }
+  | {
+      event: "tool_call_completed";
+      run_id: string;
+      session_id: string;
+      call_id: string;
+      app_id: string;
+      app_slug: string;
+      tool_name: string;
+      protocol: ApiAgentProtocol;
+      output?: any;
+      error?: string | null;
+      success: boolean;
+      duration_ms: number;
+      timestamp: string;
+    }
+  | {
+      event: "completed";
+      run_id: string;
+      session_id: string;
+      final_response: string;
+      timestamp: string;
+    }
+  | {
+      event: "failed";
+      run_id: string;
+      session_id: string;
+      error: string;
+      timestamp: string;
+    }
+  | {
+      event: "error";
+      error: string;
+      code?: string;
+    };
+
+export interface SseFrame {
+  event: string;
+  data: string;
+}
+
+/**
+ * Incremental Server-Sent Events parser safe for arbitrary chunk boundaries.
+ */
+export class SseFrameParser {
+  private buffer = "";
+
+  push(chunk: string): SseFrame[] {
+    if (!chunk) return [];
+    this.buffer += chunk;
+    const frames: SseFrame[] = [];
+
+    // Split on blank line (\r\n\r\n or \n\n), keeping trailing partial frame in buffer
+    while (true) {
+      const match = /\r?\n\r?\n/.exec(this.buffer);
+      if (!match) break;
+      const rawBlock = this.buffer.slice(0, match.index);
+      this.buffer = this.buffer.slice(match.index + match[0].length);
+      const parsed = parseRawSseBlock(rawBlock);
+      if (parsed) frames.push(parsed);
+    }
+
+    return frames;
+  }
+
+  flush(): SseFrame[] {
+    const remaining = this.buffer;
+    this.buffer = "";
+    const parsed = parseRawSseBlock(remaining);
+    return parsed ? [parsed] : [];
+  }
+}
+
+function parseRawSseBlock(rawBlock: string): SseFrame | null {
+  if (!rawBlock) return null;
+  const lines = rawBlock.split(/\r?\n/);
+  let eventName = "message";
+  const dataLines: string[] = [];
+
+  for (const line of lines) {
+    if (!line || line.startsWith(":")) {
+      // Empty line or SSE comment (e.g. ": heartbeat")
+      continue;
+    }
+    const colonIdx = line.indexOf(":");
+    let field: string;
+    let value: string;
+    if (colonIdx === -1) {
+      field = line;
+      value = "";
+    } else {
+      field = line.slice(0, colonIdx);
+      value = line.slice(colonIdx + 1);
+      if (value.startsWith(" ")) {
+        value = value.slice(1);
+      }
+    }
+
+    if (field === "event") {
+      eventName = value || "message";
+    } else if (field === "data") {
+      dataLines.push(value);
+    }
+  }
+
+  if (dataLines.length === 0) return null;
+  return {
+    event: eventName,
+    data: dataLines.join("\n"),
+  };
+}
+
+export function parseAgentStreamFrame(frame: SseFrame): AgentStreamEvent | null {
+  if (!frame.data) return null;
+  try {
+    const parsed = JSON.parse(frame.data);
+    if (!parsed || typeof parsed !== "object") return null;
+    const eventType = typeof parsed.event === "string" ? parsed.event : frame.event;
+
+    switch (eventType) {
+      case "authz":
+      case "run_started":
+      case "thinking":
+      case "tool_call_started":
+      case "tool_call_completed":
+      case "completed":
+      case "failed":
+      case "error":
+        return { ...parsed, event: eventType } as AgentStreamEvent;
+      default:
+        return null;
+    }
+  } catch {
+    if (frame.event === "error") {
+      return { event: "error", error: frame.data };
+    }
+    return null;
+  }
+}
+
+export const PAGE_CONTEXT_START = "[SolidFlow Context]";
+export const PAGE_CONTEXT_END = "[/SolidFlow Context]";
+
+export interface PageContextInfo {
+  path?: string;
+  title?: string;
+  role?: string;
+  username?: string;
+}
+
+export function attachPageContextToPrompt(
+  prompt: string,
+  ctx?: PageContextInfo | null
+): string {
+  const cleanPrompt = (prompt || "").trim();
+  if (!ctx || !cleanPrompt) return cleanPrompt;
+
+  const lines: string[] = [];
+  if (ctx.path?.trim()) lines.push(`path: ${ctx.path.trim()}`);
+  if (ctx.title?.trim()) lines.push(`page_title: ${ctx.title.trim()}`);
+  if (ctx.username?.trim()) lines.push(`user: ${ctx.username.trim()}`);
+  if (ctx.role?.trim()) lines.push(`role: ${ctx.role.trim()}`);
+
+  if (lines.length === 0) return cleanPrompt;
+  return `${PAGE_CONTEXT_START}\n${lines.join("\n")}\n${PAGE_CONTEXT_END}\n\n${cleanPrompt}`;
+}
+
+export function stripPageContextPrefix(content: string): string {
+  if (typeof content !== "string") return "";
+  const trimmed = content.trimStart();
+  if (!trimmed.startsWith(PAGE_CONTEXT_START)) return content;
+  const endIdx = trimmed.indexOf(PAGE_CONTEXT_END);
+  if (endIdx === -1) return content;
+  return trimmed.slice(endIdx + PAGE_CONTEXT_END.length).replace(/^\s+/, "");
+}

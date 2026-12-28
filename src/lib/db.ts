@@ -32,6 +32,8 @@ export const STANDARD_TABLES = [
     "group_namespace",
     "group_member",
     "vault_config",
+    "ai_agent_config",
+    "ai_agent_session",
     "vote",
 ] as const;
 
@@ -726,6 +728,7 @@ export async function getDb(): Promise<TracedDb> {
                     UPDATE group_member SET username_lc = string::lowercase(username ?? '') WHERE username_lc = NONE;
                     DEFINE INDEX IF NOT EXISTS idx_group_namespace_owner ON group_namespace FIELDS owner;
                     DEFINE INDEX IF NOT EXISTS idx_connection_key_version ON connection FIELDS key_version;
+                    DEFINE INDEX IF NOT EXISTS idx_ai_agent_session_owner ON ai_agent_session FIELDS owner_sub, updated_at;
                 `).catch((e: any) => console.warn("[DB] [INIT] Background index definition warning:", e?.message));
 
                 console.log(

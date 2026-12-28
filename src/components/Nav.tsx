@@ -40,6 +40,7 @@ const configLinks = [
   { path: "/connections", label: "Connections" },
   { path: "/protos", label: "Protos" },
   { path: "/database", label: "Database" },
+  { path: "/ai-agent", label: "AI Agent" },
 ];
 
 const publicNavLinks = ["/library", "/about"];
@@ -116,6 +117,7 @@ export default function Nav() {
     const c = p.capabilities;
     return configLinks.filter((item) => {
       if (item.path === "/database") return c.canManageDatabase;
+      if (item.path === "/ai-agent") return c.canManageDatabase;
       if (item.path === "/connections") return c.canManageConnections;
       if (item.path === "/TrustedCA") return c.canManageCAs;
       if (item.path === "/protos") return c.canManageProtos;
