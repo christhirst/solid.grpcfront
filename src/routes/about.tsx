@@ -21,7 +21,7 @@ export default function About() {
             and a premium dark-mode interface.
           </p>
           <p>
-            Powered by Vite 7, Tailwind CSS 4, Connect-RPC, and Chart.js — everything is wired up 
+            Powered by Vite 7, Tailwind CSS 4, Connect-RPC, and Apache ECharts — everything is wired up 
             and ready for production.
           </p>
         </div>

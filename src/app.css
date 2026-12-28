@@ -759,7 +759,7 @@ svg.connection:not(.wf-graph-connection) path,
   --theme-text-secondary: #475569;
   --theme-text-muted: #64748b;
   --theme-chart-text: #334155;
-  --theme-chart-axis: #64748b;
+  --theme-chart-axis: #475569;
   --theme-chart-grid: rgba(100, 116, 139, 0.2);
   --theme-chart-canvas: rgba(255, 255, 255, 0.4);
   --theme-chart-cutout: #f8fafc;

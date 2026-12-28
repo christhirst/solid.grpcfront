@@ -6250,13 +6250,13 @@ export default function WorkflowBuilder() {
                                 </Show>
                                 
                                 <Show when={step.type === "chart"}>
-                                  <div class="flex-1 overflow-hidden flex flex-col justify-center min-h-[300px]">
+                                  <div class="w-full flex-1 overflow-hidden flex flex-col justify-center min-h-[300px]">
                                     <Show when={stepData().length > 0} fallback={
                                       <div class="text-[11px] text-zinc-500 italic py-4 text-center border border-dashed border-white/[0.08] rounded-lg flex-1 flex items-center justify-center">
                                         No chart points found
                                       </div>
                                     }>
-                                      <Show when={step.chartType === "timeline"} fallback={
+                                      <Show when={(log()!.meta?.chartType || step.chartType) === "timeline"} fallback={
                                         <Suspense fallback={<div class="h-[250px] animate-pulse rounded bg-[#101018]" />}>
                                           <DashChart
                                             data={stepData()}

@@ -1,4 +1,4 @@
-import { createSignal, createEffect, Show, For, Index, onMount } from "solid-js";
+import { createSignal, createEffect, Show, For, Index } from "solid-js";
 import { createClientResource } from "~/lib/clientResource";
 import { isServer } from "solid-js/web";
 import {
@@ -6,7 +6,6 @@ import {
   Check,
   Clock,
   Code2,
-  Download,
   FileCode2,
   Flag,
   Globe,
@@ -23,19 +22,6 @@ import {
   Zap,
 } from "lucide-solid";
 import { parseProtoContent, generateSkeleton, type ParsedProto, type ProtoMethod } from "~/lib/protoParser";
-import { downloadSvgString, exportChartJsToSvg, sanitizeSvgFilename } from "~/lib/svgExport";
-import { Line } from "solid-chartjs";
-import {
-  Chart,
-  LineController,
-  LineElement,
-  PointElement,
-  CategoryScale,
-  LinearScale,
-  Tooltip,
-  Legend,
-  Filler,
-} from "chart.js";
 
 // Safe dot-path getter to avoid CJS interop issues in Vite prod builds
 function get(obj: any, path: string | string[], defValue?: any) {
@@ -50,20 +36,6 @@ import {
   getCoreRowModel,
   flexRender,
 } from "@tanstack/solid-table";
-
-// Register Chart.js components (line chart only)
-if (!isServer) {
-  Chart.register(
-    LineController,
-    LineElement,
-    PointElement,
-    CategoryScale,
-    LinearScale,
-    Tooltip,
-    Legend,
-    Filler
-  );
-}
 
 interface HistoryEntry {
   id: number;
@@ -143,13 +115,7 @@ export default function RequestsClient() {
   const [isDragging, setIsDragging] = createSignal(false);
 
   // Active tab
-  const [activeTab, setActiveTab] = createSignal<"response" | "history" | "chart" | "table">("response");
-
-  // Chart state
-  let requestsChartContainerRef!: HTMLDivElement;
-  const [chartDataPath, setChartDataPath] = createSignal("");
-  const [chartXKey, setChartXKey] = createSignal("");
-  const [chartYKey, setChartYKey] = createSignal("");
+  const [activeTab, setActiveTab] = createSignal<"response" | "history" | "table">("response");
 
   // Table state
   const [tableDataPath, setTableDataPath] = createSignal("");
@@ -222,52 +188,6 @@ export default function RequestsClient() {
     },
     getCoreRowModel: getCoreRowModel(),
   });
-
-  const parsedChartData = () => {
-    if (!response() || (!response().data && !response().response)) return { labels: [], datasets: [] };
-    let dataArray = response().data || response().response;
-    
-    if (chartDataPath()) {
-      dataArray = get(dataArray, chartDataPath());
-    }
-
-    if (!Array.isArray(dataArray) || dataArray.length === 0) {
-      return { labels: [], datasets: [] };
-    }
-
-    const labels = [];
-    const points = [];
-
-    for (let i = 0; i < dataArray.length; i++) {
-      const item = dataArray[i];
-      if (item && typeof item === "object") {
-        labels.push(chartXKey() ? String(get(item, chartXKey()) || i) : i);
-        const yVal = chartYKey() ? get(item, chartYKey()) : i;
-        points.push(Number(yVal) || 0);
-      } else {
-        labels.push(i);
-        points.push(Number(item) || 0);
-      }
-    }
-
-    return {
-      labels,
-      datasets: [
-        {
-          label: chartYKey() || "Value",
-          data: points,
-          borderColor: "#10b981",
-          backgroundColor: "rgba(16, 185, 129, 0.1)",
-          borderWidth: 2,
-          pointBackgroundColor: "#10b981",
-          pointRadius: 3,
-          pointHoverRadius: 5,
-          tension: 0.1,
-          fill: true,
-        }
-      ]
-    };
-  };
 
   // Parse proto whenever content changes
   createEffect(() => {
@@ -1033,16 +953,6 @@ export default function RequestsClient() {
                   </Show>
                 </button>
                 <button
-                  onClick={() => setActiveTab("chart")}
-                  class={`flex-1 px-4 py-3 text-sm font-medium transition-colors border-b-2 ${
-                    activeTab() === "chart"
-                      ? "text-white border-blue-500 bg-blue-500/5"
-                      : "text-[#5a5a6e] hover:text-[#8b8b9e] border-transparent"
-                  }`}
-                >
-                  Chart
-                </button>
-                <button
                   onClick={() => setActiveTab("table")}
                   class={`flex-1 px-4 py-3 text-sm font-medium transition-colors border-b-2 ${
                     activeTab() === "table"
@@ -1151,93 +1061,6 @@ export default function RequestsClient() {
                         </button>
                       )}
                     </For>
-                  </Show>
-                </div>
-              </Show>
-
-              {/* Chart Tab */}
-              <Show when={activeTab() === "chart"}>
-                <div class="p-4 space-y-4">
-                  <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4 bg-[#12121a] p-4 rounded-xl border border-[#1e1e2e]">
-                    <div>
-                      <label class="block text-[10px] font-medium text-[#8b8b9e] uppercase tracking-wider mb-1.5">Array Data Path</label>
-                      <input
-                        type="text"
-                        value={chartDataPath()}
-                        onInput={(e) => setChartDataPath(e.currentTarget.value)}
-                        placeholder="e.g. data.bars (leave empty if root)"
-                        class="w-full rounded-lg border border-[#2a2a3e] bg-[#1a1a24] px-3 py-2 text-sm text-white focus:outline-none focus:border-[#3b82f6] transition-colors"
-                      />
-                    </div>
-                    <div>
-                      <label class="block text-[10px] font-medium text-[#8b8b9e] uppercase tracking-wider mb-1.5">X-Axis Property</label>
-                      <input
-                        type="text"
-                        value={chartXKey()}
-                        onInput={(e) => setChartXKey(e.currentTarget.value)}
-                        placeholder="e.g. timestamp"
-                        class="w-full rounded-lg border border-[#2a2a3e] bg-[#1a1a24] px-3 py-2 text-sm text-white focus:outline-none focus:border-[#3b82f6] transition-colors"
-                      />
-                    </div>
-                    <div>
-                      <label class="block text-[10px] font-medium text-[#8b8b9e] uppercase tracking-wider mb-1.5">Y-Axis Property</label>
-                      <input
-                        type="text"
-                        value={chartYKey()}
-                        onInput={(e) => setChartYKey(e.currentTarget.value)}
-                        placeholder="e.g. close"
-                        class="w-full rounded-lg border border-[#2a2a3e] bg-[#1a1a24] px-3 py-2 text-sm text-white focus:outline-none focus:border-[#3b82f6] transition-colors"
-                      />
-                    </div>
-                  </div>
-
-                  <Show
-                    when={parsedChartData().datasets?.length > 0}
-                    fallback={
-                      <div class="flex flex-col items-center justify-center py-12 text-center rounded-xl bg-[#12121a] border border-[#1e1e2e] border-dashed">
-                        <Table2 size={32} class="mb-3 text-[#3a3a4e]" aria-hidden="true" />
-                        <p class="text-sm text-[#5a5a6e]">No valid array data found at path</p>
-                        <p class="text-xs text-[#3a3a4e] mt-1">Make a request and check your Array Data Path</p>
-                      </div>
-                    }
-                  >
-                    <div class="relative p-4 bg-[#12121a] rounded-xl border border-[#1e1e2e] h-[400px]" ref={(el) => { (requestsChartContainerRef = el); }}>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const canvas = requestsChartContainerRef?.querySelector("canvas");
-                          const chart = canvas ? Chart.getChart(canvas) : undefined;
-                          if (!chart) return;
-                          const svg = exportChartJsToSvg(chart, {
-                            backgroundColor: "#12121a",
-                            title: selectedMethod() || "Request Chart",
-                          });
-                          downloadSvgString(svg, sanitizeSvgFilename(selectedMethod() || "request-chart"));
-                        }}
-                        class="absolute top-2.5 right-2.5 z-10 px-2 py-1 rounded-lg bg-[#181824]/90 hover:bg-[#252538] text-[#c8c8d8] hover:text-white border border-[#2a2a3a] text-[10px] font-semibold flex items-center gap-1 shadow-md transition-colors"
-                        title="Export chart as vector SVG"
-                        aria-label="Export SVG"
-                      >
-                        <Download size={11} aria-hidden="true" />
-                        <span>SVG</span>
-                      </button>
-                      {/* @ts-ignore */}
-                      <Line
-                        data={parsedChartData() as any}
-                        options={{
-                          responsive: true,
-                          maintainAspectRatio: false,
-                          plugins: {
-                            legend: { labels: { color: "#c8c8d8" } },
-                            tooltip: { mode: "index", intersect: false }
-                          },
-                          scales: {
-                            x: { grid: { color: "#2a2a3e" }, ticks: { color: "#8b8b9e" } },
-                            y: { grid: { color: "#2a2a3e" }, ticks: { color: "#8b8b9e" } }
-                          }
-                        }}
-                      />
-                    </div>
                   </Show>
                 </div>
               </Show>

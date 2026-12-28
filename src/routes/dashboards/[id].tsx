@@ -2738,10 +2738,12 @@ function PreviewWidget(props: { btn: any; dashboardId?: string }) {
   };
 
   const kind = () => props.btn.widgetType;
+  const resolvedChartType = () =>
+    effectiveChartType(props.btn.chartType || meta().chartType, props.btn.chartSeries);
 
   return (
-    <div class="w-full rounded-xl border border-[#2a2a3a] bg-[#0e0e15] p-3 shadow-md text-left">
-      <div class="flex items-center justify-between mb-2 pb-1.5 border-b border-[#2a2a3a]">
+    <div class="w-full h-full flex flex-col min-h-0 rounded-xl border border-[#2a2a3a] bg-[#0e0e15] p-3 shadow-md text-left">
+      <div class="shrink-0 flex items-center justify-between mb-2 pb-1.5 border-b border-[#2a2a3a]">
         <h3 class={`inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider ${kind() === "table" ? "text-emerald-400" : "text-purple-400"}`}>
           <Show
             when={kind() === "table"}
@@ -2779,7 +2781,7 @@ function PreviewWidget(props: { btn: any; dashboardId?: string }) {
       </div>
 
       <Show when={status() === "idle"}>
-        <div class="text-center py-4 text-[10px] text-[#5b5b6e] italic">
+        <div class="flex-1 flex items-center justify-center text-center py-4 text-[10px] text-[#5b5b6e] italic">
           {props.btn.workflowId ? 'Click "Load Data" to fetch preview' : 'Please bind a workflow first'}
         </div>
       </Show>
@@ -2800,28 +2802,32 @@ function PreviewWidget(props: { btn: any; dashboardId?: string }) {
 
       <Show when={status() === "ready"}>
         <Show when={kind() === "table"}>
-          <DashTable 
-            compact={true}
-            data={data()} 
-            columns={props.btn.columns ? props.btn.columns.split(",").map((c: string) => c.trim()).filter(Boolean) : meta().columns} 
-          />
-        </Show>
-        <Show when={kind() === "chart" && (props.btn.chartType || "bar") !== "timeline"}>
-          <Suspense fallback={<div class="h-[200px] animate-pulse rounded bg-[#101015]" />}>
-            <DashChart
-              data={data()}
-              dataBySource={dataBySource()}
-              xKey={props.btn.xKey || meta().xKey}
-              yKey={props.btn.yKey || meta().yKey}
-              chartType={props.btn.chartType || meta().chartType || "bar"}
-              chartSeries={props.btn.chartSeries}
-              height="200px"
-              emptySeriesHint="Add a Y field to at least one series to preview this chart."
-              title={props.btn.label}
+          <div class="flex-1 min-h-0 overflow-auto">
+            <DashTable 
+              compact={true}
+              data={data()} 
+              columns={props.btn.columns ? props.btn.columns.split(",").map((c: string) => c.trim()).filter(Boolean) : meta().columns} 
             />
-          </Suspense>
+          </div>
         </Show>
-        <Show when={kind() === "chart" && props.btn.chartType === "timeline"}>
+        <Show when={kind() === "chart" && resolvedChartType() !== "timeline"}>
+          <div class="flex-1 min-h-0 w-full flex flex-col">
+            <Suspense fallback={<div class="flex-1 min-h-[140px] animate-pulse rounded bg-[#101015]" />}>
+              <DashChart
+                data={data()}
+                dataBySource={dataBySource()}
+                xKey={props.btn.xKey || meta().xKey}
+                yKey={props.btn.yKey || meta().yKey}
+                chartType={props.btn.chartType || meta().chartType || "bar"}
+                chartSeries={props.btn.chartSeries}
+                height="100%"
+                emptySeriesHint="Add a Y field to at least one series to preview this chart."
+                title={props.btn.label}
+              />
+            </Suspense>
+          </div>
+        </Show>
+        <Show when={kind() === "chart" && resolvedChartType() === "timeline"}>
           <Suspense fallback={<div class="h-[300px] animate-pulse rounded bg-[#101015]" />}>
             <DashTimeline
               data={data()}

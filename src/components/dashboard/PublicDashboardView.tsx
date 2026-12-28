@@ -207,9 +207,9 @@ function AutoWidget(props: {
   });
 
   return (
-    <div class="w-full">
+    <div class="w-full h-full flex flex-col min-h-0">
       {/* Header */}
-      <div class={`flex items-center justify-between mb-3 pb-2 border-b ${kind() === "table" ? "border-emerald-500/20" : "border-purple-500/20"}`}>
+      <div class={`shrink-0 flex items-center justify-between mb-2.5 pb-2 border-b ${kind() === "table" ? "border-emerald-500/20" : "border-purple-500/20"}`}>
         <h3 class={`inline-flex items-center gap-1.5 text-sm font-bold ${kind() === "table" ? "text-emerald-400" : "text-purple-400"}`}>
           <Show when={kind() === "table"} fallback={<BarChart3 size={14} class="shrink-0" aria-hidden="true" />}>
             <Table2 size={14} class="shrink-0" aria-hidden="true" />
@@ -238,20 +238,25 @@ function AutoWidget(props: {
 
       <Show when={status() === "ready"}>
         <Show when={kind() === "table"}>
-          <DashTable data={tableData()} columns={props.btn.columns ? props.btn.columns.split(",").map((c: string) => c.trim()).filter(Boolean) : stepMeta().columns} />
+          <div class="flex-1 min-h-0 overflow-auto">
+            <DashTable data={tableData()} columns={props.btn.columns ? props.btn.columns.split(",").map((c: string) => c.trim()).filter(Boolean) : stepMeta().columns} />
+          </div>
         </Show>
         <Show when={kind() === "chart"}>
-          <Suspense fallback={<div class="h-[250px] animate-pulse rounded bg-[#101015]" />}>
-            <DashChart
-              data={tableData()}
-              dataBySource={dataBySource()}
-              xKey={props.btn.xKey || stepMeta().xKey || lastS()?.xKey}
-              yKey={props.btn.yKey || stepMeta().yKey || lastS()?.yKey}
-              chartType={props.btn.chartType || stepMeta().chartType || (lastS() as any)?.chartType || "bar"}
-              chartSeries={props.btn.chartSeries}
-              title={props.btn.label}
-            />
-          </Suspense>
+          <div class="flex-1 min-h-0 w-full flex flex-col">
+            <Suspense fallback={<div class="flex-1 min-h-[160px] animate-pulse rounded bg-[#101015]" />}>
+              <DashChart
+                data={tableData()}
+                dataBySource={dataBySource()}
+                xKey={props.btn.xKey || stepMeta().xKey || lastS()?.xKey}
+                yKey={props.btn.yKey || stepMeta().yKey || lastS()?.yKey}
+                chartType={props.btn.chartType || stepMeta().chartType || (lastS() as any)?.chartType || "bar"}
+                chartSeries={props.btn.chartSeries}
+                height={(props.btn.chartType || stepMeta().chartType || (lastS() as any)?.chartType) === "timeline" ? undefined : "100%"}
+                title={props.btn.label}
+              />
+            </Suspense>
+          </div>
         </Show>
       </Show>
     </div>
@@ -498,7 +503,7 @@ export default function PublicDashboardView(props: PublicDashboardViewProps) {
                 <Show
                   when={kind() === "infographic"}
                   fallback={
-                    <div class={`rounded-2xl border p-5 shadow-xl ${kind() === "table" ? "border-emerald-500/20 bg-[#0a120d]" : "border-purple-500/20 bg-[#100a14]"}`}>
+                    <div class={`w-full h-full flex flex-col min-h-0 rounded-2xl border shadow-xl ${kind() === "table" ? "p-4 sm:p-5 border-emerald-500/20 bg-[#0a120d]" : "p-3.5 sm:p-4 border-purple-500/20 bg-[#100a14]"}`}>
                       <Show when={wf()} fallback={
                         <div class="text-[#5b5b6e] text-sm italic">Loading workflow info...</div>
                       }>

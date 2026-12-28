@@ -20,13 +20,49 @@ export default function DashboardGrid(props: DashboardGridProps) {
   let containerRef!: HTMLDivElement;
   let gridInstance: any = null;
   let initTimer: ReturnType<typeof setTimeout> | undefined;
+  let resizeRaf: number | undefined;
+  let settleTimer: ReturnType<typeof setTimeout> | undefined;
   let initVersion = 0;
+
+  const clearPendingResizes = () => {
+    if (resizeRaf !== undefined && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(resizeRaf);
+      resizeRaf = undefined;
+    }
+    if (settleTimer !== undefined) {
+      clearTimeout(settleTimer);
+      settleTimer = undefined;
+    }
+  };
+
+  const scheduleResizeNotify = (withSettle = false) => {
+    if (isServer || typeof window === "undefined") return;
+    if (typeof requestAnimationFrame === "function") {
+      if (resizeRaf === undefined) {
+        resizeRaf = requestAnimationFrame(() => {
+          resizeRaf = undefined;
+          window.dispatchEvent(new Event("resize"));
+        });
+      }
+    } else {
+      window.dispatchEvent(new Event("resize"));
+    }
+    if (withSettle) {
+      if (settleTimer !== undefined) clearTimeout(settleTimer);
+      // GridStack animates tile snaps (~250ms); fire once more after layout settles.
+      settleTimer = setTimeout(() => {
+        settleTimer = undefined;
+        window.dispatchEvent(new Event("resize"));
+      }, 260);
+    }
+  };
 
   const initGrid = async (version: number) => {
     if (isServer || !containerRef) return;
     const { GridStack } = await import("gridstack");
     // Props may change while GridStack is loading. Ignore stale initializations.
     if (!containerRef || version !== initVersion) return;
+    clearPendingResizes();
     if (gridInstance) {
       try {
         gridInstance.destroy(false);
@@ -58,9 +94,11 @@ export default function DashboardGrid(props: DashboardGridProps) {
       containerRef
     );
 
-    gridInstance.on("resizestop", () => {
-      window.dispatchEvent(new Event("resize"));
-    });
+    gridInstance.on("resize", () => scheduleResizeNotify(false));
+    gridInstance.on("resizestop", () => scheduleResizeNotify(true));
+    gridInstance.on("resizecontent", () => scheduleResizeNotify(false));
+    gridInstance.on("change", () => scheduleResizeNotify(true));
+    gridInstance.on("dragstop", () => scheduleResizeNotify(true));
 
     if (!props.isStatic && props.onLayoutChange) {
       const handleLayoutChange = () => {
@@ -80,6 +118,9 @@ export default function DashboardGrid(props: DashboardGridProps) {
       gridInstance.on("dragstop", handleLayoutChange);
       gridInstance.on("resizestop", handleLayoutChange);
     }
+
+    // Snap any widgets mounted before async GridStack.init completed to final tile dimensions.
+    scheduleResizeNotify(true);
   };
 
   const idsKey = createMemo(() => (props.buttons || []).map((b) => b.id).join("|"));
@@ -111,6 +152,7 @@ export default function DashboardGrid(props: DashboardGridProps) {
 
   onCleanup(() => {
     ++initVersion;
+    clearPendingResizes();
     if (initTimer) {
       clearTimeout(initTimer);
       initTimer = undefined;
@@ -169,7 +211,7 @@ export default function DashboardGrid(props: DashboardGridProps) {
                   </div>
                 </Show>
 
-                <div class="p-2 sm:p-2.5 flex-1 flex flex-col justify-center overflow-hidden">
+                <div class="p-2 sm:p-2.5 flex-1 min-h-0 min-w-0 flex flex-col justify-center overflow-hidden">
                   {props.renderWidget(btn)}
                 </div>
               </div>

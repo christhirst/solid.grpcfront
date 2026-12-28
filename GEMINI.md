@@ -132,7 +132,7 @@ Dashboards (`/dashboards`) provide the presentation layer for users.
 - **Frontend**: **SolidJS** (`solid-js` v1.9) with **SolidStart** (v2 alpha), **@solidjs/router**, and **TailwindCSS** (v4).
 - **Backend**: **Nitro** (`@solidjs/vite-plugin-nitro-2` / `nitropack`) running on Bun/Node.
 - **Database**: **SurrealDB** (`surrealdb` v2 SDK).
-- **Diagrams & Visuals**: Rete.js v2 (Workflow Canvas), Chart.js + ChartGeo, AntV Infographic.
+- **Diagrams & Visuals**: Rete.js v2 (Workflow Canvas), Apache ECharts, AntV Infographic.
 
 ### Coding & Reactivity Rules
 1. **Never destructure SolidJS props**: Destructuring breaks reactivity (e.g. `const { step } = props` is forbidden; use `props.step` or `createMemo(() => props.step)`).

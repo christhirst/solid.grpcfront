@@ -12,7 +12,33 @@ export interface ChartThemeColors {
   tooltip: string;
   tooltipText: string;
   tooltipBorder: string;
+  /** Opaque background color suitable for standalone SVG exports in dark or light mode. */
+  exportBackground?: string;
 }
+
+export const DARK_CHART_THEME_COLORS: Readonly<Required<ChartThemeColors>> = {
+  text: "#c8c8d8",
+  axis: "#8b8b9e",
+  grid: "#2a2a3e",
+  canvas: "#101015",
+  cutout: "#0a0a0f",
+  tooltip: "rgba(10, 10, 15, 0.96)",
+  tooltipText: "#e8e8ed",
+  tooltipBorder: "#2a2a3a",
+  exportBackground: "#101015",
+};
+
+export const LIGHT_CHART_THEME_COLORS: Readonly<Required<ChartThemeColors>> = {
+  text: "#334155",
+  axis: "#475569",
+  grid: "rgba(100, 116, 139, 0.2)",
+  canvas: "rgba(255, 255, 255, 0.4)",
+  cutout: "#f8fafc",
+  tooltip: "rgba(255, 255, 255, 0.97)",
+  tooltipText: "#172033",
+  tooltipBorder: "rgba(100, 116, 139, 0.35)",
+  exportBackground: "#f8fafc",
+};
 
 export interface TimelineThemeColors {
   tick: string;
@@ -25,6 +51,11 @@ export interface TimelineThemeColors {
 
 export function resolveTheme(value: string | null | undefined): ThemeMode {
   return value === "light" ? "light" : "dark";
+}
+
+export function getActiveTheme(): ThemeMode {
+  if (typeof document === "undefined") return "dark";
+  return resolveTheme(document.documentElement.dataset.theme);
 }
 
 export function readStoredTheme(): ThemeMode {
@@ -55,30 +86,73 @@ export function applyTheme(theme: ThemeMode, persist = true) {
   }
 }
 
-export function getChartThemeColors(): ChartThemeColors {
-  const defaults: ChartThemeColors = {
-    text: "#c8c8d8",
-    axis: "#8b8b9e",
-    grid: "#2a2a3e",
-    canvas: "#101015",
-    cutout: "#0a0a0f",
-    tooltip: "rgba(10, 10, 15, 0.96)",
-    tooltipText: "#e8e8ed",
-    tooltipBorder: "#2a2a3a",
-  };
+/**
+ * Detects transparent or partially translucent CSS color strings, including
+ * `rgba()`/`hsla()`, 4- and 8-digit hex colors (e.g. `#fff6`, `#ffffff66` as
+ * emitted by LightningCSS/Tailwind v4), and CSS Color 4 slash-alpha syntax.
+ */
+export function isTranslucentColor(color: string): boolean {
+  const normalized = (color || "").trim().toLowerCase();
+  if (!normalized || normalized === "transparent" || normalized === "none") return true;
 
-  if (typeof document === "undefined") return defaults;
+  // 4-digit hex (#rgba): opaque only when alpha nibble is 'f'
+  if (/^#[0-9a-f]{4}$/.test(normalized)) {
+    return normalized[4] !== "f";
+  }
+
+  // 8-digit hex (#rrggbbaa): opaque only when alpha byte is 'ff'
+  if (/^#[0-9a-f]{8}$/.test(normalized)) {
+    return normalized.slice(7) !== "ff";
+  }
+
+  // CSS Color 4 slash-alpha syntax: e.g. rgb(255 255 255 / 0.4), oklch(1 0 0 / 40%)
+  const slashMatch = normalized.match(/\/\s*(\d*\.\d+|\d+)(%?)\s*\)$/);
+  if (slashMatch) {
+    const val = parseFloat(slashMatch[1]);
+    if (!Number.isFinite(val)) return true;
+    const alpha = slashMatch[2] === "%" ? val / 100 : val;
+    return alpha < 1;
+  }
+
+  // Legacy rgba(r, g, b, a) / hsla(h, s, l, a)
+  const legacyMatch = normalized.match(/^(?:rgba|hsla)\([^,]+,[^,]+,[^,]+,\s*(\d*\.\d+|\d+)(%?)\s*\)$/);
+  if (legacyMatch) {
+    const val = parseFloat(legacyMatch[1]);
+    if (!Number.isFinite(val)) return true;
+    const alpha = legacyMatch[2] === "%" ? val / 100 : val;
+    return alpha < 1;
+  }
+
+  if (normalized.startsWith("rgba(") || normalized.startsWith("hsla(")) return true;
+  return false;
+}
+
+export function getChartThemeColors(mode?: ThemeMode): ChartThemeColors {
+  const activeMode = getActiveTheme();
+  const targetMode = mode ?? activeMode;
+  const defaults = targetMode === "light" ? LIGHT_CHART_THEME_COLORS : DARK_CHART_THEME_COLORS;
+
+  if (typeof document === "undefined" || (mode && mode !== activeMode)) {
+    return { ...defaults };
+  }
 
   const styles = getComputedStyle(document.documentElement);
+  const canvas = styles.getPropertyValue("--theme-chart-canvas").trim() || defaults.canvas;
+  const cutout = styles.getPropertyValue("--theme-chart-cutout").trim() || defaults.cutout;
+  const exportBackground = isTranslucentColor(canvas)
+    ? (isTranslucentColor(cutout) ? defaults.exportBackground : cutout)
+    : canvas;
+
   return {
     text: styles.getPropertyValue("--theme-chart-text").trim() || defaults.text,
     axis: styles.getPropertyValue("--theme-chart-axis").trim() || defaults.axis,
     grid: styles.getPropertyValue("--theme-chart-grid").trim() || defaults.grid,
-    canvas: styles.getPropertyValue("--theme-chart-canvas").trim() || defaults.canvas,
-    cutout: styles.getPropertyValue("--theme-chart-cutout").trim() || defaults.cutout,
+    canvas,
+    cutout,
     tooltip: styles.getPropertyValue("--theme-chart-tooltip").trim() || defaults.tooltip,
     tooltipText: styles.getPropertyValue("--theme-chart-tooltip-text").trim() || defaults.tooltipText,
     tooltipBorder: styles.getPropertyValue("--theme-chart-tooltip-border").trim() || defaults.tooltipBorder,
+    exportBackground,
   };
 }
 
@@ -107,6 +181,31 @@ export function getTimelineThemeColors(): TimelineThemeColors {
 
 export function subscribeToThemeChanges(callback: () => void) {
   if (typeof window === "undefined") return () => {};
-  window.addEventListener(THEME_CHANGE_EVENT, callback);
-  return () => window.removeEventListener(THEME_CHANGE_EVENT, callback);
+  let lastTheme = getActiveTheme();
+
+  const onEvent = () => {
+    lastTheme = getActiveTheme();
+    callback();
+  };
+  window.addEventListener(THEME_CHANGE_EVENT, onEvent);
+
+  let observer: MutationObserver | null = null;
+  if (typeof MutationObserver !== "undefined" && typeof document !== "undefined" && document.documentElement) {
+    observer = new MutationObserver(() => {
+      const nextTheme = getActiveTheme();
+      if (nextTheme !== lastTheme) {
+        lastTheme = nextTheme;
+        callback();
+      }
+    });
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-theme"],
+    });
+  }
+
+  return () => {
+    window.removeEventListener(THEME_CHANGE_EVENT, onEvent);
+    observer?.disconnect();
+  };
 }
