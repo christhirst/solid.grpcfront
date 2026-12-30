@@ -258,6 +258,7 @@ export interface PageContextInfo {
   title?: string;
   role?: string;
   username?: string;
+  includeChartHint?: boolean;
 }
 
 export function attachPageContextToPrompt(
@@ -272,6 +273,11 @@ export function attachPageContextToPrompt(
   if (ctx.title?.trim()) lines.push(`page_title: ${ctx.title.trim()}`);
   if (ctx.username?.trim()) lines.push(`user: ${ctx.username.trim()}`);
   if (ctx.role?.trim()) lines.push(`role: ${ctx.role.trim()}`);
+  if (ctx.includeChartHint) {
+    lines.push(
+      "charts: To show an interactive ECharts chart inline, prefer solid-api's build_chart tool (or add_chart_widget to save a chart widget onto a SolidFlow dashboard). For external app data or custom ECharts types (gauge, radar, heatmap, treemap, funnel), emit a fenced ```solidflow-chart or ```echarts JSON block."
+    );
+  }
 
   if (lines.length === 0) return cleanPrompt;
   return `${PAGE_CONTEXT_START}\n${lines.join("\n")}\n${PAGE_CONTEXT_END}\n\n${cleanPrompt}`;

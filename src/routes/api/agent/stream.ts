@@ -99,8 +99,9 @@ export async function POST(event: APIEvent) {
           title: typeof body.pageTitle === "string" ? body.pageTitle : undefined,
           username: userContext.username || userContext.sub,
           role: userContext.platformRole,
+          includeChartHint: true,
         })
-      : rawPrompt;
+      : attachPageContextToPrompt(rawPrompt, { includeChartHint: true });
 
     const upstreamController = new AbortController();
     const timeoutMs = cfg.timeoutMs || 180_000;

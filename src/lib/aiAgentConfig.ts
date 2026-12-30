@@ -28,10 +28,10 @@ export const DEFAULT_AI_AGENT_TITLE = "SolidFlow AI Helper";
 export const DEFAULT_AI_AGENT_PLACEHOLDER =
   "Ask SolidFlow AI Helper to inspect or manage workflows, dashboards, connections...";
 export const DEFAULT_AI_AGENT_SUGGESTED_PROMPTS = [
+  "Show a bar chart of workflows and dashboards",
   "List all workflows and dashboards",
   "Show all configured connections",
   "Inspect available databases and tables",
-  "Summarize the resources in my workspace",
 ];
 export const DEFAULT_AI_AGENT_TIMEOUT_MS = 180_000;
 export const DEFAULT_AI_AGENT_RRM_ACTION = "agent_prompt";

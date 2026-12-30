@@ -12,7 +12,9 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  ExternalLink,
   History,
+  LayoutDashboard,
   Loader2,
   Maximize2,
   Minimize2,
@@ -27,7 +29,14 @@ import {
   X,
 } from "lucide-solid";
 import { Badge } from "~/components/ui/badge";
+import { AiAgentChartCard } from "~/components/agent/AiAgentChartCard";
 import { AiAgentMessageContent } from "~/components/agent/AiAgentMessageContent";
+import {
+  chartSpecKey,
+  extractChartsFromToolOutput,
+  type AiChartSpec,
+  type DashboardLinkRef,
+} from "~/lib/aiAgentChart";
 import {
   SseFrameParser,
   parseAgentStreamFrame,
@@ -63,11 +72,41 @@ interface ChatTurn {
   role: "user" | "assistant";
   content: string;
   toolCalls?: ToolTraceItem[];
+  charts?: AiChartSpec[];
+  dashboardLinks?: DashboardLinkRef[];
   thinkingStep?: number | null;
   error?: string | null;
   policyDenied?: boolean;
   authzNote?: string | null;
   streaming?: boolean;
+}
+
+function mergeCharts(existing: AiChartSpec[] | undefined, incoming: AiChartSpec[]): AiChartSpec[] {
+  const list = [...(existing || [])];
+  const seen = new Set(list.map(chartSpecKey));
+  for (const c of incoming) {
+    const key = chartSpecKey(c);
+    if (!seen.has(key)) {
+      seen.add(key);
+      list.push(c);
+    }
+  }
+  return list;
+}
+
+function mergeDashboardLinks(
+  existing: DashboardLinkRef[] | undefined,
+  incoming: DashboardLinkRef[]
+): DashboardLinkRef[] {
+  const list = [...(existing || [])];
+  const seen = new Set(list.map((l) => l.url));
+  for (const link of incoming) {
+    if (!seen.has(link.url)) {
+      seen.add(link.url);
+      list.push(link);
+    }
+  }
+  return list;
 }
 
 interface SessionSummary {
@@ -174,6 +213,8 @@ export default function AiAgentWidget() {
       const rawMessages: any[] = Array.isArray(json.data.messages) ? json.data.messages : [];
       const rebuilt: ChatTurn[] = [];
       let pendingTools: ToolTraceItem[] = [];
+      let pendingCharts: AiChartSpec[] = [];
+      let pendingLinks: DashboardLinkRef[] = [];
 
       for (let i = 0; i < rawMessages.length; i++) {
         const msg = rawMessages[i];
@@ -186,6 +227,8 @@ export default function AiAgentWidget() {
             content: stripPageContextPrefix(String(msg.content)),
           });
           pendingTools = [];
+          pendingCharts = [];
+          pendingLinks = [];
         } else if (msg.role === "assistant") {
           if (Array.isArray(msg.tool_calls) && msg.tool_calls.length > 0) {
             for (const tc of msg.tool_calls) {
@@ -211,18 +254,29 @@ export default function AiAgentWidget() {
               role: "assistant",
               content: msg.content,
               toolCalls: pendingTools.length > 0 ? [...pendingTools] : undefined,
+              charts: pendingCharts.length > 0 ? [...pendingCharts] : undefined,
+              dashboardLinks: pendingLinks.length > 0 ? [...pendingLinks] : undefined,
             });
             pendingTools = [];
+            pendingCharts = [];
+            pendingLinks = [];
           }
         } else if (msg.role === "tool" && msg.tool_call_id) {
           const found = pendingTools.find((t) => t.call_id === msg.tool_call_id);
+          let parsedOut: any = msg.content;
+          if (typeof msg.content === "string") {
+            try {
+              parsedOut = JSON.parse(msg.content);
+            } catch {}
+          }
+          const extracted = extractChartsFromToolOutput(parsedOut);
+          if (extracted.charts.length > 0) {
+            pendingCharts = mergeCharts(pendingCharts, extracted.charts);
+          }
+          if (extracted.dashboardLinks.length > 0) {
+            pendingLinks = mergeDashboardLinks(pendingLinks, extracted.dashboardLinks);
+          }
           if (found) {
-            let parsedOut: any = msg.content;
-            if (typeof msg.content === "string") {
-              try {
-                parsedOut = JSON.parse(msg.content);
-              } catch {}
-            }
             found.output = parsedOut;
             if (parsedOut && typeof parsedOut === "object" && parsedOut.error) {
               found.status = "error";
@@ -232,12 +286,14 @@ export default function AiAgentWidget() {
         }
       }
 
-      if (pendingTools.length > 0) {
+      if (pendingTools.length > 0 || pendingCharts.length > 0 || pendingLinks.length > 0) {
         rebuilt.push({
           id: "a-tail",
           role: "assistant",
           content: "",
-          toolCalls: pendingTools,
+          toolCalls: pendingTools.length > 0 ? pendingTools : undefined,
+          charts: pendingCharts.length > 0 ? pendingCharts : undefined,
+          dashboardLinks: pendingLinks.length > 0 ? pendingLinks : undefined,
         });
       }
 
@@ -402,7 +458,10 @@ export default function AiAgentWidget() {
                 ],
               }));
               break;
-            case "tool_call_completed":
+            case "tool_call_completed": {
+              const extracted = evt.success
+                ? extractChartsFromToolOutput(evt.output)
+                : { charts: [], dashboardLinks: [] };
               updateAssistant((turn) => ({
                 ...turn,
                 toolCalls: (turn.toolCalls || []).map((tc) =>
@@ -416,8 +475,17 @@ export default function AiAgentWidget() {
                       }
                     : tc
                 ),
+                charts:
+                  extracted.charts.length > 0
+                    ? mergeCharts(turn.charts, extracted.charts)
+                    : turn.charts,
+                dashboardLinks:
+                  extracted.dashboardLinks.length > 0
+                    ? mergeDashboardLinks(turn.dashboardLinks, extracted.dashboardLinks)
+                    : turn.dashboardLinks,
               }));
               break;
+            }
             case "completed":
               if (evt.session_id) setSessionId(evt.session_id);
               updateAssistant((turn) => ({
@@ -889,6 +957,32 @@ export default function AiAgentWidget() {
                       <div class="flex items-start gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-200">
                         <AlertCircle size={15} class="mt-0.5 shrink-0 text-rose-400" aria-hidden="true" />
                         <span class="break-words">{turn.error}</span>
+                      </div>
+                    </Show>
+
+                    <Show when={(turn.charts?.length || 0) > 0}>
+                      <div class="space-y-2">
+                        <For each={turn.charts || []}>
+                          {(spec) => <AiAgentChartCard spec={spec} />}
+                        </For>
+                      </div>
+                    </Show>
+
+                    <Show when={(turn.dashboardLinks?.length || 0) > 0}>
+                      <div class="flex flex-wrap gap-1.5">
+                        <For each={turn.dashboardLinks || []}>
+                          {(link) => (
+                            <a
+                              href={link.url}
+                              rel="external"
+                              class="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-xs font-medium text-emerald-200 hover:bg-emerald-500/25 transition-colors"
+                            >
+                              <LayoutDashboard size={12} aria-hidden="true" />
+                              <span>{link.label}</span>
+                              <ExternalLink size={11} aria-hidden="true" />
+                            </a>
+                          )}
+                        </For>
                       </div>
                     </Show>
 

@@ -1,5 +1,7 @@
 import { createMemo, createSignal, For, Show } from "solid-js";
 import { Check, Copy } from "lucide-solid";
+import { AiAgentChartCard } from "~/components/agent/AiAgentChartCard";
+import { parseAiChartSpec } from "~/lib/aiAgentChart";
 
 type Segment =
   | { kind: "code"; lang: string; content: string }
@@ -97,7 +99,10 @@ function CodeBlock(props: { lang: string; content: string }) {
  * XSS-safe message content renderer supporting fenced code blocks, inline code,
  * and preserved line breaks without raw HTML injection.
  */
-export function AiAgentMessageContent(props: { content: string }) {
+export function AiAgentMessageContent(props: {
+  content: string;
+  canSaveToDashboard?: boolean;
+}) {
   const segments = createMemo(() => parseSegments(props.content));
 
   return (
@@ -120,7 +125,34 @@ export function AiAgentMessageContent(props: { content: string }) {
               </div>
             }
           >
-            <CodeBlock lang={seg.kind === "code" ? seg.lang : ""} content={seg.content} />
+            {(() => {
+              const lang = seg.kind === "code" ? seg.lang.trim().toLowerCase() : "";
+              const chartSpec =
+                lang === "solidflow-chart" || lang === "echarts"
+                  ? parseAiChartSpec(
+                      seg.content,
+                      lang === "echarts" ? "echarts" : "solidflow"
+                    )
+                  : null;
+              return (
+                <Show
+                  when={chartSpec}
+                  fallback={
+                    <CodeBlock
+                      lang={seg.kind === "code" ? seg.lang : ""}
+                      content={seg.content}
+                    />
+                  }
+                >
+                  {(spec) => (
+                    <AiAgentChartCard
+                      spec={spec()}
+                      canSaveToDashboard={props.canSaveToDashboard}
+                    />
+                  )}
+                </Show>
+              );
+            })()}
           </Show>
         )}
       </For>
