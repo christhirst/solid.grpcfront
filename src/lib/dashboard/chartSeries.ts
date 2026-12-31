@@ -69,6 +69,7 @@ export function effectiveChartType(
   chartType?: string,
   chartSeries?: ChartSeriesConfig[],
 ): string {
+  if (chartType === "echarts") return "echarts";
   if (chartType === "multi") return "multi";
   if (Array.isArray(chartSeries) && chartSeries.length > 0) {
     let hasMultipleWorkflows = false;

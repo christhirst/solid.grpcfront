@@ -3102,7 +3102,20 @@ async function _runWorkflowBackground(
         if (step.dataPath && visData && typeof visData === "object") {
           visData = get(visData, step.dataPath);
         }
-        visData = normalizeVisualData(visData);
+        const isRawEChartsStep =
+          step.type === "chart" &&
+          (step as any).chartType === "echarts" &&
+          visData &&
+          typeof visData === "object" &&
+          !Array.isArray(visData) &&
+          ("series" in visData ||
+            "dataset" in visData ||
+            "matrix" in visData ||
+            "graphic" in visData ||
+            "baseOption" in visData);
+        if (!isRawEChartsStep) {
+          visData = normalizeVisualData(visData);
+        }
 
         context.steps[step.id] = { request: step.requestBodyTemplate, response: visData };
         
@@ -3118,6 +3131,7 @@ async function _runWorkflowBackground(
             xKey: step.xKey,
             yKey: step.yKey,
             chartType: (step as any).chartType || "bar",
+            echartsOption: (step as any).echartsOption,
             columns: (step as any).columns || [],
             infographicSyntax: (step as any).infographicSyntax,
             infographicTemplate: (step as any).infographicTemplate,

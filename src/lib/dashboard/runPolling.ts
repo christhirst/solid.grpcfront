@@ -77,18 +77,18 @@ export function pollRun(runId: string, callbacks: PollCallbacks, options: PollOp
   };
 }
 
-/** Extract the data payload and meta from the last successful table/chart log. */
-export function extractLastStep(logs: any[]): { data: any[]; meta: any } {
+/** Extract the data payload, meta, and raw response from the last successful table/chart log. */
+export function extractLastStep(logs: any[]): { data: any[]; meta: any; raw?: any } {
   if (!logs.length) return { data: [], meta: {} };
   const last = [...logs].reverse().find((l) => l.status === "success" && (l.stepType === "table" || l.stepType === "chart"));
   if (!last) {
     const fallback = [...logs].reverse().find((l) => l.status === "success");
     if (!fallback) return { data: [], meta: {} };
     const raw = fallback.response;
-    return { data: Array.isArray(raw) ? raw : raw ? [raw] : [], meta: fallback.meta || {} };
+    return { data: Array.isArray(raw) ? raw : raw ? [raw] : [], meta: fallback.meta || {}, raw };
   }
   const raw = last.response;
-  return { data: Array.isArray(raw) ? raw : raw ? [raw] : [], meta: last.meta || {} };
+  return { data: Array.isArray(raw) ? raw : raw ? [raw] : [], meta: last.meta || {}, raw };
 }
 
 /** Trigger a dashboard widget and return the runId. */

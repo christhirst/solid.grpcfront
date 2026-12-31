@@ -98,6 +98,9 @@ describe("aiAgentSse", () => {
     expect(basePrompt).toContain("BuildChart");
     expect(basePrompt).toContain("AddChartWidget");
     expect(basePrompt).toContain("CreateDashboard");
+    expect(basePrompt).toContain("matrix");
+    expect(basePrompt).toContain("watermark");
+    expect(basePrompt).toContain("spreadsheet");
     expect(basePrompt).toContain("namespace");
     expect(basePrompt).toContain("suggested_query");
     expect(basePrompt).toContain("/dashboards/<id>");

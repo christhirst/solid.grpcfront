@@ -8,6 +8,7 @@ import {
   ClipboardList,
   ExternalLink,
   FileText,
+  Grid3x3,
   Info,
   LayoutGrid,
   Link2,
@@ -74,6 +75,8 @@ import type { NewsRule } from "~/lib/newsRulesEvaluator";
 
 const DashChart = lazy(() => import("~/components/dashboard/widgets/DashChart"));
 const DashTimeline = lazy(() => import("~/components/dashboard/widgets/DashTimeline"));
+const EChartsOptionEditor = lazy(() => import("~/components/dashboard/EChartsOptionEditor"));
+const SpreadsheetWidget = lazy(() => import("~/components/dashboard/SpreadsheetWidget"));
 
 
 /** Return the type of the last meaningful step in a workflow */
@@ -412,7 +415,7 @@ export default function DashboardBuilder() {
     }
   };
 
-  const addWidget = (widgetType: "button" | "form" | "survey" | "chart" | "table" | "news" | "toggle" | "infographic" | "pipeline") => {
+  const addWidget = (widgetType: "button" | "form" | "survey" | "chart" | "table" | "news" | "toggle" | "infographic" | "pipeline" | "spreadsheet") => {
     setShowWidgetPicker(false);
     const labels: Record<string, string> = {
       button: "New Button",
@@ -424,6 +427,7 @@ export default function DashboardBuilder() {
       toggle: "Toggle Switch",
       infographic: "New Infographic",
       pipeline: "Workflow Pipeline",
+      spreadsheet: "Spreadsheet + ECharts",
     };
     setButtons([...buttons, {
       id: `btn_${Math.random().toString(36).substr(2, 9)}`,
@@ -458,6 +462,13 @@ export default function DashboardBuilder() {
             allowTrigger: true,
             showStepOutput: false,
             showLatency: true,
+          }
+        : undefined,
+      spreadsheetConfig: widgetType === "spreadsheet"
+        ? {
+            chartType: "bar",
+            viewMode: "split",
+            editable: true,
           }
         : undefined,
     }]);
@@ -543,6 +554,26 @@ export default function DashboardBuilder() {
       return (
         <ConditionalPreviewWrapper btn={btn} dashboardId={params.id}>
           <InfographicWidget syntax={btn.infographicSyntax} editable={btn.infographicEditable} title={btn.label} />
+        </ConditionalPreviewWrapper>
+      );
+    }
+    if (wtype === "spreadsheet") {
+      const wf = () => workflows()?.find((w: any) => w.id === btn.workflowId);
+      const btnIdx = () => buttons.findIndex((b: any) => b.id === btn.id);
+      return (
+        <ConditionalPreviewWrapper btn={btn} dashboardId={params.id}>
+          <Suspense fallback={<div class="h-full min-h-[240px] animate-pulse rounded-2xl bg-[#0a1014]" />}>
+            <SpreadsheetWidget
+              btn={btn}
+              workflow={wf()}
+              dashboardId={params.id}
+              isPreview={isNew()}
+              onUpdateConfig={(nextCfg) => {
+                const idx = btnIdx();
+                if (idx >= 0) updateButton(idx, "spreadsheetConfig", nextCfg);
+              }}
+            />
+          </Suspense>
         </ConditionalPreviewWrapper>
       );
     }
@@ -911,6 +942,7 @@ export default function DashboardBuilder() {
                       { type: "toggle", label: "Toggle Switch", desc: "Interactive ON/OFF workflow switch", color: "text-cyan-400" },
                       { type: "infographic", label: "Infographic", desc: "Rich SVG infographic from AntV", color: "text-rose-400" },
                       { type: "pipeline", label: "Pipeline", desc: "Connected workflow step bubbles", color: "text-teal-400" },
+                      { type: "spreadsheet", label: "Spreadsheet", desc: "Excel/CSV grid + live ECharts 6", color: "text-cyan-400" },
                     ] as const)}
                   >
                     {(opt) => (
@@ -928,6 +960,7 @@ export default function DashboardBuilder() {
                             <Match when={opt.type === "toggle"}><SlidersHorizontal size={16} class="shrink-0" aria-hidden="true" /></Match>
                             <Match when={opt.type === "infographic"}><Sparkles size={16} class="shrink-0" aria-hidden="true" /></Match>
                             <Match when={opt.type === "pipeline"}><Link2 size={16} class="shrink-0" aria-hidden="true" /></Match>
+                            <Match when={opt.type === "spreadsheet"}><Grid3x3 size={16} class="shrink-0" aria-hidden="true" /></Match>
                           </Switch>
                         </span>
                         <div>
@@ -982,9 +1015,9 @@ export default function DashboardBuilder() {
                 const accentCls = () =>
                   wt() === "chart" ? "border-l-pink-500" :
                   wt() === "table" ? "border-l-emerald-500" :
-                  wt() === "form"  ? "border-l-purple-500" : wt() === "survey" ? "border-l-indigo-500" : wt() === "infographic" ? "border-l-rose-500" : wt() === "pipeline" ? "border-l-teal-500" : "border-l-blue-500";
+                  wt() === "form"  ? "border-l-purple-500" : wt() === "survey" ? "border-l-indigo-500" : wt() === "infographic" ? "border-l-rose-500" : wt() === "pipeline" ? "border-l-teal-500" : wt() === "spreadsheet" ? "border-l-cyan-500" : "border-l-blue-500";
                 const typeLabel: Record<string, string> = {
-                  button: "Button", form: "Form", survey: "Survey", chart: "Chart", table: "Table", infographic: "Infographic", pipeline: "Pipeline"
+                  button: "Button", form: "Form", survey: "Survey", chart: "Chart", table: "Table", infographic: "Infographic", pipeline: "Pipeline", spreadsheet: "Spreadsheet"
                 };
                 const typeBadgeCls = () =>
                   wt() === "chart" ? "text-pink-400 bg-pink-500/10 border-pink-500/20" :
@@ -993,6 +1026,7 @@ export default function DashboardBuilder() {
                   wt() === "survey" ? "text-indigo-400 bg-indigo-500/10 border-indigo-500/20" :
                   wt() === "infographic" ? "text-rose-400 bg-rose-500/10 border-rose-500/20" :
                   wt() === "pipeline" ? "text-teal-400 bg-teal-500/10 border-teal-500/20" :
+                  wt() === "spreadsheet" ? "text-cyan-400 bg-cyan-500/10 border-cyan-500/20" :
                   "text-blue-400 bg-blue-500/10 border-blue-500/20";
 
                 const boundWf = createMemo(() => workflows()?.find((w: any) => w.id === btn.workflowId));
@@ -1050,6 +1084,7 @@ export default function DashboardBuilder() {
                           <Match when={wt() === "toggle"}><SlidersHorizontal size={10} class="shrink-0" aria-hidden="true" /></Match>
                           <Match when={wt() === "infographic"}><Sparkles size={10} class="shrink-0" aria-hidden="true" /></Match>
                           <Match when={wt() === "pipeline"}><Link2 size={10} class="shrink-0" aria-hidden="true" /></Match>
+                          <Match when={wt() === "spreadsheet"}><Grid3x3 size={10} class="shrink-0" aria-hidden="true" /></Match>
                         </Switch>
                         <span>{typeLabel[wt()] || (wt() === "news" ? "News Alert" : "Toggle Switch")}</span>
                       </span>
@@ -1385,8 +1420,23 @@ export default function DashboardBuilder() {
                               <option value="timeline">⟳ Timeline</option>
                               <option value="choropleth-us">US Choropleth Map</option>
                               <option value="choropleth-world">World Choropleth Map</option>
+                              <option value="echarts">Custom ECharts (ECharts 6 JSON)</option>
                             </select>
                           </div>
+                          <Show
+                            when={effChartType() !== "echarts"}
+                            fallback={
+                              <div class="col-span-3">
+                                <Suspense fallback={<div class="h-48 animate-pulse rounded-xl bg-zinc-900/60" />}>
+                                  <EChartsOptionEditor
+                                    value={btn.echartsOption}
+                                    onChange={(next) => updateButton(index(), "echartsOption", next)}
+                                    title={btn.label}
+                                  />
+                                </Suspense>
+                              </div>
+                            }
+                          >
                           <div class={showSeriesConfig() ? "col-span-2" : ""}>
                             <label class="mb-1 block text-sm text-[#8b8b9e]">
                               {btn.chartType?.startsWith("choropleth") ? "Region Field (State/Country)" : btn.chartType === "timeline" ? "Date/Year Field" : "X-Axis Field"}
@@ -1534,6 +1584,7 @@ export default function DashboardBuilder() {
                                 </Show>
                               </div>
                             </div>
+                          </Show>
                           </Show>
                         </div>
                       </Show>
@@ -2320,6 +2371,81 @@ export default function DashboardBuilder() {
                           </div>
                         </div>
                       </Show>
+                      {/* ── Spreadsheet + ECharts Widget config ── */}
+                      <Show when={wt() === "spreadsheet"}>
+                        <div class="col-span-2 pt-3 border-t border-[#2a2a3a]/50 grid grid-cols-1 sm:grid-cols-3 gap-3">
+                          <div>
+                            <label class="mb-1 block text-xs text-[#8b8b9e]">Default View</label>
+                            <select
+                              class="w-full rounded-lg border border-[#2a2a3a] bg-[#1e1e2e] p-2 text-xs text-white focus:border-cyan-500 focus:outline-none"
+                              value={btn.spreadsheetConfig?.viewMode || "split"}
+                              onChange={(e) =>
+                                updateButton(index(), "spreadsheetConfig", {
+                                  ...(btn.spreadsheetConfig || {}),
+                                  viewMode: e.currentTarget.value,
+                                })
+                              }
+                            >
+                              <option value="split">Split (Sheet + Chart)</option>
+                              <option value="sheet">Sheet Only</option>
+                              <option value="chart">Chart Only</option>
+                            </select>
+                          </div>
+                          <div>
+                            <label class="mb-1 block text-xs text-[#8b8b9e]">Chart Preset</label>
+                            <select
+                              class="w-full rounded-lg border border-[#2a2a3a] bg-[#1e1e2e] p-2 text-xs text-white focus:border-cyan-500 focus:outline-none"
+                              value={btn.spreadsheetConfig?.chartType || "bar"}
+                              onChange={(e) =>
+                                updateButton(index(), "spreadsheetConfig", {
+                                  ...(btn.spreadsheetConfig || {}),
+                                  chartType: e.currentTarget.value,
+                                })
+                              }
+                            >
+                              <option value="bar">Bar</option>
+                              <option value="line">Line</option>
+                              <option value="area">Area</option>
+                              <option value="pie">Pie</option>
+                              <option value="scatter">Scatter</option>
+                              <option value="radar">Radar</option>
+                              <option value="heatmap">Heatmap</option>
+                              <option value="matrix">Matrix (ECharts 6)</option>
+                              <option value="watermark">Watermark Composite</option>
+                            </select>
+                          </div>
+                          <div>
+                            <label class="mb-1 block text-xs text-[#8b8b9e]">Watermark Text</label>
+                            <input
+                              type="text"
+                              class="w-full rounded-lg border border-[#2a2a3a] bg-[#1e1e2e] p-2 text-xs text-white focus:border-cyan-500 focus:outline-none"
+                              placeholder="Optional (e.g. SolidFlow)"
+                              value={btn.spreadsheetConfig?.watermarkText || ""}
+                              onInput={(e) =>
+                                updateButton(index(), "spreadsheetConfig", {
+                                  ...(btn.spreadsheetConfig || {}),
+                                  watermarkText: e.currentTarget.value,
+                                })
+                              }
+                            />
+                          </div>
+                          <label class="sm:col-span-3 flex items-center gap-2 text-xs text-cyan-200 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={btn.spreadsheetConfig?.editable !== false}
+                              onChange={(e) =>
+                                updateButton(index(), "spreadsheetConfig", {
+                                  ...(btn.spreadsheetConfig || {}),
+                                  editable: e.currentTarget.checked,
+                                })
+                              }
+                              class="rounded bg-[#0a0a0f] border-[#2a2a3a] text-cyan-500"
+                            />
+                            <span>Allow inline cell editing &amp; Excel/CSV paste on the dashboard</span>
+                          </label>
+                        </div>
+                      </Show>
+
                       {/* ── Infographic Widget config ── */}
                       <Show when={wt() === "infographic"}>
                         <div class="col-span-2 pt-3 border-t border-[#2a2a3a]/50 space-y-3">
@@ -2639,6 +2765,7 @@ export default function DashboardBuilder() {
 function PreviewWidget(props: { btn: any; dashboardId?: string }) {
   const [status, setStatus] = createSignal<"idle" | "loading" | "ready" | "error">("idle");
   const [data, setData] = createSignal<any[]>([]);
+  const [rawData, setRawData] = createSignal<any>(undefined);
   const [dataBySource, setDataBySource] = createSignal<Record<string, any[]>>({});
   const [meta, setMeta] = createSignal<any>({});
   const [error, setError] = createSignal("");
@@ -2654,7 +2781,7 @@ function PreviewWidget(props: { btn: any; dashboardId?: string }) {
     cancelAllPolls();
   });
 
-  const runWorkflowPromise = (wfId: string): Promise<{ data: any[]; meta: any }> => {
+  const runWorkflowPromise = (wfId: string): Promise<{ data: any[]; meta: any; raw?: any }> => {
     const rawId = wfId.includes(":") ? wfId.split(":")[1].replace(/[⟨⟩]/g, "") : wfId.replace(/[⟨⟩]/g, "");
     const dashQuery =
       props.dashboardId && props.dashboardId !== "new"
@@ -2676,8 +2803,8 @@ function PreviewWidget(props: { btn: any; dashboardId?: string }) {
           json.runId,
           {
             onDone: (logs) => {
-              const { data: stepData, meta: stepMeta } = extractLastStep(logs);
-              resolve({ data: stepData, meta: stepMeta });
+              const { data: stepData, meta: stepMeta, raw: stepRaw } = extractLastStep(logs);
+              resolve({ data: stepData, meta: stepMeta, raw: stepRaw });
             },
             onError: (msg) => reject(new Error(msg)),
           },
@@ -2697,9 +2824,10 @@ function PreviewWidget(props: { btn: any; dashboardId?: string }) {
     setError("");
 
     try {
-      const { data: mainData, meta: mainMeta } = await runWorkflowPromise(props.btn.workflowId);
+      const { data: mainData, meta: mainMeta, raw: mainRaw } = await runWorkflowPromise(props.btn.workflowId);
       if (disposed) return;
       setData(mainData);
+      setRawData(mainRaw);
       setMeta(mainMeta);
 
       const sourcesMap: Record<string, any[]> = {
@@ -2781,9 +2909,26 @@ function PreviewWidget(props: { btn: any; dashboardId?: string }) {
       </div>
 
       <Show when={status() === "idle"}>
-        <div class="flex-1 flex items-center justify-center text-center py-4 text-[10px] text-[#5b5b6e] italic">
-          {props.btn.workflowId ? 'Click "Load Data" to fetch preview' : 'Please bind a workflow first'}
-        </div>
+        <Show
+          when={kind() === "chart" && resolvedChartType() === "echarts" && Boolean(props.btn.echartsOption)}
+          fallback={
+            <div class="flex-1 flex items-center justify-center text-center py-4 text-[10px] text-[#5b5b6e] italic">
+              {props.btn.workflowId ? 'Click "Load Data" to fetch preview' : 'Please bind a workflow first'}
+            </div>
+          }
+        >
+          <div class="flex-1 min-h-0 w-full flex flex-col">
+            <Suspense fallback={<div class="flex-1 min-h-[140px] animate-pulse rounded bg-[#101015]" />}>
+              <DashChart
+                data={[]}
+                chartType="echarts"
+                echartsOption={props.btn.echartsOption}
+                height="100%"
+                title={props.btn.label}
+              />
+            </Suspense>
+          </div>
+        </Show>
       </Show>
 
       <Show when={status() === "loading"}>
@@ -2820,6 +2965,8 @@ function PreviewWidget(props: { btn: any; dashboardId?: string }) {
                 yKey={props.btn.yKey || meta().yKey}
                 chartType={props.btn.chartType || meta().chartType || "bar"}
                 chartSeries={props.btn.chartSeries}
+                echartsOption={props.btn.echartsOption || meta().echartsOption}
+                rawResponse={rawData()}
                 height="100%"
                 emptySeriesHint="Add a Y field to at least one series to preview this chart."
                 title={props.btn.label}

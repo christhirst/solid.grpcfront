@@ -15,6 +15,7 @@ import { extractLastStep, pollRun } from "~/lib/dashboard/runPolling";
 import { applyWidgetConditions } from "~/lib/dashboard/widgetConditions";
 
 const DashChart = lazy(() => import("~/components/dashboard/widgets/DashChart"));
+const SpreadsheetWidget = lazy(() => import("~/components/dashboard/SpreadsheetWidget"));
 
 function ToggleWidgetComponent(props: { btn: any; dashboardId?: string; formState: any; updateForm: any; triggerButton: any }) {
   const [checked, setChecked] = createSignal(props.btn.defaultChecked || false);
@@ -85,6 +86,7 @@ function AutoWidget(props: {
 
   const [status, setStatus] = createSignal<"loading" | "ready" | "error">("loading");
   const [tableData, setTableData] = createSignal<any[]>([]);
+  const [rawStepResponse, setRawStepResponse] = createSignal<any>(undefined);
   const [dataBySource, setDataBySource] = createSignal<Record<string, any[]>>({});
   const [stepMeta, setStepMeta] = createSignal<any>({});
   const [errorMsg, setErrorMsg] = createSignal("");
@@ -146,8 +148,9 @@ function AutoWidget(props: {
         setErrorMsg(out.error || "Failed to load widget state");
         setStatus("error");
       } else if (out.status === "ready") {
-        const { data, meta } = extractLastStep(out.logs || []);
+        const { data, meta, raw } = extractLastStep(out.logs || []);
         setTableData(data);
+        setRawStepResponse(raw);
         setStepMeta(meta);
         setDataBySource((prev) => ({
           ...prev,
@@ -178,8 +181,9 @@ function AutoWidget(props: {
         {
           onDone: (logs) => {
             if (disposed) return;
-            const { data, meta } = extractLastStep(logs);
+            const { data, meta, raw } = extractLastStep(logs);
             setTableData(data);
+            setRawStepResponse(raw);
             setStepMeta(meta);
             setDataBySource((prev) => ({
               ...prev,
@@ -252,6 +256,8 @@ function AutoWidget(props: {
                 yKey={props.btn.yKey || stepMeta().yKey || lastS()?.yKey}
                 chartType={props.btn.chartType || stepMeta().chartType || (lastS() as any)?.chartType || "bar"}
                 chartSeries={props.btn.chartSeries}
+                echartsOption={props.btn.echartsOption || stepMeta().echartsOption || (lastS() as any)?.echartsOption}
+                rawResponse={rawStepResponse()}
                 height={(props.btn.chartType || stepMeta().chartType || (lastS() as any)?.chartType) === "timeline" ? undefined : "100%"}
                 title={props.btn.label}
               />
@@ -481,6 +487,18 @@ export default function PublicDashboardView(props: PublicDashboardViewProps) {
                     />
                   </ConditionalWidgetWrapper>
                 </Match>
+                <Match when={kind() === "spreadsheet"}>
+                  <ConditionalWidgetWrapper btn={btn} dashboardId={props.dashboardId}>
+                    <Suspense fallback={<div class="h-full min-h-[240px] animate-pulse rounded-2xl bg-[#0a1014]" />}>
+                      <SpreadsheetWidget
+                        btn={btn}
+                        workflow={wf()}
+                        dashboardId={props.dashboardId}
+                        readOnly={props.readOnly}
+                      />
+                    </Suspense>
+                  </ConditionalWidgetWrapper>
+                </Match>
                 <Match when={kind() === "toggle"}>
                   <ConditionalWidgetWrapper btn={btn} dashboardId={props.dashboardId}>
                     <InteractiveShell>
@@ -504,9 +522,35 @@ export default function PublicDashboardView(props: PublicDashboardViewProps) {
                   when={kind() === "infographic"}
                   fallback={
                     <div class={`w-full h-full flex flex-col min-h-0 rounded-2xl border shadow-xl ${kind() === "table" ? "p-4 sm:p-5 border-emerald-500/20 bg-[#0a120d]" : "p-3.5 sm:p-4 border-purple-500/20 bg-[#100a14]"}`}>
-                      <Show when={wf()} fallback={
-                        <div class="text-[#5b5b6e] text-sm italic">Loading workflow info...</div>
-                      }>
+                      <Show
+                        when={wf()}
+                        fallback={
+                          <Show
+                            when={kind() === "chart" && btn.chartType === "echarts" && Boolean(btn.echartsOption)}
+                            fallback={<div class="text-[#5b5b6e] text-sm italic">Loading workflow info...</div>}
+                          >
+                            <div class="w-full h-full flex flex-col min-h-0">
+                              <div class="shrink-0 flex items-center justify-between mb-2.5 pb-2 border-b border-purple-500/20">
+                                <h3 class="inline-flex items-center gap-1.5 text-sm font-bold text-purple-400">
+                                  <BarChart3 size={14} class="shrink-0" aria-hidden="true" />
+                                  <span>{btn.label}</span>
+                                </h3>
+                              </div>
+                              <div class="flex-1 min-h-0 w-full flex flex-col">
+                                <Suspense fallback={<div class="flex-1 min-h-[160px] animate-pulse rounded bg-[#101015]" />}>
+                                  <DashChart
+                                    data={[]}
+                                    chartType="echarts"
+                                    echartsOption={btn.echartsOption}
+                                    height="100%"
+                                    title={btn.label}
+                                  />
+                                </Suspense>
+                              </div>
+                            </div>
+                          </Show>
+                        }
+                      >
                         <AutoWidget
                           dashboardId={props.dashboardId}
                           btn={btn}

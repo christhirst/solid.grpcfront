@@ -12,6 +12,14 @@ import {
   isLightChartTheme,
   prepareUsGeoJson,
 } from "~/lib/dashboard/echartsOption";
+import {
+  bindDataToEChartsOption,
+  detectRequiredEChartsMaps,
+  isRawEChartsOptionObject,
+  parseRawEChartsOption,
+  prepareRawEChartsOption,
+  type EChartsOptionInput,
+} from "~/lib/dashboard/rawECharts";
 import type { ChartSeriesConfig } from "~/lib/dashboard/widgetTypes";
 import { getChartThemeColors, subscribeToThemeChanges } from "~/lib/theme";
 import { downloadSvgString, finalizeEChartsSvg, sanitizeSvgFilename } from "~/lib/svgExport";
@@ -35,7 +43,7 @@ function loadECharts(): Promise<EChartsModule> {
   return echartsModPromise;
 }
 
-function registerChoroplethMap(kind: "us" | "world"): Promise<string[]> {
+export async function registerChoroplethMap(kind: "us" | "world", alias?: string): Promise<string[]> {
   if (kind === "us") {
     if (!usMapPromise) {
       usMapPromise = Promise.all([
@@ -52,6 +60,9 @@ function registerChoroplethMap(kind: "us" | "world"): Promise<string[]> {
           if (!echarts.getMap(US_MAP_NAME)) {
             echarts.registerMap(US_MAP_NAME, preparedGeo, US_SPECIAL_AREAS);
           }
+          if (alias && alias !== US_MAP_NAME && !echarts.getMap(alias)) {
+            echarts.registerMap(alias, preparedGeo, US_SPECIAL_AREAS);
+          }
           return extractGeoFeatureNames(preparedGeo);
         })
         .catch((err) => {
@@ -59,7 +70,17 @@ function registerChoroplethMap(kind: "us" | "world"): Promise<string[]> {
           throw err;
         });
     }
-    return usMapPromise;
+    const regions = await usMapPromise;
+    if (alias && alias !== US_MAP_NAME) {
+      const echarts = await loadECharts();
+      if (!echarts.getMap(alias)) {
+        const base = echarts.getMap(US_MAP_NAME);
+        if (base?.geoJson) {
+          echarts.registerMap(alias, base.geoJson as any, US_SPECIAL_AREAS);
+        }
+      }
+    }
+    return regions;
   }
 
   if (!worldMapPromise) {
@@ -76,6 +97,9 @@ function registerChoroplethMap(kind: "us" | "world"): Promise<string[]> {
         if (!echarts.getMap(WORLD_MAP_NAME)) {
           echarts.registerMap(WORLD_MAP_NAME, geo);
         }
+        if (alias && alias !== WORLD_MAP_NAME && !echarts.getMap(alias)) {
+          echarts.registerMap(alias, geo);
+        }
         return extractGeoFeatureNames(geo);
       })
       .catch((err) => {
@@ -83,7 +107,17 @@ function registerChoroplethMap(kind: "us" | "world"): Promise<string[]> {
         throw err;
       });
   }
-  return worldMapPromise;
+  const regions = await worldMapPromise;
+  if (alias && alias !== WORLD_MAP_NAME) {
+    const echarts = await loadECharts();
+    if (!echarts.getMap(alias)) {
+      const base = echarts.getMap(WORLD_MAP_NAME);
+      if (base?.geoJson) {
+        echarts.registerMap(alias, base.geoJson as any);
+      }
+    }
+  }
+  return regions;
 }
 
 interface EChartsCanvasProps {
@@ -154,6 +188,8 @@ export interface DashChartProps {
   yKey?: string;
   chartType?: string;
   chartSeries?: ChartSeriesConfig[];
+  echartsOption?: EChartsOptionInput;
+  rawResponse?: any;
   height?: string;
   accentColor?: "purple" | "blue";
   emptySeriesHint?: string;
@@ -164,6 +200,7 @@ export function DashChart(props: DashChartProps) {
   let containerRef!: HTMLDivElement;
   const normalizedData = createMemo(() => normalizeDataArray(props.data));
   const effType = createMemo(() => effectiveChartType(props.chartType, props.chartSeries));
+  const isCustomECharts = createMemo(() => effType() === "echarts");
   const isChoropleth = createMemo(
     () => effType() === "choropleth-us" || effType() === "choropleth-world"
   );
@@ -178,10 +215,34 @@ export function DashChart(props: DashChartProps) {
       : null
   );
 
+  const parsedCustomOption = createMemo(() => {
+    if (!isCustomECharts()) return { option: null as Record<string, any> | null, error: undefined as string | undefined };
+    const hasExplicit =
+      props.echartsOption !== undefined &&
+      props.echartsOption !== null &&
+      !(typeof props.echartsOption === "string" && props.echartsOption.trim() === "");
+    if (!hasExplicit && isRawEChartsOptionObject(props.rawResponse)) {
+      return parseRawEChartsOption(props.rawResponse);
+    }
+    return parseRawEChartsOption(props.echartsOption);
+  });
+
+  const boundCustomOption = createMemo(() => {
+    const parsed = parsedCustomOption();
+    if (!parsed.option) return null;
+    return bindDataToEChartsOption(parsed.option, normalizedData(), props.rawResponse);
+  });
+
+  const requiredCustomMaps = createMemo(() => {
+    const bound = boundCustomOption();
+    return bound ? detectRequiredEChartsMaps(bound) : [];
+  });
+
   const [echartsMod, setEChartsMod] = createSignal<EChartsModule | null>(null);
   const [loadedMap, setLoadedMap] = createSignal<{ kind: "us" | "world"; regions: string[] } | null>(
     null
   );
+  const [customMapsReady, setCustomMapsReady] = createSignal(true);
   const [mapLoadError, setMapLoadError] = createSignal<string | null>(null);
   const [themeRevision, setThemeRevision] = createSignal(0);
 
@@ -210,6 +271,31 @@ export function DashChart(props: DashChartProps) {
 
   createEffect(() => {
     if (isServer) return;
+    if (isCustomECharts()) {
+      const maps = requiredCustomMaps();
+      if (maps.length === 0) {
+        setCustomMapsReady(true);
+        setMapLoadError(null);
+        return;
+      }
+      let active = true;
+      setCustomMapsReady(false);
+      setMapLoadError(null);
+      onCleanup(() => {
+        active = false;
+      });
+      Promise.all(maps.map((m) => registerChoroplethMap(m.kind, m.alias)))
+        .then(() => {
+          if (active) setCustomMapsReady(true);
+        })
+        .catch((err) => {
+          if (active) {
+            setMapLoadError(err instanceof Error ? err.message : "Failed to load map assets");
+          }
+        });
+      return;
+    }
+
     const type = effType();
     if (type !== "choropleth-us" && type !== "choropleth-world") {
       setMapLoadError(null);
@@ -248,12 +334,20 @@ export function DashChart(props: DashChartProps) {
   });
 
   const hasChartData = createMemo(() => {
+    if (isCustomECharts()) {
+      return Boolean(boundCustomOption());
+    }
     const m = multiData();
     return normalizedData().length > 0 || (isMixedChart() && Boolean(m && m.datasets.length > 0));
   });
 
-  const chartOption = createMemo<EChartsOption>(() =>
-    buildEChartsOption({
+  const chartOption = createMemo<EChartsOption>(() => {
+    if (isCustomECharts()) {
+      const bound = boundCustomOption();
+      if (!bound) return {};
+      return prepareRawEChartsOption(bound, chartTheme());
+    }
+    return buildEChartsOption({
       data: normalizedData(),
       dataBySource: props.dataBySource,
       xKey: props.xKey,
@@ -264,8 +358,8 @@ export function DashChart(props: DashChartProps) {
       theme: chartTheme(),
       regionNames: mapRegionNames() ?? undefined,
       multiData: multiData(),
-    })
-  );
+    });
+  });
 
   const isFullHeight = createMemo(() => (props.height || "").trim() === "100%");
 
@@ -291,6 +385,7 @@ export function DashChart(props: DashChartProps) {
       Boolean(echartsMod()) &&
       hasChartData() &&
       (!isChoropleth() || Boolean(mapRegionNames())) &&
+      (!isCustomECharts() || customMapsReady()) &&
       (!isMixedChart() || Boolean(multiData()?.datasets.length))
   );
 
@@ -307,20 +402,28 @@ export function DashChart(props: DashChartProps) {
       theme.exportBackground ||
       (isLightChartTheme(theme) ? theme.cutout || "#f8fafc" : theme.canvas || "#101015");
 
-    const exportOption = buildEChartsOption({
-      data: normalizedData(),
-      dataBySource: props.dataBySource,
-      xKey: props.xKey,
-      yKey: props.yKey,
-      chartType: props.chartType,
-      chartSeries: props.chartSeries,
-      accentColor: props.accentColor,
-      theme,
-      regionNames: mapRegionNames() ?? undefined,
-      backgroundColor: "transparent",
-      animation: false,
-      multiData: multiData(),
-    });
+    const exportOption: EChartsOption = isCustomECharts()
+      ? prepareRawEChartsOption(boundCustomOption() || {}, theme, {
+          animation: false,
+          backgroundColor: "transparent",
+          forSvgExport: true,
+          svgWidth: width,
+          svgHeight: height,
+        })
+      : buildEChartsOption({
+          data: normalizedData(),
+          dataBySource: props.dataBySource,
+          xKey: props.xKey,
+          yKey: props.yKey,
+          chartType: props.chartType,
+          chartSeries: props.chartSeries,
+          accentColor: props.accentColor,
+          theme,
+          regionNames: mapRegionNames() ?? undefined,
+          backgroundColor: "transparent",
+          animation: false,
+          multiData: multiData(),
+        });
 
     const offscreen = echarts.init(null, null, {
       renderer: "svg",
@@ -363,10 +466,16 @@ export function DashChart(props: DashChartProps) {
         fallback={
           <Show
             when={hasChartData()}
-            fallback={<p class="text-xs text-[#5a5a6e]">No valid array data for chart</p>}
+            fallback={
+              <p class="text-xs text-[#5a5a6e]">
+                {isCustomECharts() && parsedCustomOption().error
+                  ? parsedCustomOption().error
+                  : "No valid array data for chart"}
+              </p>
+            }
           >
             <Show
-              when={!isChoropleth() || Boolean(mapRegionNames())}
+              when={(!isChoropleth() || Boolean(mapRegionNames())) && (!isCustomECharts() || customMapsReady())}
               fallback={
                 <Show
                   when={mapLoadError()}

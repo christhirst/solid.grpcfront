@@ -4,6 +4,7 @@ import { v4 as uuidv4 } from "uuid";
 import { getEffectiveAccessContext } from "~/lib/auth";
 import { getDb } from "~/lib/db";
 import { canAccessObject } from "~/lib/groupAuth";
+import { parseRawEChartsOption } from "~/lib/dashboard/rawECharts";
 import { readJsonBody } from "~/lib/requestUtils";
 
 function cleanRecordKey(raw: string, table: string): string {
@@ -59,7 +60,14 @@ export async function POST(event: APIEvent) {
       );
     }
 
-    const chartType = String(body.chartType || "bar").trim().toLowerCase() || "bar";
+    const isECharts =
+      body.kind === "echarts" ||
+      String(body.chartType || "").trim().toLowerCase() === "echarts" ||
+      body.echartsOption !== undefined ||
+      body.echarts_option !== undefined;
+    const chartType = isECharts
+      ? "echarts"
+      : String(body.chartType || "bar").trim().toLowerCase() || "bar";
     const xKey = typeof body.xKey === "string" ? body.xKey.trim() : "";
     const yKey = typeof body.yKey === "string" ? body.yKey.trim() : "";
     const chartSeries = Array.isArray(body.chartSeries) ? body.chartSeries : undefined;
@@ -77,8 +85,20 @@ export async function POST(event: APIEvent) {
           ? body.source.connection_id.trim()
           : "";
 
+    let validatedEChartsOption: Record<string, any> | undefined;
+    if (isECharts) {
+      const parsed = parseRawEChartsOption(body.echartsOption ?? body.echarts_option);
+      if (!parsed.option) {
+        return Response.json(
+          { success: false, error: parsed.error || "Invalid ECharts 6 option JSON." },
+          { status: 400 }
+        );
+      }
+      validatedEChartsOption = parsed.option;
+    }
+
     const useLiveQuery = Boolean(sourceQuery && ctx.capabilities.canManageDatabase);
-    if (!useLiveQuery && data.length === 0) {
+    if (!isECharts && !useLiveQuery && data.length === 0) {
       return Response.json(
         {
           success: false,
@@ -151,6 +171,7 @@ export async function POST(event: APIEvent) {
             xKey,
             yKey,
             chartType,
+            ...(validatedEChartsOption ? { echartsOption: validatedEChartsOption } : {}),
           },
         ]
       : [
@@ -160,11 +181,12 @@ export async function POST(event: APIEvent) {
             type: "chart",
             category: "target",
             sourceStepIds: [],
-            requestBodyTemplate: JSON.stringify(data),
+            requestBodyTemplate: isECharts ? "" : JSON.stringify(data),
             dataPath: "",
             xKey,
             yKey,
             chartType,
+            ...(validatedEChartsOption ? { echartsOption: validatedEChartsOption } : {}),
           },
         ];
 
@@ -235,6 +257,9 @@ export async function POST(event: APIEvent) {
     };
     if (chartSeries) {
       newWidget.chartSeries = chartSeries;
+    }
+    if (validatedEChartsOption) {
+      newWidget.echartsOption = validatedEChartsOption;
     }
 
     const nextButtons = [...existingButtons, newWidget];

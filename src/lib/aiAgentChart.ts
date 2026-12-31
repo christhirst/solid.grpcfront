@@ -2,6 +2,11 @@ import type { EChartsOption } from "echarts";
 import type { ChartSeriesConfig } from "~/lib/dashboard/widgetTypes";
 import type { ChartThemeColors } from "~/lib/theme";
 import { isSafeHref } from "~/lib/aiAgentLinks";
+import {
+  isRawEChartsOptionObject,
+  prepareRawEChartsOption,
+  sanitizeJsonValue,
+} from "~/lib/dashboard/rawECharts";
 
 export { isSafeHref };
 export const sanitizeAgentHref = isSafeHref;
@@ -13,6 +18,13 @@ export const sanitizeAgentHref = isSafeHref;
  * Must NOT import server-only modules or runtime `echarts`.
  */
 
+export interface ChartSourceMeta {
+  namespace?: string;
+  database?: string;
+  query?: string;
+  connectionId?: string;
+}
+
 export interface SolidFlowChartSpec {
   kind: "solidflow";
   title?: string;
@@ -22,12 +34,7 @@ export interface SolidFlowChartSpec {
   yKey?: string;
   chartSeries?: ChartSeriesConfig[];
   data: any[];
-  source?: {
-    namespace?: string;
-    database?: string;
-    query?: string;
-    connectionId?: string;
-  };
+  source?: ChartSourceMeta;
   dashboardUrl?: string;
   dashboardName?: string;
 }
@@ -37,6 +44,7 @@ export interface RawEChartsSpec {
   title?: string;
   subtitle?: string;
   option: Record<string, any>;
+  source?: ChartSourceMeta;
   dashboardUrl?: string;
   dashboardName?: string;
 }
@@ -54,22 +62,6 @@ export interface ExtractedToolCharts {
   dashboardLinks: DashboardLinkRef[];
 }
 
-const FORBIDDEN_OPTION_KEYS = new Set(["__proto__", "constructor", "prototype"]);
-
-const SOLIDFLOW_DEFAULT_COLORS = [
-  "#a855f7",
-  "#6366f1",
-  "#ec4899",
-  "#14b8a6",
-  "#f59e0b",
-  "#3b82f6",
-  "#84cc16",
-  "#f43f5e",
-];
-
-const CHART_FONT_FAMILY =
-  "Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
-
 function tryParseJson(raw: unknown): any {
   if (typeof raw !== "string") return raw;
   const trimmed = raw.trim();
@@ -83,49 +75,29 @@ function tryParseJson(raw: unknown): any {
   }
 }
 
-function isUnsafeStringValue(val: string): boolean {
-  const low = val.trim().toLowerCase();
-  return (
-    low.startsWith("function(") ||
-    low.startsWith("function (") ||
-    low.includes("javascript:") ||
-    low.includes("data:text/html") ||
-    low.includes("=> {")
-  );
-}
-
-function sanitizeJsonValue(val: any): any {
-  if (val === null || val === undefined) return val;
-  const t = typeof val;
-  if (t === "boolean" || t === "number") {
-    return Number.isFinite(val) || t === "boolean" ? val : undefined;
-  }
-  if (t === "string") {
-    return isUnsafeStringValue(val) ? undefined : val;
-  }
-  if (t === "function" || t === "symbol" || t === "bigint") {
-    return undefined;
-  }
-  if (Array.isArray(val)) {
-    const out: any[] = [];
-    for (const item of val) {
-      const cleaned = sanitizeJsonValue(item);
-      if (cleaned !== undefined) out.push(cleaned);
-    }
-    return out;
-  }
-  if (t === "object") {
-    const out: Record<string, any> = {};
-    for (const [k, v] of Object.entries(val)) {
-      if (FORBIDDEN_OPTION_KEYS.has(k)) continue;
-      const cleaned = sanitizeJsonValue(v);
-      if (cleaned !== undefined) {
-        out[k] = cleaned;
-      }
-    }
-    return out;
-  }
-  return undefined;
+function parseSourceMeta(raw: any): ChartSourceMeta | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const meta: ChartSourceMeta = {
+    namespace:
+      typeof raw.namespace === "string" && raw.namespace.trim()
+        ? raw.namespace.trim()
+        : undefined,
+    database:
+      typeof raw.database === "string" && raw.database.trim()
+        ? raw.database.trim()
+        : undefined,
+    query:
+      typeof raw.query === "string" && raw.query.trim()
+        ? raw.query.trim()
+        : undefined,
+    connectionId:
+      typeof raw.connectionId === "string" && raw.connectionId.trim()
+        ? raw.connectionId.trim()
+        : typeof raw.connection_id === "string" && raw.connection_id.trim()
+          ? raw.connection_id.trim()
+          : undefined,
+  };
+  return meta.namespace || meta.database || meta.query || meta.connectionId ? meta : undefined;
 }
 
 function normalizeChartTypeClient(raw: unknown): string {
@@ -152,22 +124,17 @@ export function parseAiChartSpec(
   const declaredKind =
     typeof obj.kind === "string" ? obj.kind.trim().toLowerCase() : hintKind;
 
-  // Explicit envelope or raw ECharts option
+  // Explicit envelope or raw ECharts 6 option (supports series, dataset, matrix, graphic, baseOption)
   if (
     declaredKind === "echarts" ||
-    (!declaredKind && (Array.isArray(obj.series) || obj.dataset !== undefined || obj.option))
+    (!declaredKind && (isRawEChartsOptionObject(obj) || obj.option))
   ) {
     const candidateOpt =
       obj.option && typeof obj.option === "object" && !Array.isArray(obj.option)
         ? obj.option
         : obj;
 
-    if (
-      !candidateOpt ||
-      typeof candidateOpt !== "object" ||
-      Array.isArray(candidateOpt) ||
-      (!("series" in candidateOpt) && !("dataset" in candidateOpt))
-    ) {
+    if (!isRawEChartsOptionObject(candidateOpt)) {
       return null;
     }
 
@@ -181,10 +148,13 @@ export function parseAiChartSpec(
           ? obj.title.trim() || undefined
           : typeof candidateOpt.title?.text === "string"
             ? candidateOpt.title.text.trim() || undefined
-            : undefined,
+            : Array.isArray(candidateOpt.title) && typeof candidateOpt.title[0]?.text === "string"
+              ? candidateOpt.title[0].text.trim() || undefined
+              : undefined,
       subtitle:
         typeof obj.subtitle === "string" ? obj.subtitle.trim() || undefined : undefined,
       option: sanitized,
+      source: parseSourceMeta(obj.source),
       dashboardUrl:
         sanitizeAgentHref(obj.dashboardUrl ?? obj.dashboard_url) ?? undefined,
       dashboardName:
@@ -203,29 +173,7 @@ export function parseAiChartSpec(
     return null;
   }
 
-  const sourceObj =
-    obj.source && typeof obj.source === "object" && !Array.isArray(obj.source)
-      ? {
-          namespace:
-            typeof obj.source.namespace === "string" && obj.source.namespace.trim()
-              ? obj.source.namespace.trim()
-              : undefined,
-          database:
-            typeof obj.source.database === "string" && obj.source.database.trim()
-              ? obj.source.database.trim()
-              : undefined,
-          query:
-            typeof obj.source.query === "string" && obj.source.query.trim()
-              ? obj.source.query.trim()
-              : undefined,
-          connectionId:
-            typeof obj.source.connectionId === "string" && obj.source.connectionId.trim()
-              ? obj.source.connectionId.trim()
-              : typeof obj.source.connection_id === "string" && obj.source.connection_id.trim()
-                ? obj.source.connection_id.trim()
-                : undefined,
-        }
-      : undefined;
+  const sourceObj = parseSourceMeta(obj.source);
 
   return {
     kind: "solidflow",
@@ -395,36 +343,6 @@ export function extractChartsFromToolOutput(output: unknown): ExtractedToolChart
   return { charts, dashboardLinks };
 }
 
-function mergeAxisTheme(axis: any, theme: ChartThemeColors): any {
-  if (!axis) return axis;
-  if (Array.isArray(axis)) {
-    return axis.map((item) => mergeAxisTheme(item, theme));
-  }
-  if (typeof axis !== "object") return axis;
-
-  return {
-    ...axis,
-    axisLabel: {
-      color: theme.axis,
-      ...(axis.axisLabel || {}),
-    },
-    axisLine: {
-      ...(axis.axisLine || {}),
-      lineStyle: {
-        color: theme.grid,
-        ...(axis.axisLine?.lineStyle || {}),
-      },
-    },
-    splitLine: {
-      ...(axis.splitLine || {}),
-      lineStyle: {
-        color: theme.grid,
-        ...(axis.splitLine?.lineStyle || {}),
-      },
-    },
-  };
-}
-
 /**
  * Sanitizes an untrusted raw ECharts JSON option and applies SolidFlow's
  * live dark/light theme defaults without overwriting explicit user styling.
@@ -432,86 +350,15 @@ function mergeAxisTheme(axis: any, theme: ChartThemeColors): any {
 export function sanitizeRawEChartsOption(
   rawOption: Record<string, any>,
   theme: ChartThemeColors,
-  opts?: { animation?: boolean; backgroundColor?: string }
+  opts?: {
+    animation?: boolean;
+    backgroundColor?: string;
+    forSvgExport?: boolean;
+    svgWidth?: number;
+    svgHeight?: number;
+  }
 ): EChartsOption {
-  const clean = (sanitizeJsonValue(rawOption) || {}) as Record<string, any>;
-
-  const result: Record<string, any> = {
-    color: SOLIDFLOW_DEFAULT_COLORS,
-    ...clean,
-    backgroundColor: opts?.backgroundColor ?? clean.backgroundColor ?? "transparent",
-    textStyle: {
-      color: theme.text,
-      fontFamily: CHART_FONT_FAMILY,
-      ...(clean.textStyle || {}),
-    },
-  };
-
-  if (opts?.animation !== undefined) {
-    result.animation = opts.animation;
-  }
-
-  if (clean.tooltip !== false) {
-    result.tooltip = {
-      backgroundColor: theme.tooltip,
-      borderColor: theme.tooltipBorder,
-      borderWidth: 1,
-      textStyle: {
-        color: theme.tooltipText,
-        fontFamily: CHART_FONT_FAMILY,
-        ...(clean.tooltip?.textStyle || {}),
-      },
-      ...(clean.tooltip && typeof clean.tooltip === "object" ? clean.tooltip : {}),
-    };
-  }
-
-  if (clean.legend && typeof clean.legend === "object" && !Array.isArray(clean.legend)) {
-    result.legend = {
-      ...clean.legend,
-      textStyle: {
-        color: theme.text,
-        ...(clean.legend.textStyle || {}),
-      },
-    };
-  }
-
-  if (clean.title && typeof clean.title === "object" && !Array.isArray(clean.title)) {
-    result.title = {
-      ...clean.title,
-      textStyle: {
-        color: theme.text,
-        fontSize: 13,
-        fontWeight: 600,
-        ...(clean.title.textStyle || {}),
-      },
-      subtextStyle: {
-        color: theme.axis,
-        ...(clean.title.subtextStyle || {}),
-      },
-    };
-  }
-
-  if (clean.xAxis) result.xAxis = mergeAxisTheme(clean.xAxis, theme);
-  if (clean.yAxis) result.yAxis = mergeAxisTheme(clean.yAxis, theme);
-
-  if (clean.radar && typeof clean.radar === "object" && !Array.isArray(clean.radar)) {
-    result.radar = {
-      ...clean.radar,
-      axisName: {
-        color: theme.axis,
-        ...(clean.radar.axisName || {}),
-      },
-      splitLine: {
-        ...(clean.radar.splitLine || {}),
-        lineStyle: {
-          color: theme.grid,
-          ...(clean.radar.splitLine?.lineStyle || {}),
-        },
-      },
-    };
-  }
-
-  return result as EChartsOption;
+  return prepareRawEChartsOption(rawOption, theme, opts);
 }
 
 /**

@@ -31,6 +31,8 @@ import {
   type SolidFlowChartSpec,
 } from "~/lib/aiAgentChart";
 import { isLightChartTheme } from "~/lib/dashboard/echartsOption";
+import { detectRequiredEChartsMaps } from "~/lib/dashboard/rawECharts";
+import { registerChoroplethMap } from "~/components/dashboard/widgets/DashChart";
 import { getChartThemeColors, subscribeToThemeChanges } from "~/lib/theme";
 import {
   downloadSvgString,
@@ -62,7 +64,10 @@ function RawEChartsCanvas(props: {
   let hostEl: HTMLDivElement | undefined;
   const [echartsMod, setEChartsMod] = createSignal<EChartsModule | null>(null);
   const [instance, setInstance] = createSignal<ECharts | null>(null);
+  const [mapsReady, setMapsReady] = createSignal(true);
   const [themeRev, setThemeRev] = createSignal(0);
+
+  const requiredMaps = createMemo(() => detectRequiredEChartsMaps(props.option));
 
   const chartTheme = createMemo(() => {
     themeRev();
@@ -72,6 +77,27 @@ function RawEChartsCanvas(props: {
   const safeOption = createMemo<EChartsOption>(() =>
     sanitizeRawEChartsOption(props.option, chartTheme())
   );
+
+  createEffect(() => {
+    if (isServer) return;
+    const maps = requiredMaps();
+    if (maps.length === 0) {
+      setMapsReady(true);
+      return;
+    }
+    let active = true;
+    setMapsReady(false);
+    onCleanup(() => {
+      active = false;
+    });
+    Promise.all(maps.map((m) => registerChoroplethMap(m.kind, m.alias)))
+      .then(() => {
+        if (active) setMapsReady(true);
+      })
+      .catch(() => {
+        if (active) setMapsReady(true);
+      });
+  });
 
   onMount(() => {
     if (isServer) return;
@@ -118,6 +144,9 @@ function RawEChartsCanvas(props: {
               sanitizeRawEChartsOption(props.option, theme, {
                 animation: false,
                 backgroundColor: "transparent",
+                forSvgExport: true,
+                svgWidth: width,
+                svgHeight: height,
               })
             );
             const rawSvg = offscreen.renderToSVGString({ useViewBox: true });
@@ -156,7 +185,7 @@ function RawEChartsCanvas(props: {
   createEffect(() => {
     const chart = instance();
     const opt = safeOption();
-    if (!chart || chart.isDisposed()) return;
+    if (!chart || chart.isDisposed() || !mapsReady()) return;
     chart.setOption(opt, { notMerge: true });
   });
 
@@ -227,8 +256,6 @@ export function AiAgentChartCard(props: {
   };
 
   const handleSaveToDashboard = async () => {
-    if (props.spec.kind !== "solidflow") return;
-    const spec = props.spec as SolidFlowChartSpec;
     if (!selectedDashId() && !newDashName().trim()) {
       setSaveError("Choose a dashboard or enter a new name.");
       return;
@@ -237,21 +264,37 @@ export function AiAgentChartCard(props: {
     setSaving(true);
     setSaveError(null);
     try {
+      const payload =
+        props.spec.kind === "echarts"
+          ? {
+              kind: "echarts",
+              dashboardId: selectedDashId() || undefined,
+              dashboardName: !selectedDashId() ? newDashName().trim() : undefined,
+              label: props.spec.title || "AI ECharts 6 Chart",
+              chartType: "echarts",
+              echartsOption: (props.spec as RawEChartsSpec).option,
+              source: (props.spec as RawEChartsSpec).source,
+            }
+          : (() => {
+              const spec = props.spec as SolidFlowChartSpec;
+              return {
+                kind: "solidflow",
+                dashboardId: selectedDashId() || undefined,
+                dashboardName: !selectedDashId() ? newDashName().trim() : undefined,
+                label: spec.title || "AI Chart",
+                chartType: spec.chartType,
+                xKey: spec.xKey,
+                yKey: spec.yKey,
+                chartSeries: spec.chartSeries,
+                data: spec.data,
+                source: spec.source,
+              };
+            })();
       const res = await fetch("/api/agent/charts/save", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
-        body: JSON.stringify({
-          dashboardId: selectedDashId() || undefined,
-          dashboardName: !selectedDashId() ? newDashName().trim() : undefined,
-          label: spec.title || "AI Chart",
-          chartType: spec.chartType,
-          xKey: spec.xKey,
-          yKey: spec.yKey,
-          chartSeries: spec.chartSeries,
-          data: spec.data,
-          source: spec.source,
-        }),
+        body: JSON.stringify(payload),
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok || !json.success) {
@@ -351,11 +394,7 @@ export function AiAgentChartCard(props: {
           <Show
             when={effectiveDashboardUrl()}
             fallback={
-              <Show
-                when={
-                  props.spec.kind === "solidflow" && props.canSaveToDashboard !== false
-                }
-              >
+              <Show when={props.canSaveToDashboard !== false}>
                 <button
                   type="button"
                   onClick={() => void openSavePopover()}

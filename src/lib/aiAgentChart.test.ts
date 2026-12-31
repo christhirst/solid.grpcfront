@@ -68,6 +68,25 @@ describe("aiAgentChart", () => {
       expect(Array.isArray(raw.option.series)).toBe(true);
     }
 
+    const matrix = parseAiChartSpec(
+      {
+        kind: "echarts",
+        title: "MBTI Matrix",
+        source: { namespace: "countries", database: "DE", query: "SELECT * FROM mbti;" },
+        option: {
+          watermark: { text: "SolidFlow" },
+          matrix: { x: { data: ["INTJ"] }, y: { data: ["ENFP"] } },
+        },
+      },
+      "echarts"
+    );
+    expect(matrix?.kind).toBe("echarts");
+    if (matrix?.kind === "echarts") {
+      expect(matrix.source?.namespace).toBe("countries");
+      expect(matrix.source?.database).toBe("DE");
+      expect(matrix.option.matrix.x.data).toEqual(["INTJ"]);
+    }
+
     expect(parseAiChartSpec("not json")).toBeNull();
     expect(parseAiChartSpec({ foo: "bar" })).toBeNull();
     expect(parseAiChartSpec({ title: "No series" }, "echarts")).toBeNull();

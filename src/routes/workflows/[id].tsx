@@ -113,6 +113,7 @@ import { DashTable } from "~/components/dashboard/widgets/DashTable";
 
 const DashChart = lazy(() => import("~/components/dashboard/widgets/DashChart"));
 const DashTimeline = lazy(() => import("~/components/dashboard/widgets/DashTimeline"));
+const EChartsOptionEditor = lazy(() => import("~/components/dashboard/EChartsOptionEditor"));
 const InfographicWidget = lazy(() => import("~/components/dashboard/InfographicWidget"));
 
 // Safe dot-path getter to avoid CJS interop issues in Vite prod builds
@@ -3060,7 +3061,7 @@ export default function WorkflowBuilder() {
                           value={step.type === "chart" ? (step.chartType || "bar") : (step.type || "grpc")}
                           onChange={(e) => {
                             const val = e.currentTarget.value;
-                            if (["bar", "line", "doughnut", "pie", "scatter", "timeline", "choropleth-us", "choropleth-world"].includes(val)) {
+                            if (["bar", "line", "doughnut", "pie", "scatter", "timeline", "choropleth-us", "choropleth-world", "echarts"].includes(val)) {
                               updateStep(index(), "type", "chart");
                               updateStep(index(), "chartType", val);
                             } else {
@@ -3095,6 +3096,7 @@ export default function WorkflowBuilder() {
                             <option value="timeline">Timeline</option>
                             <option value="choropleth-us">US Choropleth Map</option>
                             <option value="choropleth-world">World Choropleth Map</option>
+                            <option value="echarts">Custom ECharts (ECharts 6)</option>
                           </optgroup>
                           <option value="bar">Bar Chart</option>
                           <option value="line">Line Chart</option>
@@ -5418,48 +5420,61 @@ export default function WorkflowBuilder() {
                       </Section>
 
                       <Show when={step.type === "chart"}>
-                        <Section
-                          title="Display overrides"
-                          collapsible
-                          defaultOpen={Boolean(step.xKey || step.yKey)}
-                          summary={step.xKey || step.yKey ? `X: ${step.xKey || "auto"} · Y: ${step.yKey || "auto"}` : "Auto-detect"}
+                        <Show
+                          when={(step as any).chartType === "echarts"}
+                          fallback={
+                            <Section
+                              title="Display overrides"
+                              collapsible
+                              defaultOpen={Boolean(step.xKey || step.yKey)}
+                              summary={step.xKey || step.yKey ? `X: ${step.xKey || "auto"} · Y: ${step.yKey || "auto"}` : "Auto-detect"}
+                            >
+                              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                <div>
+                                  <label class={`${wf.label} mb-1 block`}>
+                                    {step.chartType?.startsWith("choropleth") ? "Geographic region field" : "X-axis property"}
+                                  </label>
+                                  <input
+                                    type="text"
+                                    class={`${wf.input} font-mono`}
+                                    placeholder={step.chartType?.startsWith("choropleth") ? "e.g. state" : "Auto-detect"}
+                                    value={step.xKey || ""}
+                                    onInput={(e) => updateStep(index(), "xKey", e.currentTarget.value)}
+                                  />
+                                </div>
+                                <div>
+                                  <label class={`${wf.label} mb-1 block`}>
+                                    {step.chartType?.startsWith("choropleth") ? "Value field" : "Y-axis property"}
+                                  </label>
+                                  <input
+                                    type="text"
+                                    class={`${wf.input} font-mono`}
+                                    placeholder="Auto-detect"
+                                    value={step.yKey || ""}
+                                    onInput={(e) => updateStep(index(), "yKey", e.currentTarget.value)}
+                                  />
+                                </div>
+                              </div>
+                              <Show when={step.xKey || step.yKey}>
+                                <div class={wf.callout}>
+                                  {step.chartType?.startsWith("choropleth") ? (
+                                    <span>Will render: Region = <code class="font-mono text-white">{step.xKey}</code> · Value = <code class="font-mono text-white">{step.yKey}</code></span>
+                                  ) : (
+                                    <span>Will render: X = <code class="font-mono text-white">{step.xKey || "index"}</code> · Y = <code class="font-mono text-white">{step.yKey || "value"}</code></span>
+                                  )}
+                                </div>
+                              </Show>
+                            </Section>
+                          }
                         >
-                          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                            <div>
-                              <label class={`${wf.label} mb-1 block`}>
-                                {step.chartType?.startsWith("choropleth") ? "Geographic region field" : "X-axis property"}
-                              </label>
-                              <input
-                                type="text"
-                                class={`${wf.input} font-mono`}
-                                placeholder={step.chartType?.startsWith("choropleth") ? "e.g. state" : "Auto-detect"}
-                                value={step.xKey || ""}
-                                onInput={(e) => updateStep(index(), "xKey", e.currentTarget.value)}
-                              />
-                            </div>
-                            <div>
-                              <label class={`${wf.label} mb-1 block`}>
-                                {step.chartType?.startsWith("choropleth") ? "Value field" : "Y-axis property"}
-                              </label>
-                              <input
-                                type="text"
-                                class={`${wf.input} font-mono`}
-                                placeholder="Auto-detect"
-                                value={step.yKey || ""}
-                                onInput={(e) => updateStep(index(), "yKey", e.currentTarget.value)}
-                              />
-                            </div>
-                          </div>
-                          <Show when={step.xKey || step.yKey}>
-                            <div class={wf.callout}>
-                              {step.chartType?.startsWith("choropleth") ? (
-                                <span>Will render: Region = <code class="font-mono text-white">{step.xKey}</code> · Value = <code class="font-mono text-white">{step.yKey}</code></span>
-                              ) : (
-                                <span>Will render: X = <code class="font-mono text-white">{step.xKey || "index"}</code> · Y = <code class="font-mono text-white">{step.yKey || "value"}</code></span>
-                              )}
-                            </div>
-                          </Show>
-                        </Section>
+                          <Suspense fallback={<div class="h-48 animate-pulse rounded-xl bg-zinc-900/60" />}>
+                            <EChartsOptionEditor
+                              value={(step as any).echartsOption}
+                              onChange={(next) => updateStep(index(), "echartsOption", next)}
+                              title={step.name || step.id}
+                            />
+                          </Suspense>
+                        </Show>
                       </Show>
 
                       <Show when={step.type === "table"}>
@@ -6251,7 +6266,7 @@ export default function WorkflowBuilder() {
                                 
                                 <Show when={step.type === "chart"}>
                                   <div class="w-full flex-1 overflow-hidden flex flex-col justify-center min-h-[300px]">
-                                    <Show when={stepData().length > 0} fallback={
+                                    <Show when={stepData().length > 0 || (log()!.meta?.chartType || step.chartType) === "echarts"} fallback={
                                       <div class="text-[11px] text-zinc-500 italic py-4 text-center border border-dashed border-white/[0.08] rounded-lg flex-1 flex items-center justify-center">
                                         No chart points found
                                       </div>
@@ -6263,6 +6278,8 @@ export default function WorkflowBuilder() {
                                             xKey={log()!.meta?.xKey || step.xKey}
                                             yKey={log()!.meta?.yKey || step.yKey}
                                             chartType={log()!.meta?.chartType || step.chartType || "bar"}
+                                            echartsOption={log()!.meta?.echartsOption || (step as any).echartsOption}
+                                            rawResponse={log()!.response}
                                             accentColor="blue"
                                             height="250px"
                                             title={step.name || step.id}

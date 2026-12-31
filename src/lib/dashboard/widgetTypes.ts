@@ -19,7 +19,32 @@ export type WidgetType =
   | "news"
   | "toggle"
   | "infographic"
-  | "pipeline";
+  | "pipeline"
+  | "spreadsheet";
+
+export type SpreadsheetChartPreset =
+  | "bar"
+  | "line"
+  | "area"
+  | "pie"
+  | "scatter"
+  | "radar"
+  | "heatmap"
+  | "matrix"
+  | "watermark";
+
+export interface SpreadsheetWidgetConfig {
+  /** 2D table data ([headers, ...rows]) used for both the grid and ECharts dataset.source. */
+  source?: any[][];
+  /** Selected ECharts visualization preset for the spreadsheet chart pane. */
+  chartType?: SpreadsheetChartPreset;
+  /** Layout mode inside the dashboard widget card. */
+  viewMode?: "split" | "chart" | "sheet";
+  /** Allow inline cell editing & Excel/CSV paste directly on the dashboard. */
+  editable?: boolean;
+  /** Optional declarative watermark text rendered on the chart. */
+  watermarkText?: string;
+}
 
 export type PipelineOrientation = "horizontal" | "vertical";
 
@@ -263,6 +288,10 @@ export interface WidgetConfig {
   sequenceConfig?: FormSequenceConfig;
   /** Workflow step pipeline visualization settings (widgetType "pipeline"). */
   pipelineConfig?: PipelineConfig;
+  /** Pure-JSON Apache ECharts 6 option when chartType === "echarts". */
+  echartsOption?: Record<string, any> | string;
+  /** Interactive spreadsheet & live ECharts config when widgetType === "spreadsheet". */
+  spreadsheetConfig?: SpreadsheetWidgetConfig;
   /** Optional layout position/size persisted by the GridStack arranger. */
   x?: number;
   y?: number;
@@ -288,6 +317,8 @@ export function getDefaultWidgetDimensions(widgetType?: string, hasExpandedConte
       return { w: 12, h: 5, minW: 4, minH: 3 };
     case "pipeline":
       return { w: 12, h: 4, minW: 4, minH: 3 };
+    case "spreadsheet":
+      return { w: 12, h: 6, minW: 4, minH: 4 };
     case "button":
     default:
       if (hasExpandedContent) {
