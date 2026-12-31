@@ -19,6 +19,7 @@ export interface ApiAgentHealthResult {
 
 export interface RunAgentPayload {
   prompt: string;
+  system_prompt?: string | null;
   session_id?: string | null;
   app_ids?: string[];
   max_steps?: number | null;
@@ -36,7 +37,29 @@ export interface SolidApiPresetInput {
   username?: string;
   password?: string;
   bearerToken?: string;
+  timeoutSecs?: number;
   enabled?: boolean;
+}
+
+export interface AiAgentPresetInput {
+  slug?: string;
+  name?: string;
+  description?: string;
+  endpoint: string;
+  useTls?: boolean;
+  authType?: "none" | "basic" | "bearer";
+  username?: string;
+  password?: string;
+  bearerToken?: string;
+  timeoutSecs?: number;
+  enabled?: boolean;
+}
+
+export interface UpsertAppResult {
+  app: ApiAgentManagedApp;
+  tools: ApiAgentDiscoveredTool[];
+  created: boolean;
+  discoveryError?: string;
 }
 
 function buildAuthHeaders(cfg: AiAgentConfig): Record<string, string> {
@@ -312,15 +335,22 @@ export async function deleteAgentSession(
   return parseJsonOrError<{ deleted: boolean; id: string }>(res, "Delete agent session");
 }
 
-function cleanRunPayload(cfg: AiAgentConfig, input: RunAgentPayload): Record<string, any> {
-  const appIds =
-    Array.isArray(input.app_ids) && input.app_ids.length > 0
-      ? input.app_ids
-      : cfg.defaultAppIds;
+export function cleanRunPayload(
+  cfg: AiAgentConfig,
+  input: RunAgentPayload
+): Record<string, any> {
+  const explicitAppIds = Array.isArray(input.app_ids)
+    ? input.app_ids.map((s) => String(s || "").trim()).filter(Boolean)
+    : [];
+  const appIds = explicitAppIds.length > 0 ? explicitAppIds : cfg.defaultAppIds;
   const payload: Record<string, any> = {
     prompt: input.prompt,
     app_ids: appIds,
   };
+  const systemPrompt = (input.system_prompt || "").trim();
+  if (systemPrompt) {
+    payload.system_prompt = systemPrompt;
+  }
   if (input.session_id?.trim()) {
     payload.session_id = input.session_id.trim();
   }
@@ -335,7 +365,9 @@ function cleanRunPayload(cfg: AiAgentConfig, input: RunAgentPayload): Record<str
   return payload;
 }
 
-function buildConnectorAuth(input: SolidApiPresetInput): Record<string, any> | undefined {
+function buildConnectorAuth(
+  input: Pick<SolidApiPresetInput, "authType" | "username" | "password" | "bearerToken">
+): Record<string, any> | undefined {
   if (input.authType === "basic") {
     const username = (input.username || "").trim();
     const password = input.password || "";
@@ -350,17 +382,35 @@ function buildConnectorAuth(input: SolidApiPresetInput): Record<string, any> | u
   return undefined;
 }
 
+function normalizeAppSlug(raw: string | undefined, fallback: string): string {
+  return (
+    (raw || fallback)
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, "-")
+      .replace(/^-+|-+$/g, "") || fallback
+  );
+}
+
+function resolvePresetTimeoutSecs(
+  raw: number | undefined,
+  defaultSecs: number
+): number | undefined {
+  if (raw === undefined) {
+    return defaultSecs > 0 ? Math.floor(defaultSecs) : undefined;
+  }
+  if (typeof raw === "number" && Number.isFinite(raw) && raw > 0) {
+    return Math.floor(raw);
+  }
+  return undefined;
+}
+
 /**
  * Pure builder producing an api-agent `CreateAppBody` payload for connecting `solid-api`
  * via either gRPC Server Reflection or MCP Streamable HTTP.
  */
 export function buildSolidApiAppPayload(input: SolidApiPresetInput): Record<string, any> {
-  const slug =
-    (input.slug || "solid-api")
-      .trim()
-      .toLowerCase()
-      .replace(/[^a-z0-9_-]+/g, "-")
-      .replace(/^-+|-+$/g, "") || "solid-api";
+  const slug = normalizeAppSlug(input.slug, "solid-api");
   const name = (input.name || "SolidFlow Management API (solid-api)").trim();
   const description = (
     input.description ||
@@ -368,6 +418,7 @@ export function buildSolidApiAppPayload(input: SolidApiPresetInput): Record<stri
   ).trim();
   const auth = buildConnectorAuth(input);
   const endpoint = (input.endpoint || "").trim();
+  const timeoutSecs = resolvePresetTimeoutSecs(input.timeoutSecs, 60);
 
   if (input.protocol === "mcp") {
     const transport: Record<string, any> = {
@@ -377,15 +428,18 @@ export function buildSolidApiAppPayload(input: SolidApiPresetInput): Record<stri
     };
     if (auth) transport.auth = auth;
 
+    const mcpConfig: Record<string, any> = { transport };
+    if (timeoutSecs !== undefined) {
+      mcpConfig.timeout_secs = timeoutSecs;
+    }
+
     return {
       slug,
       name,
       description,
       protocol: "mcp",
       enabled: input.enabled !== false,
-      config: {
-        transport,
-      },
+      config: mcpConfig,
     };
   }
 
@@ -395,6 +449,9 @@ export function buildSolidApiAppPayload(input: SolidApiPresetInput): Record<stri
     use_reflection: true,
     default_metadata: {},
   };
+  if (timeoutSecs !== undefined) {
+    grpcConfig.timeout_secs = timeoutSecs;
+  }
   if (auth) grpcConfig.auth = auth;
 
   return {
@@ -408,14 +465,45 @@ export function buildSolidApiAppPayload(input: SolidApiPresetInput): Record<stri
 }
 
 /**
- * Registers (or updates on 409 Conflict) `solid-api` in `api-agent` and immediately
- * triggers tool discovery.
+ * Pure builder producing an api-agent `CreateAppBody` payload for connecting `ai-agent`
+ * (Deep Research Agent) via gRPC Server Reflection.
  */
-export async function upsertSolidApiApp(
+export function buildAiAgentAppPayload(input: AiAgentPresetInput): Record<string, any> {
+  const slug = normalizeAppSlug(input.slug, "ai-agent");
+  const name = (input.name || "Deep Research Agent (ai-agent)").trim();
+  const description = (
+    input.description ||
+    "Performs web and deep autonomous research and populates structured SurrealDB datasets via TablePopulatorService RPCs (ResearchDataset, StartAutonomousResearch, GetAutonomousResearchStatus, PopulateTable)."
+  ).trim();
+  const auth = buildConnectorAuth(input);
+  const endpoint = (input.endpoint || "").trim();
+  const timeoutSecs = resolvePresetTimeoutSecs(input.timeoutSecs, 600);
+
+  const grpcConfig: Record<string, any> = {
+    endpoint,
+    use_tls: Boolean(input.useTls || endpoint.toLowerCase().startsWith("https://")),
+    use_reflection: true,
+    default_metadata: {},
+  };
+  if (timeoutSecs !== undefined) {
+    grpcConfig.timeout_secs = timeoutSecs;
+  }
+  if (auth) grpcConfig.auth = auth;
+
+  return {
+    slug,
+    name,
+    description,
+    protocol: "grpc",
+    enabled: input.enabled !== false,
+    config: grpcConfig,
+  };
+}
+
+async function upsertManagedAppWithDiscovery(
   cfg: AiAgentConfig,
-  input: SolidApiPresetInput
-): Promise<{ app: ApiAgentManagedApp; tools: ApiAgentDiscoveredTool[]; created: boolean }> {
-  const payload = buildSolidApiAppPayload(input);
+  payload: Record<string, any>
+): Promise<UpsertAppResult> {
   let app: ApiAgentManagedApp;
   let created = false;
 
@@ -436,6 +524,37 @@ export async function upsertSolidApiApp(
     }
   }
 
-  const tools = await discoverManagedAppTools(cfg, payload.slug);
-  return { app, tools, created };
+  try {
+    const tools = await discoverManagedAppTools(cfg, payload.slug);
+    return { app, tools, created };
+  } catch (err: any) {
+    return {
+      app,
+      tools: [],
+      created,
+      discoveryError: err?.message || "Tool discovery failed.",
+    };
+  }
+}
+
+/**
+ * Registers (or updates on 409 Conflict) `solid-api` in `api-agent` and immediately
+ * triggers tool discovery.
+ */
+export async function upsertSolidApiApp(
+  cfg: AiAgentConfig,
+  input: SolidApiPresetInput
+): Promise<UpsertAppResult> {
+  return upsertManagedAppWithDiscovery(cfg, buildSolidApiAppPayload(input));
+}
+
+/**
+ * Registers (or updates on 409 Conflict) `ai-agent` in `api-agent` and immediately
+ * triggers tool discovery.
+ */
+export async function upsertAiAgentApp(
+  cfg: AiAgentConfig,
+  input: AiAgentPresetInput
+): Promise<UpsertAppResult> {
+  return upsertManagedAppWithDiscovery(cfg, buildAiAgentAppPayload(input));
 }

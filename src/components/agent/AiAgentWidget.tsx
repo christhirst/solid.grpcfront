@@ -1,5 +1,6 @@
 import {
   createSignal,
+  createMemo,
   createEffect,
   onMount,
   onCleanup,
@@ -65,6 +66,22 @@ interface ToolTraceItem {
   error?: string | null;
   status: "running" | "success" | "error";
   duration_ms?: number;
+  startedAt?: number;
+  progressMessage?: string;
+}
+
+function formatRunningElapsed(ms: number): string {
+  const totalSecs = Math.max(0, Math.floor(ms / 1000));
+  if (totalSecs < 60) return `${totalSecs}s`;
+  const mins = Math.floor(totalSecs / 60);
+  const secs = totalSecs % 60;
+  return `${mins}m ${secs}s`;
+}
+
+function formatCompletedDuration(ms: number): string {
+  const clamped = Math.max(0, Math.floor(ms));
+  if (clamped < 1000) return `${clamped}ms`;
+  return formatRunningElapsed(clamped);
 }
 
 interface ChatTurn {
@@ -99,11 +116,17 @@ function mergeDashboardLinks(
   incoming: DashboardLinkRef[]
 ): DashboardLinkRef[] {
   const list = [...(existing || [])];
-  const seen = new Set(list.map((l) => l.url));
+  const byUrl = new Map<string, number>();
+  for (let i = 0; i < list.length; i++) {
+    byUrl.set(list[i].url, i);
+  }
   for (const link of incoming) {
-    if (!seen.has(link.url)) {
-      seen.add(link.url);
+    const existingIdx = byUrl.get(link.url);
+    if (existingIdx === undefined) {
+      byUrl.set(link.url, list.length);
       list.push(link);
+    } else if (link.publicUrl && !list[existingIdx].publicUrl) {
+      list[existingIdx] = { ...list[existingIdx], publicUrl: link.publicUrl };
     }
   }
   return list;
@@ -150,6 +173,18 @@ export default function AiAgentWidget() {
   const [includePageContext, setIncludePageContext] = createSignal(true);
   const [isStreaming, setIsStreaming] = createSignal(false);
   const [expandedTools, setExpandedTools] = createSignal<Record<string, boolean>>({});
+  const [nowTick, setNowTick] = createSignal(Date.now());
+
+  const hasRunningToolCalls = createMemo(() =>
+    messages().some((m) => (m.toolCalls || []).some((tc) => tc.status === "running"))
+  );
+
+  createEffect(() => {
+    if (isServer || !hasRunningToolCalls()) return;
+    setNowTick(Date.now());
+    const intervalId = window.setInterval(() => setNowTick(Date.now()), 1000);
+    onCleanup(() => window.clearInterval(intervalId));
+  });
 
   let scrollContainerRef: HTMLDivElement | undefined;
   let textareaRef: HTMLTextAreaElement | undefined;
@@ -331,6 +366,26 @@ export default function AiAgentWidget() {
     setTimeout(() => textareaRef?.focus(), 50);
   };
 
+  const settleRunningTools = (
+    tools: ToolTraceItem[] | undefined,
+    fallbackError?: string
+  ): ToolTraceItem[] | undefined => {
+    if (!tools || tools.length === 0) return tools;
+    return tools.map((tc) =>
+      tc.status === "running"
+        ? {
+            ...tc,
+            status: fallbackError ? "error" : "success",
+            error: fallbackError || tc.error,
+            duration_ms:
+              tc.duration_ms ??
+              (tc.startedAt !== undefined ? Math.max(0, Date.now() - tc.startedAt) : undefined),
+            progressMessage: undefined,
+          }
+        : tc
+    );
+  };
+
   const stopStreaming = () => {
     try {
       activeAbort?.abort();
@@ -339,7 +394,14 @@ export default function AiAgentWidget() {
     setIsStreaming(false);
     setMessages((prev) =>
       prev.map((m) =>
-        m.streaming ? { ...m, streaming: false, thinkingStep: null } : m
+        m.streaming
+          ? {
+              ...m,
+              streaming: false,
+              thinkingStep: null,
+              toolCalls: settleRunningTools(m.toolCalls, "Stopped by user"),
+            }
+          : m
       )
     );
   };
@@ -454,8 +516,29 @@ export default function AiAgentWidget() {
                     protocol: evt.protocol,
                     arguments: evt.arguments,
                     status: "running",
+                    startedAt: Date.now(),
                   },
                 ],
+              }));
+              break;
+            case "tool_call_progress":
+              updateAssistant((turn) => ({
+                ...turn,
+                toolCalls: (turn.toolCalls || []).map((tc) =>
+                  tc.call_id === evt.call_id
+                    ? {
+                        ...tc,
+                        progressMessage:
+                          typeof evt.message === "string" && evt.message.trim()
+                            ? evt.message.trim()
+                            : tc.progressMessage,
+                        duration_ms:
+                          typeof evt.elapsed_ms === "number" && Number.isFinite(evt.elapsed_ms)
+                            ? evt.elapsed_ms
+                            : tc.duration_ms,
+                      }
+                    : tc
+                ),
               }));
               break;
             case "tool_call_completed": {
@@ -472,6 +555,7 @@ export default function AiAgentWidget() {
                         error: evt.error,
                         status: evt.success ? "success" : "error",
                         duration_ms: evt.duration_ms,
+                        progressMessage: undefined,
                       }
                     : tc
                 ),
@@ -491,6 +575,7 @@ export default function AiAgentWidget() {
               updateAssistant((turn) => ({
                 ...turn,
                 content: evt.final_response || "",
+                toolCalls: settleRunningTools(turn.toolCalls),
                 thinkingStep: null,
                 streaming: false,
               }));
@@ -500,6 +585,7 @@ export default function AiAgentWidget() {
               updateAssistant((turn) => ({
                 ...turn,
                 error: evt.error || "Agent run failed.",
+                toolCalls: settleRunningTools(turn.toolCalls, evt.error || "Agent run failed."),
                 thinkingStep: null,
                 streaming: false,
               }));
@@ -508,6 +594,7 @@ export default function AiAgentWidget() {
               updateAssistant((turn) => ({
                 ...turn,
                 error: evt.error || "Streaming error.",
+                toolCalls: settleRunningTools(turn.toolCalls, evt.error || "Streaming error."),
                 thinkingStep: null,
                 streaming: false,
               }));
@@ -530,6 +617,7 @@ export default function AiAgentWidget() {
 
       updateAssistant((turn) => ({
         ...turn,
+        toolCalls: settleRunningTools(turn.toolCalls),
         streaming: false,
         thinkingStep: null,
       }));
@@ -537,6 +625,7 @@ export default function AiAgentWidget() {
       if (err?.name === "AbortError") {
         updateAssistant((turn) => ({
           ...turn,
+          toolCalls: settleRunningTools(turn.toolCalls, "Stopped by user"),
           streaming: false,
           thinkingStep: null,
           content: turn.content || "(Stopped)",
@@ -544,6 +633,10 @@ export default function AiAgentWidget() {
       } else {
         updateAssistant((turn) => ({
           ...turn,
+          toolCalls: settleRunningTools(
+            turn.toolCalls,
+            err?.message || "Failed to communicate with AI Helper."
+          ),
           streaming: false,
           thinkingStep: null,
           error: err?.message || "Failed to communicate with AI Helper.",
@@ -817,7 +910,7 @@ export default function AiAgentWidget() {
                     How can I help with SolidFlow?
                   </div>
                   <p class="text-xs text-zinc-400">
-                    Ask me to inspect or manage workflows, dashboards, connections, databases, or schemas via <code class="font-mono">solid-api</code>.
+                    Ask me to research topics via <code class="font-mono">ai-agent</code> or build charts, dashboards, workflows, and queries via <code class="font-mono">solid-api</code>.
                   </p>
                 </div>
                 <div class="flex flex-wrap justify-center gap-2 pt-1">
@@ -861,6 +954,15 @@ export default function AiAgentWidget() {
                         <For each={turn.toolCalls || []}>
                           {(tc) => {
                             const isOpenTool = () => Boolean(expandedTools()[tc.call_id]);
+                            const runningElapsedText = () => {
+                              const localMs =
+                                tc.startedAt !== undefined
+                                  ? Math.max(0, nowTick() - tc.startedAt)
+                                  : 0;
+                              const serverMs =
+                                typeof tc.duration_ms === "number" ? tc.duration_ms : 0;
+                              return formatRunningElapsed(Math.max(localMs, serverMs));
+                            };
                             return (
                               <div class="overflow-hidden rounded-xl border border-zinc-800 bg-zinc-900/60 text-xs">
                                 <button
@@ -889,8 +991,19 @@ export default function AiAgentWidget() {
                                     </Badge>
                                   </div>
                                   <div class="flex items-center gap-1.5 shrink-0">
-                                    <Show when={tc.duration_ms !== undefined}>
-                                      <span class="text-[10px] text-zinc-500">{tc.duration_ms}ms</span>
+                                    <Show
+                                      when={tc.status === "running"}
+                                      fallback={
+                                        <Show when={tc.duration_ms !== undefined}>
+                                          <span class="text-[10px] tabular-nums text-zinc-500">
+                                            {formatCompletedDuration(tc.duration_ms!)}
+                                          </span>
+                                        </Show>
+                                      }
+                                    >
+                                      <span class="text-[10px] tabular-nums text-purple-300">
+                                        {runningElapsedText()}
+                                      </span>
                                     </Show>
                                     <Show when={tc.status === "running"}>
                                       <Loader2 size={13} class="animate-spin text-purple-400" aria-hidden="true" />
@@ -903,6 +1016,11 @@ export default function AiAgentWidget() {
                                     </Show>
                                   </div>
                                 </button>
+                                <Show when={tc.status === "running" && tc.progressMessage}>
+                                  <div class="border-t border-zinc-800/60 bg-purple-500/5 px-3 py-1.5 text-[11px] text-purple-200/90 truncate">
+                                    {tc.progressMessage}
+                                  </div>
+                                </Show>
                                 <Show when={isOpenTool()}>
                                   <div class="border-t border-zinc-800/80 bg-zinc-950/70 p-2.5 space-y-2 max-h-56 overflow-auto">
                                     <div>
@@ -972,15 +1090,29 @@ export default function AiAgentWidget() {
                       <div class="flex flex-wrap gap-1.5">
                         <For each={turn.dashboardLinks || []}>
                           {(link) => (
-                            <a
-                              href={link.url}
-                              rel="external"
-                              class="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-xs font-medium text-emerald-200 hover:bg-emerald-500/25 transition-colors"
-                            >
-                              <LayoutDashboard size={12} aria-hidden="true" />
-                              <span>{link.label}</span>
-                              <ExternalLink size={11} aria-hidden="true" />
-                            </a>
+                            <>
+                              <a
+                                href={link.url}
+                                rel="external"
+                                class="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-xs font-medium text-emerald-200 hover:bg-emerald-500/25 transition-colors"
+                              >
+                                <LayoutDashboard size={12} aria-hidden="true" />
+                                <span>{link.label}</span>
+                                <ExternalLink size={11} aria-hidden="true" />
+                              </a>
+                              <Show when={link.publicUrl}>
+                                {(pubUrl) => (
+                                  <a
+                                    href={pubUrl()}
+                                    rel="external"
+                                    class="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-500/15 px-2.5 py-1 text-xs font-medium text-sky-200 hover:bg-sky-500/25 transition-colors"
+                                  >
+                                    <span>Public View</span>
+                                    <ExternalLink size={11} aria-hidden="true" />
+                                  </a>
+                                )}
+                              </Show>
+                            </>
                           )}
                         </For>
                       </div>

@@ -3,9 +3,12 @@ import * as echarts from "echarts";
 import {
   chartSpecKey,
   extractChartsFromToolOutput,
+  isSafeHref,
   parseAiChartSpec,
+  sanitizeAgentHref,
   sanitizeRawEChartsOption,
 } from "./aiAgentChart";
+import { parseInlineTokens } from "./aiAgentLinks";
 import type { ChartThemeColors } from "./theme";
 
 const DARK_THEME: ChartThemeColors = {
@@ -68,6 +71,236 @@ describe("aiAgentChart", () => {
     expect(parseAiChartSpec("not json")).toBeNull();
     expect(parseAiChartSpec({ foo: "bar" })).toBeNull();
     expect(parseAiChartSpec({ title: "No series" }, "echarts")).toBeNull();
+  });
+
+  test("parseAiChartSpec preserves cross-namespace source.namespace and connectionId", () => {
+    const camel = parseAiChartSpec({
+      title: "Research Findings",
+      chartType: "bar",
+      xKey: "year",
+      yKey: "cases",
+      data: [{ year: "2024", cases: 4 }],
+      source: {
+        namespace: "countries",
+        database: "DE",
+        query: "SELECT year, count() AS cases FROM findings GROUP BY year;",
+        connectionId: "connection:surreal-main",
+      },
+    });
+    expect(camel?.kind).toBe("solidflow");
+    if (camel?.kind === "solidflow") {
+      expect(camel.source).toEqual({
+        namespace: "countries",
+        database: "DE",
+        query: "SELECT year, count() AS cases FROM findings GROUP BY year;",
+        connectionId: "connection:surreal-main",
+      });
+    }
+
+    const snake = parseAiChartSpec({
+      title: "Research Findings 2",
+      chartType: "line",
+      data: [{ year: "2025", cases: 7 }],
+      source: {
+        namespace: "solidflow",
+        database: "research",
+        query: "SELECT * FROM items;",
+        connection_id: "connection:alt-db",
+      },
+    });
+    expect(snake?.kind).toBe("solidflow");
+    if (snake?.kind === "solidflow") {
+      expect(snake.source?.namespace).toBe("solidflow");
+      expect(snake.source?.connectionId).toBe("connection:alt-db");
+    }
+  });
+
+  test("extractChartsFromToolOutput detects CreateDashboard/UpdateDashboard links (bare gRPC id, prefixed id, and MCP record_id) and ignores list responses", () => {
+    // Real gRPC CreateDashboard DashboardMsg with bare UUID key (canonical_id strips "dashboard:")
+    const grpcBare = extractChartsFromToolOutput({
+      id: "550e8400-e29b-41d4-a716-446655440000",
+      name: "Energy Research",
+      buttons_json: "[]",
+      is_public: false,
+    });
+    expect(grpcBare.charts).toHaveLength(0);
+    expect(grpcBare.dashboardLinks).toEqual([
+      {
+        url: "/dashboards/550e8400-e29b-41d4-a716-446655440000",
+        label: 'Open "Energy Research"',
+        publicUrl: undefined,
+      },
+    ]);
+
+    // Real MCP create_dashboard / update_dashboard DashboardRecord using bare `record_id` + `buttons` array
+    const mcpRecord = extractChartsFromToolOutput({
+      content: [
+        {
+          type: "text",
+          text: JSON.stringify({
+            record_id: "660f9511-f30c-52e5-b827-557766551111",
+            name: "MCP Research Board",
+            buttons: [],
+            isPublic: true,
+            namespace: "team-a",
+            slug: "research-board",
+          }),
+        },
+      ],
+    });
+    expect(mcpRecord.dashboardLinks).toEqual([
+      {
+        url: "/dashboards/660f9511-f30c-52e5-b827-557766551111",
+        label: 'Open "MCP Research Board"',
+        publicUrl: "/p/team-a/research-board",
+      },
+    ]);
+
+    // Prefixed SurrealDB RecordId with angle brackets + namespace & slug
+    const publicDash = extractChartsFromToolOutput({
+      id: "dashboard:⟨def-456⟩",
+      name: "Public Energy Report",
+      buttons_json: '[{"id":"btn_1"}]',
+      is_public: true,
+      namespace: "ops",
+      slug: "energy-report",
+    });
+    expect(publicDash.dashboardLinks).toEqual([
+      {
+        url: "/dashboards/def-456",
+        label: 'Open "Public Energy Report"',
+        publicUrl: "/p/ops/energy-report",
+      },
+    ]);
+
+    // Public dashboard without namespace/slug (camelCase fields + buttons array)
+    const publicIdOnly = extractChartsFromToolOutput({
+      id: "dashboard:ghi-789",
+      name: "Quick Board",
+      buttons: [],
+      isPublic: true,
+    });
+    expect(publicIdOnly.dashboardLinks).toEqual([
+      {
+        url: "/dashboards/ghi-789",
+        label: 'Open "Quick Board"',
+        publicUrl: "/p/ghi-789",
+      },
+    ]);
+
+    // ListDashboards response must be ignored
+    const listResp = extractChartsFromToolOutput({
+      dashboards: [
+        {
+          id: "list-1",
+          name: "Listed Dash",
+          buttons_json: "[]",
+        },
+      ],
+    });
+    expect(listResp.dashboardLinks).toHaveLength(0);
+
+    // Non-dashboard table record ID or object missing buttons_json/buttons must be ignored
+    const nonDash = extractChartsFromToolOutput({
+      id: "dashboard:meta-only",
+      name: "Metadata Only",
+    });
+    expect(nonDash.dashboardLinks).toHaveLength(0);
+
+    const workflowObj = extractChartsFromToolOutput({
+      id: "workflow:wf-1",
+      name: "Fake Workflow",
+      buttons: [],
+    });
+    expect(workflowObj.dashboardLinks).toHaveLength(0);
+  });
+
+  test("isSafeHref, parseInlineTokens, and chart/link extractors reject XSS and open-redirect hrefs", () => {
+    expect(isSafeHref("/dashboards/abc-123")).toBe("/dashboards/abc-123");
+    expect(sanitizeAgentHref("/p/ops/report?tab=1")).toBe("/p/ops/report?tab=1");
+    expect(isSafeHref("https://example.com/docs")).toBe("https://example.com/docs");
+    expect(isSafeHref("http://localhost:3000/dashboards/1")).toBe(
+      "http://localhost:3000/dashboards/1"
+    );
+
+    for (const unsafe of [
+      "javascript:alert(1)",
+      "JAVASCRIPT:alert(1)",
+      "data:text/html,<script>alert(1)</script>",
+      "//evil.com/phish",
+      "/\\evil.com/phish",
+      "/dashboards/a\\b",
+      "vbscript:msgbox(1)",
+    ]) {
+      expect(isSafeHref(unsafe)).toBeNull();
+      expect(sanitizeAgentHref(unsafe)).toBeNull();
+    }
+
+    // parseInlineTokens renders safe markdown & bare internal paths as links, drops unsafe schemes to plain text
+    const tokens = parseInlineTokens(
+      "Open [Board](/dashboards/abc-123), [Docs](https://example.com/a), [XSS](javascript:alert(1)), [Data](data:text/html,hi), [Proto](//evil.com), [Slash](/\\evil.com), `/dashboards/code`, and /workflows/wf_1 or /p/ops/sales-2026."
+    );
+    const links = tokens.filter((t) => t.kind === "link");
+    expect(links).toEqual([
+      { kind: "link", label: "Board", href: "/dashboards/abc-123", external: false },
+      { kind: "link", label: "Docs", href: "https://example.com/a", external: true },
+      { kind: "link", label: "/workflows/wf_1", href: "/workflows/wf_1", external: false },
+      { kind: "link", label: "/p/ops/sales-2026", href: "/p/ops/sales-2026", external: false },
+    ]);
+    expect(tokens.filter((t) => t.kind === "code")).toEqual([
+      { kind: "code", content: "/dashboards/code" },
+    ]);
+
+    // Bare path containing backslash must NOT become a link
+    const backslashTokens = parseInlineTokens("Bad /dashboards/foo\\bar path");
+    expect(backslashTokens.filter((t) => t.kind === "link")).toHaveLength(0);
+
+    // Fenced chart spec with malicious dashboardUrl must strip dashboardUrl
+    const sfSpec = parseAiChartSpec({
+      title: "Unsafe Link Chart",
+      chartType: "bar",
+      data: [{ x: "a", y: 1 }],
+      dashboardUrl: "javascript:alert(1)",
+    });
+    expect(sfSpec?.dashboardUrl).toBeUndefined();
+
+    const ecSpec = parseAiChartSpec(
+      {
+        series: [{ type: "gauge", data: [{ value: 50 }] }],
+        dashboard_url: "/\\evil.com/redirect",
+      },
+      "echarts"
+    );
+    expect(ecSpec?.dashboardUrl).toBeUndefined();
+
+    // Tool output with unsafe dashboard_url / public_url must drop unsafe links
+    const unsafeOut = extractChartsFromToolOutput({
+      dashboard_url: "javascript:alert(1)",
+      public_url: "data:text/html,evil",
+      chart_spec: {
+        __solidflow_chart__: true,
+        kind: "solidflow",
+        title: "Safe Chart",
+        chartType: "bar",
+        data: [{ a: 1, b: 2 }],
+      },
+    });
+    expect(unsafeOut.dashboardLinks).toHaveLength(0);
+    expect(unsafeOut.charts).toHaveLength(1);
+    expect(unsafeOut.charts[0].dashboardUrl).toBeUndefined();
+
+    const mixedOut = extractChartsFromToolOutput({
+      dashboard_url: "/dashboards/good-1",
+      public_url: "//evil.com/phish",
+      title: "Good Dash",
+    });
+    expect(mixedOut.dashboardLinks).toEqual([
+      {
+        url: "/dashboards/good-1",
+        label: 'Open "Good Dash"',
+        publicUrl: undefined,
+      },
+    ]);
   });
 
   test("extractChartsFromToolOutput supports MCP direct JSON, gRPC wrappers, and dashboard links", () => {

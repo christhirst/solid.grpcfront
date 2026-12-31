@@ -112,6 +112,18 @@ export type AgentStreamEvent =
       timestamp: string;
     }
   | {
+      event: "tool_call_progress";
+      run_id: string;
+      session_id: string;
+      call_id: string;
+      app_id: string;
+      app_slug: string;
+      tool_name: string;
+      elapsed_ms: number;
+      message?: string | null;
+      timestamp: string;
+    }
+  | {
       event: "tool_call_completed";
       run_id: string;
       session_id: string;
@@ -234,6 +246,7 @@ export function parseAgentStreamFrame(frame: SseFrame): AgentStreamEvent | null 
       case "run_started":
       case "thinking":
       case "tool_call_started":
+      case "tool_call_progress":
       case "tool_call_completed":
       case "completed":
       case "failed":
@@ -259,6 +272,32 @@ export interface PageContextInfo {
   role?: string;
   username?: string;
   includeChartHint?: boolean;
+}
+
+export function buildAgentSystemPrompt(ctx?: PageContextInfo | null): string {
+  const sections: string[] = [
+    "You are the SolidFlow AI Helper orchestrating tools across registered apps.",
+    [
+      "Research & Visualization Guidance:",
+      "- If the user asks to research a topic and visualize or build a diagram/dashboard, first call `ai-agent` (`ResearchDataset` for fast/thorough structured research, or `StartAutonomousResearch` + `GetAutonomousResearchStatus` for deep multi-round research) to gather factual structured rows, columns, sources, and SurrealDB location (`namespace`, `database`, `table_name`, `suggested_query`, `records_json`).",
+      "- Next, use `solid-api` (`BuildChart` for an inline preview and/or `AddChartWidget` / `CreateDashboard` to persist a dashboard widget). For live widgets, pass `namespace`, `database`, and `suggested_query` (as `query`); fall back to `data_json` when static rows are preferred. Apply any user-requested `color` (such as `red`, `blue`, `emerald`, `purple`, `slate`).",
+      "- After creating or updating a dashboard, include a direct link `/dashboards/<id>` (and public `/p/...` URL when published) in your response.",
+      "- For external app data or custom ECharts types (`gauge`, `radar`, `heatmap`, `treemap`, `funnel`), you may emit a fenced ```solidflow-chart or ```echarts JSON block.",
+    ].join("\n"),
+  ];
+
+  if (ctx) {
+    const meta: string[] = [];
+    if (ctx.path?.trim()) meta.push(`path: ${ctx.path.trim()}`);
+    if (ctx.title?.trim()) meta.push(`page_title: ${ctx.title.trim()}`);
+    if (ctx.username?.trim()) meta.push(`user: ${ctx.username.trim()}`);
+    if (ctx.role?.trim()) meta.push(`role: ${ctx.role.trim()}`);
+    if (meta.length > 0) {
+      sections.push(`Current SolidFlow Context:\n${meta.join("\n")}`);
+    }
+  }
+
+  return sections.join("\n\n");
 }
 
 export function attachPageContextToPrompt(

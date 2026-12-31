@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   SseFrameParser,
   attachPageContextToPrompt,
+  buildAgentSystemPrompt,
   parseAgentStreamFrame,
   stripPageContextPrefix,
 } from "./aiAgentSse";
@@ -68,5 +69,50 @@ describe("aiAgentSse", () => {
 
     expect(stripPageContextPrefix(wrapped)).toBe("Summarize this page");
     expect(stripPageContextPrefix("plain prompt")).toBe("plain prompt");
+  });
+
+  test("parseAgentStreamFrame parses tool_call_progress events", () => {
+    const parser = new SseFrameParser();
+    const raw =
+      'event: tool_call_progress\ndata: {"event":"tool_call_progress","run_id":"r1","session_id":"s1","call_id":"c1","app_id":"a2","app_slug":"ai-agent","tool_name":"ResearchDataset","elapsed_ms":15200,"message":"Running deep web search (15s elapsed)","timestamp":"2026-01-01T00:00:15Z"}\n\n';
+    const frames = parser.push(raw);
+    expect(frames).toHaveLength(1);
+    const parsed = parseAgentStreamFrame(frames[0]);
+    expect(parsed?.event).toBe("tool_call_progress");
+    if (parsed?.event === "tool_call_progress") {
+      expect(parsed.call_id).toBe("c1");
+      expect(parsed.app_slug).toBe("ai-agent");
+      expect(parsed.tool_name).toBe("ResearchDataset");
+      expect(parsed.elapsed_ms).toBe(15200);
+      expect(parsed.message).toBe("Running deep web search (15s elapsed)");
+    }
+  });
+
+  test("buildAgentSystemPrompt emits orchestration instructions and optional page context", () => {
+    const basePrompt = buildAgentSystemPrompt();
+    expect(basePrompt).toContain("ai-agent");
+    expect(basePrompt).toContain("ResearchDataset");
+    expect(basePrompt).toContain("StartAutonomousResearch");
+    expect(basePrompt).toContain("GetAutonomousResearchStatus");
+    expect(basePrompt).toContain("solid-api");
+    expect(basePrompt).toContain("BuildChart");
+    expect(basePrompt).toContain("AddChartWidget");
+    expect(basePrompt).toContain("CreateDashboard");
+    expect(basePrompt).toContain("namespace");
+    expect(basePrompt).toContain("suggested_query");
+    expect(basePrompt).toContain("/dashboards/<id>");
+    expect(basePrompt).not.toContain("Current SolidFlow Context:");
+
+    const withContext = buildAgentSystemPrompt({
+      path: "/dashboards/main",
+      title: "Dashboards",
+      username: "alice",
+      role: "admin",
+    });
+    expect(withContext).toContain("Current SolidFlow Context:");
+    expect(withContext).toContain("path: /dashboards/main");
+    expect(withContext).toContain("page_title: Dashboards");
+    expect(withContext).toContain("user: alice");
+    expect(withContext).toContain("role: admin");
   });
 });

@@ -26,14 +26,15 @@ export const AI_AGENT_SECRET_FIELDS = [
 
 export const DEFAULT_AI_AGENT_TITLE = "SolidFlow AI Helper";
 export const DEFAULT_AI_AGENT_PLACEHOLDER =
-  "Ask SolidFlow AI Helper to inspect or manage workflows, dashboards, connections...";
+  "Ask SolidFlow AI Helper to research a topic, build charts/dashboards, or manage workflows...";
 export const DEFAULT_AI_AGENT_SUGGESTED_PROMPTS = [
+  "Research a topic with ai-agent and build a dashboard chart",
   "Show a bar chart of workflows and dashboards",
   "List all workflows and dashboards",
   "Show all configured connections",
   "Inspect available databases and tables",
 ];
-export const DEFAULT_AI_AGENT_TIMEOUT_MS = 180_000;
+export const DEFAULT_AI_AGENT_TIMEOUT_MS = 600_000;
 export const DEFAULT_AI_AGENT_RRM_ACTION = "agent_prompt";
 export const DEFAULT_AI_AGENT_RRM_RESOURCE_TYPE = "AiAgent";
 export const DEFAULT_AI_AGENT_RRM_RESOURCE_ID = "solidflow";

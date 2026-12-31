@@ -9,7 +9,7 @@ import {
   canAccessAgentSession,
   recordAgentSessionOwnership,
 } from "~/lib/aiAgentSessions";
-import { attachPageContextToPrompt } from "~/lib/aiAgentSse";
+import { buildAgentSystemPrompt } from "~/lib/aiAgentSse";
 
 const MAX_PROMPT_CHARS = 32_768;
 
@@ -61,9 +61,10 @@ export async function POST(event: APIEvent) {
       }
     }
 
-    const appIds = Array.isArray(body.app_ids)
+    const explicitAppIds = Array.isArray(body.app_ids)
       ? body.app_ids.map((s: unknown) => String(s || "").trim()).filter(Boolean)
-      : cfg.defaultAppIds;
+      : [];
+    const appIds = explicitAppIds.length > 0 ? explicitAppIds : cfg.defaultAppIds;
 
     const userContext = await buildWorkflowUserContext(event.request, db);
     const authz = await evaluateAiAgentAuthorization(cfg, {
@@ -88,17 +89,20 @@ export async function POST(event: APIEvent) {
     }
 
     const includePageContext = body.includePageContext === true;
-    const forwardedPrompt = includePageContext
-      ? attachPageContextToPrompt(rawPrompt, {
-          path: currentPath,
-          title: typeof body.pageTitle === "string" ? body.pageTitle : undefined,
-          username: userContext.username || userContext.sub,
-          role: userContext.platformRole,
-        })
-      : rawPrompt;
+    const systemPrompt = buildAgentSystemPrompt(
+      includePageContext
+        ? {
+            path: currentPath,
+            title: typeof body.pageTitle === "string" ? body.pageTitle : undefined,
+            username: userContext.username || userContext.sub,
+            role: userContext.platformRole,
+          }
+        : null
+    );
 
     const run = await runAgentSync(cfg, {
-      prompt: forwardedPrompt,
+      prompt: rawPrompt,
+      system_prompt: systemPrompt,
       session_id: sessionId,
       app_ids: appIds,
       max_steps:

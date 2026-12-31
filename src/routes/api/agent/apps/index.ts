@@ -8,6 +8,7 @@ import {
   listDiscoveredTools,
   listManagedApps,
   registerManagedApp,
+  upsertAiAgentApp,
   upsertSolidApiApp,
 } from "~/lib/aiAgentClient";
 import type { ApiAgentDiscoveredTool } from "~/lib/aiAgentSse";
@@ -88,6 +89,12 @@ export async function POST(event: APIEvent) {
       );
     }
 
+    const parseOptionalTimeoutSecs = (raw: unknown): number | undefined => {
+      if (raw === undefined || raw === null || raw === "") return undefined;
+      const n = Number(raw);
+      return Number.isFinite(n) ? n : undefined;
+    };
+
     if (body.mode === "solid_api_preset") {
       const endpoint = String(body.endpoint || "").trim();
       if (!endpoint) {
@@ -109,6 +116,37 @@ export async function POST(event: APIEvent) {
         username: body.username,
         password: body.password,
         bearerToken: body.bearerToken,
+        timeoutSecs: parseOptionalTimeoutSecs(body.timeoutSecs),
+        enabled: body.enabled !== false,
+      });
+
+      return Response.json({
+        success: true,
+        data: result,
+      });
+    }
+
+    if (body.mode === "ai_agent_preset") {
+      const endpoint = String(body.endpoint || "").trim();
+      if (!endpoint) {
+        return Response.json(
+          { success: false, error: "ai-agent gRPC endpoint URL is required." },
+          { status: 400 }
+        );
+      }
+
+      const result = await upsertAiAgentApp(cfg, {
+        slug: body.slug,
+        name: body.name,
+        description: body.description,
+        endpoint,
+        useTls: Boolean(body.useTls),
+        authType:
+          body.authType === "basic" || body.authType === "bearer" ? body.authType : "none",
+        username: body.username,
+        password: body.password,
+        bearerToken: body.bearerToken,
+        timeoutSecs: parseOptionalTimeoutSecs(body.timeoutSecs),
         enabled: body.enabled !== false,
       });
 
@@ -120,13 +158,16 @@ export async function POST(event: APIEvent) {
 
     const app = await registerManagedApp(cfg, body);
     let tools: ApiAgentDiscoveredTool[] = [];
+    let discoveryError: string | undefined;
     try {
       tools = await discoverManagedAppTools(cfg, app.slug || app.id);
-    } catch {}
+    } catch (err: any) {
+      discoveryError = err?.message || "Tool discovery failed.";
+    }
 
     return Response.json({
       success: true,
-      data: { app, tools, created: true },
+      data: { app, tools, created: true, ...(discoveryError ? { discoveryError } : {}) },
     });
   } catch (err: any) {
     return Response.json(

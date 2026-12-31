@@ -2,7 +2,11 @@ import type { APIEvent } from "@solidjs/start/server";
 import { buildWorkflowUserContext, getEffectiveAccessContext } from "~/lib/auth";
 import { getDb } from "~/lib/db";
 import { readJsonBody } from "~/lib/requestUtils";
-import { canUserAccessAiAgent, getAiAgentConfig } from "~/lib/aiAgentConfig";
+import {
+  DEFAULT_AI_AGENT_TIMEOUT_MS,
+  canUserAccessAiAgent,
+  getAiAgentConfig,
+} from "~/lib/aiAgentConfig";
 import { evaluateAiAgentAuthorization } from "~/lib/aiAgentAuthz";
 import { openAgentStream } from "~/lib/aiAgentClient";
 import {
@@ -11,7 +15,7 @@ import {
 } from "~/lib/aiAgentSessions";
 import {
   SseFrameParser,
-  attachPageContextToPrompt,
+  buildAgentSystemPrompt,
   parseAgentStreamFrame,
 } from "~/lib/aiAgentSse";
 import { attachAbortListener, SSE_RESPONSE_HEADERS } from "~/lib/sseHelpers";
@@ -66,9 +70,10 @@ export async function POST(event: APIEvent) {
       }
     }
 
-    const appIds = Array.isArray(body.app_ids)
+    const explicitAppIds = Array.isArray(body.app_ids)
       ? body.app_ids.map((s: unknown) => String(s || "").trim()).filter(Boolean)
-      : cfg.defaultAppIds;
+      : [];
+    const appIds = explicitAppIds.length > 0 ? explicitAppIds : cfg.defaultAppIds;
 
     const userContext = await buildWorkflowUserContext(event.request, db);
     const authz = await evaluateAiAgentAuthorization(cfg, {
@@ -93,30 +98,53 @@ export async function POST(event: APIEvent) {
     }
 
     const includePageContext = body.includePageContext !== false;
-    const forwardedPrompt = includePageContext
-      ? attachPageContextToPrompt(rawPrompt, {
-          path: currentPath,
-          title: typeof body.pageTitle === "string" ? body.pageTitle : undefined,
-          username: userContext.username || userContext.sub,
-          role: userContext.platformRole,
-          includeChartHint: true,
-        })
-      : attachPageContextToPrompt(rawPrompt, { includeChartHint: true });
+    const systemPrompt = buildAgentSystemPrompt(
+      includePageContext
+        ? {
+            path: currentPath,
+            title: typeof body.pageTitle === "string" ? body.pageTitle : undefined,
+            username: userContext.username || userContext.sub,
+            role: userContext.platformRole,
+          }
+        : null
+    );
 
     const upstreamController = new AbortController();
-    const timeoutMs = cfg.timeoutMs || 180_000;
-    const timeoutTimer = setTimeout(() => {
+    const configuredTimeoutMs = cfg.timeoutMs || DEFAULT_AI_AGENT_TIMEOUT_MS;
+    const idleTimeoutMs = Math.max(configuredTimeoutMs, 600_000);
+    const totalTimeoutMs = Math.max(configuredTimeoutMs * 2, 1_200_000);
+
+    let idleTimeoutTimer: ReturnType<typeof setTimeout> | null = null;
+    const resetIdleTimeout = () => {
+      if (idleTimeoutTimer) clearTimeout(idleTimeoutTimer);
+      idleTimeoutTimer = setTimeout(() => {
+        try {
+          upstreamController.abort(new Error("AI Agent stream timed out waiting for upstream activity"));
+        } catch {}
+      }, idleTimeoutMs);
+    };
+    const totalTimeoutTimer = setTimeout(() => {
       try {
-        upstreamController.abort(new Error("AI Agent request timed out"));
+        upstreamController.abort(new Error("AI Agent request exceeded maximum duration"));
       } catch {}
-    }, timeoutMs);
+    }, totalTimeoutMs);
+    const clearTimeouts = () => {
+      if (idleTimeoutTimer) {
+        clearTimeout(idleTimeoutTimer);
+        idleTimeoutTimer = null;
+      }
+      clearTimeout(totalTimeoutTimer);
+    };
+
+    resetIdleTimeout();
 
     let upstreamRes: Response;
     try {
       upstreamRes = await openAgentStream(
         cfg,
         {
-          prompt: forwardedPrompt,
+          prompt: rawPrompt,
+          system_prompt: systemPrompt,
           session_id: sessionId,
           app_ids: appIds,
           max_steps:
@@ -126,7 +154,7 @@ export async function POST(event: APIEvent) {
         upstreamController.signal
       );
     } catch (err: any) {
-      clearTimeout(timeoutTimer);
+      clearTimeouts();
       return Response.json(
         { success: false, error: err?.message || "Failed to connect to api-agent." },
         { status: 502 }
@@ -134,7 +162,7 @@ export async function POST(event: APIEvent) {
     }
 
     if (!upstreamRes.ok || !upstreamRes.body) {
-      clearTimeout(timeoutTimer);
+      clearTimeouts();
       const errText = await upstreamRes.text().catch(() => "");
       let message = errText || `api-agent returned HTTP ${upstreamRes.status}`;
       try {
@@ -146,6 +174,8 @@ export async function POST(event: APIEvent) {
         { status: upstreamRes.status >= 400 && upstreamRes.status < 600 ? upstreamRes.status : 502 }
       );
     }
+
+    resetIdleTimeout();
 
     const ownerSub = ctx.sub || "anonymous";
     const sessionTitle = rawPrompt.replace(/\s+/g, " ").slice(0, 64);
@@ -172,7 +202,7 @@ export async function POST(event: APIEvent) {
         const cleanup = () => {
           if (closed) return;
           closed = true;
-          clearTimeout(timeoutTimer);
+          clearTimeouts();
           if (heartbeatTimer) {
             clearInterval(heartbeatTimer);
             heartbeatTimer = null;
@@ -236,6 +266,7 @@ export async function POST(event: APIEvent) {
             const { value, done } = await reader.read();
             if (done) break;
             if (value && value.byteLength > 0) {
+              resetIdleTimeout();
               if (!closed) {
                 try {
                   controller.enqueue(value);

@@ -1,13 +1,19 @@
 import { describe, expect, test } from "bun:test";
 import {
   AI_AGENT_SECRET_FIELDS,
+  DEFAULT_AI_AGENT_SUGGESTED_PROMPTS,
+  DEFAULT_AI_AGENT_TIMEOUT_MS,
   buildPublicAgentStatus,
   canUserAccessAiAgent,
   isPublicDashboardPath,
   resolveAiAgentConfigFromSources,
   sanitizeAiAgentConfigForAdmin,
 } from "./aiAgentConfig";
-import { buildSolidApiAppPayload } from "./aiAgentClient";
+import {
+  buildAiAgentAppPayload,
+  buildSolidApiAppPayload,
+  cleanRunPayload,
+} from "./aiAgentClient";
 import { buildAccessContext } from "./groupAuth";
 import {
   decryptRecordSecrets,
@@ -174,7 +180,7 @@ describe("aiAgentConfig", () => {
     expect(sanitized.hasRrmBearerToken).toBe(true);
   });
 
-  test("buildSolidApiAppPayload generates valid grpc and mcp configs", () => {
+  test("buildSolidApiAppPayload generates valid grpc and mcp configs with timeout_secs", () => {
     const grpcPayload = buildSolidApiAppPayload({
       protocol: "grpc",
       slug: "Solid API!",
@@ -190,6 +196,7 @@ describe("aiAgentConfig", () => {
     expect(grpcPayload.config.endpoint).toBe("http://solid-api:50051");
     expect(grpcPayload.config.use_reflection).toBe(true);
     expect(grpcPayload.config.use_tls).toBe(false);
+    expect(grpcPayload.config.timeout_secs).toBe(60);
     expect(grpcPayload.config.auth).toEqual({
       type: "basic",
       username: "admin",
@@ -202,9 +209,11 @@ describe("aiAgentConfig", () => {
       endpoint: "http://solid-api:50052/mcp",
       authType: "bearer",
       bearerToken: "tok-abc",
+      timeoutSecs: 120,
     });
 
     expect(mcpPayload.protocol).toBe("mcp");
+    expect(mcpPayload.config.timeout_secs).toBe(120);
     expect(mcpPayload.config.transport).toEqual({
       type: "streamable_http",
       url: "http://solid-api:50052/mcp",
@@ -216,8 +225,87 @@ describe("aiAgentConfig", () => {
       protocol: "grpc",
       endpoint: "https://solid-api.internal:50051",
       authType: "none",
+      timeoutSecs: 0,
     });
     expect(nonePayload.config.use_tls).toBe(true);
     expect(nonePayload.config.auth).toBeUndefined();
+    expect(nonePayload.config.timeout_secs).toBeUndefined();
+  });
+
+  test("buildAiAgentAppPayload generates deep research gRPC config with 600s default timeout", () => {
+    const defaultPayload = buildAiAgentAppPayload({
+      endpoint: "http://ai-agent:50051",
+      authType: "basic",
+      username: "admin",
+      password: "vault-password",
+    });
+
+    expect(defaultPayload.slug).toBe("ai-agent");
+    expect(defaultPayload.name).toBe("Deep Research Agent (ai-agent)");
+    expect(defaultPayload.description).toContain("ResearchDataset");
+    expect(defaultPayload.description).toContain("StartAutonomousResearch");
+    expect(defaultPayload.description).toContain("PopulateTable");
+    expect(defaultPayload.protocol).toBe("grpc");
+    expect(defaultPayload.enabled).toBe(true);
+    expect(defaultPayload.config).toEqual({
+      endpoint: "http://ai-agent:50051",
+      use_tls: false,
+      use_reflection: true,
+      default_metadata: {},
+      timeout_secs: 600,
+      auth: {
+        type: "basic",
+        username: "admin",
+        password: "vault-password",
+      },
+    });
+
+    const customPayload = buildAiAgentAppPayload({
+      slug: "Deep Research!",
+      endpoint: "https://ai-agent.internal:50051",
+      authType: "bearer",
+      bearerToken: "static-tok",
+      timeoutSecs: 900,
+      enabled: false,
+    });
+    expect(customPayload.slug).toBe("deep-research");
+    expect(customPayload.enabled).toBe(false);
+    expect(customPayload.config.use_tls).toBe(true);
+    expect(customPayload.config.timeout_secs).toBe(900);
+    expect(customPayload.config.auth).toEqual({ type: "bearer", token: "static-tok" });
+  });
+
+  test("cleanRunPayload includes non-empty system_prompt and falls back on empty app_ids", () => {
+    const cfg = resolveAiAgentConfigFromSources(
+      {
+        enabled: true,
+        url: "http://api-agent:8080",
+        defaultAppIds: ["solid-api", "ai-agent"],
+        defaultMaxSteps: 20,
+      },
+      {}
+    );
+
+    expect(cfg.timeoutMs).toBe(DEFAULT_AI_AGENT_TIMEOUT_MS);
+    expect(DEFAULT_AI_AGENT_TIMEOUT_MS).toBe(600_000);
+    expect(DEFAULT_AI_AGENT_SUGGESTED_PROMPTS.some((p) => p.includes("ai-agent"))).toBe(true);
+
+    const withSys = cleanRunPayload(cfg, {
+      prompt: "Research solar energy and chart it",
+      system_prompt: "  Orchestrate ai-agent then solid-api  ",
+      app_ids: [],
+    });
+    expect(withSys.prompt).toBe("Research solar energy and chart it");
+    expect(withSys.system_prompt).toBe("Orchestrate ai-agent then solid-api");
+    expect(withSys.app_ids).toEqual(["solid-api", "ai-agent"]);
+    expect(withSys.max_steps).toBe(20);
+
+    const withoutSys = cleanRunPayload(cfg, {
+      prompt: "List dashboards",
+      system_prompt: "   ",
+      app_ids: ["solid-api"],
+    });
+    expect(withoutSys.system_prompt).toBeUndefined();
+    expect(withoutSys.app_ids).toEqual(["solid-api"]);
   });
 });

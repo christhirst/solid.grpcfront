@@ -1,6 +1,10 @@
 import type { EChartsOption } from "echarts";
 import type { ChartSeriesConfig } from "~/lib/dashboard/widgetTypes";
 import type { ChartThemeColors } from "~/lib/theme";
+import { isSafeHref } from "~/lib/aiAgentLinks";
+
+export { isSafeHref };
+export const sanitizeAgentHref = isSafeHref;
 
 /**
  * Client- and server-safe helpers for parsing, extracting, and sanitizing
@@ -19,8 +23,10 @@ export interface SolidFlowChartSpec {
   chartSeries?: ChartSeriesConfig[];
   data: any[];
   source?: {
+    namespace?: string;
     database?: string;
     query?: string;
+    connectionId?: string;
   };
   dashboardUrl?: string;
   dashboardName?: string;
@@ -180,11 +186,7 @@ export function parseAiChartSpec(
         typeof obj.subtitle === "string" ? obj.subtitle.trim() || undefined : undefined,
       option: sanitized,
       dashboardUrl:
-        typeof obj.dashboardUrl === "string"
-          ? obj.dashboardUrl
-          : typeof obj.dashboard_url === "string"
-            ? obj.dashboard_url
-            : undefined,
+        sanitizeAgentHref(obj.dashboardUrl ?? obj.dashboard_url) ?? undefined,
       dashboardName:
         typeof obj.dashboardName === "string"
           ? obj.dashboardName
@@ -204,9 +206,24 @@ export function parseAiChartSpec(
   const sourceObj =
     obj.source && typeof obj.source === "object" && !Array.isArray(obj.source)
       ? {
+          namespace:
+            typeof obj.source.namespace === "string" && obj.source.namespace.trim()
+              ? obj.source.namespace.trim()
+              : undefined,
           database:
-            typeof obj.source.database === "string" ? obj.source.database : undefined,
-          query: typeof obj.source.query === "string" ? obj.source.query : undefined,
+            typeof obj.source.database === "string" && obj.source.database.trim()
+              ? obj.source.database.trim()
+              : undefined,
+          query:
+            typeof obj.source.query === "string" && obj.source.query.trim()
+              ? obj.source.query.trim()
+              : undefined,
+          connectionId:
+            typeof obj.source.connectionId === "string" && obj.source.connectionId.trim()
+              ? obj.source.connectionId.trim()
+              : typeof obj.source.connection_id === "string" && obj.source.connection_id.trim()
+                ? obj.source.connection_id.trim()
+                : undefined,
         }
       : undefined;
 
@@ -232,11 +249,7 @@ export function parseAiChartSpec(
     data: hasDataArray ? obj.data : [],
     source: sourceObj,
     dashboardUrl:
-      typeof obj.dashboardUrl === "string"
-        ? obj.dashboardUrl
-        : typeof obj.dashboard_url === "string"
-          ? obj.dashboard_url
-          : undefined,
+      sanitizeAgentHref(obj.dashboardUrl ?? obj.dashboard_url) ?? undefined,
     dashboardName:
       typeof obj.dashboardName === "string"
         ? obj.dashboardName
@@ -257,16 +270,57 @@ export function extractChartsFromToolOutput(output: unknown): ExtractedToolChart
   const seenUrls = new Set<string>();
 
   const addLink = (url: unknown, label: unknown, publicUrl?: unknown) => {
-    if (typeof url !== "string" || !url.trim()) return;
-    const cleanUrl = url.trim();
+    const cleanUrl = sanitizeAgentHref(url);
+    if (!cleanUrl) return;
     if (seenUrls.has(cleanUrl)) return;
     seenUrls.add(cleanUrl);
     dashboardLinks.push({
       url: cleanUrl,
       label: typeof label === "string" && label.trim() ? label.trim() : "Open Dashboard",
-      publicUrl:
-        typeof publicUrl === "string" && publicUrl.trim() ? publicUrl.trim() : undefined,
+      publicUrl: sanitizeAgentHref(publicUrl) ?? undefined,
     });
+  };
+
+  const tryExtractDashboardCandidate = (candidate: any): boolean => {
+    if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) {
+      return false;
+    }
+    const rawName = typeof candidate.name === "string" ? candidate.name.trim() : "";
+    const hasButtons =
+      candidate.buttons_json !== undefined ||
+      candidate.buttonsJson !== undefined ||
+      Array.isArray(candidate.buttons);
+    if (!rawName || !hasButtons) return false;
+
+    const rawIdField =
+      typeof candidate.id === "string" && candidate.id.trim()
+        ? candidate.id.trim()
+        : typeof candidate.record_id === "string" && candidate.record_id.trim()
+          ? candidate.record_id.trim()
+          : typeof candidate.recordId === "string" && candidate.recordId.trim()
+            ? candidate.recordId.trim()
+            : "";
+    if (!rawIdField) return false;
+    // Reject SurrealDB record IDs belonging to non-dashboard tables (e.g. "workflow:123")
+    if (rawIdField.includes(":") && !rawIdField.startsWith("dashboard:")) return false;
+
+    const dashKey = rawIdField
+      .replace(/^dashboard:/, "")
+      .replace(/[⟨⟩`]/g, "")
+      .trim();
+    if (!dashKey) return false;
+
+    const isPublic = Boolean(candidate.is_public ?? candidate.isPublic);
+    const ns = typeof candidate.namespace === "string" ? candidate.namespace.trim() : "";
+    const slug = typeof candidate.slug === "string" ? candidate.slug.trim() : "";
+    const derivedPublicUrl = isPublic
+      ? ns && slug
+        ? `/p/${encodeURIComponent(ns)}/${encodeURIComponent(slug)}`
+        : `/p/${encodeURIComponent(dashKey)}`
+      : undefined;
+
+    addLink(`/dashboards/${encodeURIComponent(dashKey)}`, `Open "${rawName}"`, derivedPublicUrl);
+    return true;
   };
 
   const inspectObject = (obj: any) => {
@@ -286,18 +340,24 @@ export function extractChartsFromToolOutput(output: unknown): ExtractedToolChart
 
     // Dashboard link from AddChartWidget / add_chart_widget
     const dashUrl = obj.dashboard_url || obj.dashboardUrl;
+    const safeDashUrl = sanitizeAgentHref(dashUrl);
     const publicUrl = obj.public_url || obj.publicUrl;
     const dashName =
       obj.dashboard?.name || obj.dashboardName || obj.dashboard_name || obj.title;
     if (dashUrl) {
       addLink(dashUrl, dashName ? `Open "${dashName}"` : "Open Dashboard", publicUrl);
+    } else if (!Array.isArray(obj.dashboards)) {
+      // Top-level solid-api DashboardMsg (gRPC bare or prefixed `id`) or MCP DashboardRecord (`record_id`)
+      if (!tryExtractDashboardCandidate(obj) && obj.dashboard) {
+        tryExtractDashboardCandidate(obj.dashboard);
+      }
     }
 
     // Direct canonical envelope (MCP build_chart)
     if (obj.__solidflow_chart__ === true) {
       const spec = parseAiChartSpec(obj);
       if (spec) {
-        if (dashUrl && !spec.dashboardUrl) spec.dashboardUrl = String(dashUrl);
+        if (safeDashUrl && !spec.dashboardUrl) spec.dashboardUrl = safeDashUrl;
         if (dashName && !spec.dashboardName) spec.dashboardName = String(dashName);
         charts.push(spec);
       }
@@ -309,7 +369,7 @@ export function extractChartsFromToolOutput(output: unknown): ExtractedToolChart
     if (nestedSpec) {
       const spec = parseAiChartSpec(nestedSpec);
       if (spec) {
-        if (dashUrl && !spec.dashboardUrl) spec.dashboardUrl = String(dashUrl);
+        if (safeDashUrl && !spec.dashboardUrl) spec.dashboardUrl = safeDashUrl;
         if (dashName && !spec.dashboardName) spec.dashboardName = String(dashName);
         charts.push(spec);
       }
@@ -320,7 +380,7 @@ export function extractChartsFromToolOutput(output: unknown): ExtractedToolChart
     if (typeof specJson === "string" && specJson.trim()) {
       const spec = parseAiChartSpec(specJson);
       if (spec) {
-        if (dashUrl && !spec.dashboardUrl) spec.dashboardUrl = String(dashUrl);
+        if (safeDashUrl && !spec.dashboardUrl) spec.dashboardUrl = safeDashUrl;
         if (dashName && !spec.dashboardName) spec.dashboardName = String(dashName);
         charts.push(spec);
       }

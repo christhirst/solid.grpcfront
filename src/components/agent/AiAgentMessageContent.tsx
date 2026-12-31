@@ -1,14 +1,13 @@
-import { createMemo, createSignal, For, Show } from "solid-js";
+import { createMemo, createSignal, For, Match, Show, Switch } from "solid-js";
 import { Check, Copy } from "lucide-solid";
 import { AiAgentChartCard } from "~/components/agent/AiAgentChartCard";
 import { parseAiChartSpec } from "~/lib/aiAgentChart";
+import { isSafeHref, parseInlineTokens, type InlineToken } from "~/lib/aiAgentLinks";
+
+export { isSafeHref, parseInlineTokens, type InlineToken };
 
 type Segment =
   | { kind: "code"; lang: string; content: string }
-  | { kind: "text"; content: string };
-
-type InlineToken =
-  | { kind: "code"; content: string }
   | { kind: "text"; content: string };
 
 function parseSegments(raw: string): Segment[] {
@@ -37,26 +36,6 @@ function parseSegments(raw: string): Segment[] {
   }
 
   return segments;
-}
-
-function parseInlineTokens(line: string): InlineToken[] {
-  const tokens: InlineToken[] = [];
-  const regex = /`([^`\n]+)`/g;
-  let lastIndex = 0;
-  let match: RegExpExecArray | null;
-
-  while ((match = regex.exec(line)) !== null) {
-    if (match.index > lastIndex) {
-      tokens.push({ kind: "text", content: line.slice(lastIndex, match.index) });
-    }
-    tokens.push({ kind: "code", content: match[1] });
-    lastIndex = match.index + match[0].length;
-  }
-
-  if (lastIndex < line.length) {
-    tokens.push({ kind: "text", content: line.slice(lastIndex) });
-  }
-  return tokens;
 }
 
 function CodeBlock(props: { lang: string; content: string }) {
@@ -115,11 +94,28 @@ export function AiAgentMessageContent(props: {
               <div class="whitespace-pre-wrap">
                 <For each={parseInlineTokens(seg.content)}>
                   {(tok) => (
-                    <Show when={tok.kind === "code"} fallback={<span>{tok.content}</span>}>
-                      <code class="rounded bg-zinc-800/90 px-1.5 py-0.5 font-mono text-[12px] text-purple-200">
-                        {tok.content}
-                      </code>
-                    </Show>
+                    <Switch fallback={<span>{tok.kind === "text" ? tok.content : ""}</span>}>
+                      <Match when={tok.kind === "code"}>
+                        <code class="rounded bg-zinc-800/90 px-1.5 py-0.5 font-mono text-[12px] text-purple-200">
+                          {tok.kind === "code" ? tok.content : ""}
+                        </code>
+                      </Match>
+                      <Match when={tok.kind === "link"}>
+                        {(() => {
+                          const linkTok = tok as Extract<InlineToken, { kind: "link" }>;
+                          return (
+                            <a
+                              href={linkTok.href}
+                              rel={linkTok.external ? "noopener noreferrer" : "external"}
+                              target={linkTok.external ? "_blank" : undefined}
+                              class="font-medium text-purple-300 underline decoration-purple-400/50 underline-offset-2 hover:text-purple-200 hover:decoration-purple-300 transition-colors"
+                            >
+                              {linkTok.label}
+                            </a>
+                          );
+                        })()}
+                      </Match>
+                    </Switch>
                   )}
                 </For>
               </div>

@@ -88,6 +88,7 @@ export default function AiAgentConfigPage() {
   const [configSource, setConfigSource] = createSignal<"db" | "env" | "none">("none");
   const [envHasUrl, setEnvHasUrl] = createSignal(false);
   const [envUrlPreview, setEnvUrlPreview] = createSignal<string | undefined>(undefined);
+  const [savedConfigSnapshot, setSavedConfigSnapshot] = createSignal<string | null>(null);
 
   // Section 1: api-agent container connection
   const [enabled, setEnabled] = createSignal(false);
@@ -101,13 +102,13 @@ export default function AiAgentConfigPage() {
   const [defaultAppIdsText, setDefaultAppIdsText] = createSignal("");
   const [defaultModel, setDefaultModel] = createSignal("");
   const [defaultMaxSteps, setDefaultMaxSteps] = createSignal("");
-  const [timeoutMs, setTimeoutMs] = createSignal("180000");
+  const [timeoutMs, setTimeoutMs] = createSignal("600000");
 
   // Health test
   const [testingConn, setTestingConn] = createSignal(false);
   const [connResult, setConnResult] = createSignal<HealthTestResult | null>(null);
 
-  // Section 2: solid-api preset & managed apps
+  // Section 2: solid-api & ai-agent presets & managed apps
   const [apps, setApps] = createSignal<ApiAgentManagedApp[]>([]);
   const [toolsByApp, setToolsByApp] = createSignal<Record<string, ApiAgentDiscoveredTool[]>>({});
   const [loadingApps, setLoadingApps] = createSignal(false);
@@ -118,25 +119,44 @@ export default function AiAgentConfigPage() {
   const [presetProtocol, setPresetProtocol] = createSignal<"grpc" | "mcp">("grpc");
   const [presetSlug, setPresetSlug] = createSignal("solid-api");
   const [presetEndpoint, setPresetEndpoint] = createSignal("http://solid-api:50051");
+  const [presetTimeoutSecs, setPresetTimeoutSecs] = createSignal("60");
   const [presetUseTls, setPresetUseTls] = createSignal(false);
   const [presetAuthType, setPresetAuthType] = createSignal<"none" | "basic" | "bearer">("basic");
   const [presetUsername, setPresetUsername] = createSignal("admin");
   const [presetPassword, setPresetPassword] = createSignal("admin");
   const [presetBearerToken, setPresetBearerToken] = createSignal("");
   const [connectingPreset, setConnectingPreset] = createSignal(false);
-  const [presetMessage, setPresetMessage] = createSignal<{ kind: "ok" | "err"; text: string } | null>(null);
+  const [presetMessage, setPresetMessage] = createSignal<{
+    kind: "ok" | "warn" | "err";
+    text: string;
+  } | null>(null);
+
+  const [aiAgentSlug, setAiAgentSlug] = createSignal("ai-agent");
+  const [aiAgentEndpoint, setAiAgentEndpoint] = createSignal("http://ai-agent:50051");
+  const [aiAgentTimeoutSecs, setAiAgentTimeoutSecs] = createSignal("600");
+  const [aiAgentUseTls, setAiAgentUseTls] = createSignal(false);
+  const [aiAgentAuthType, setAiAgentAuthType] = createSignal<"none" | "basic" | "bearer">("basic");
+  const [aiAgentUsername, setAiAgentUsername] = createSignal("admin");
+  const [aiAgentPassword, setAiAgentPassword] = createSignal("");
+  const [aiAgentBearerToken, setAiAgentBearerToken] = createSignal("");
+  const [connectingAiAgent, setConnectingAiAgent] = createSignal(false);
+  const [aiAgentMessage, setAiAgentMessage] = createSignal<{
+    kind: "ok" | "warn" | "err";
+    text: string;
+  } | null>(null);
 
   // Section 3: Helper UI & visibility
   const [title, setTitle] = createSignal("SolidFlow AI Helper");
   const [placeholder, setPlaceholder] = createSignal(
-    "Ask SolidFlow AI Helper to inspect or manage workflows, dashboards, connections..."
+    "Ask SolidFlow AI Helper to research a topic, build charts/dashboards, or manage workflows..."
   );
   const [suggestedPromptsText, setSuggestedPromptsText] = createSignal(
     [
+      "Research a topic with ai-agent and build a dashboard chart",
+      "Show a bar chart of workflows and dashboards",
       "List all workflows and dashboards",
       "Show all configured connections",
       "Inspect available databases and tables",
-      "Summarize the resources in my workspace",
     ].join("\n")
   );
   const [visibility, setVisibility] = createSignal<VisibilityMode>("authenticated");
@@ -186,7 +206,7 @@ export default function AiAgentConfigPage() {
     setDefaultAppIdsText(Array.isArray(data.defaultAppIds) ? data.defaultAppIds.join(", ") : "");
     setDefaultModel(data.defaultModel || "");
     setDefaultMaxSteps(data.defaultMaxSteps ? String(data.defaultMaxSteps) : "");
-    setTimeoutMs(String(data.timeoutMs || 180000));
+    setTimeoutMs(String(data.timeoutMs || 600000));
 
     setTitle(data.title || "SolidFlow AI Helper");
     setPlaceholder(data.placeholder || "");
@@ -213,6 +233,7 @@ export default function AiAgentConfigPage() {
     setHasRrmBearerToken(Boolean(data.hasRrmBearerToken));
     setRrmCaId(data.rrmCaId || "");
     setRrmAcceptInvalidCert(Boolean(data.rrmAcceptInvalidCert));
+    setSavedConfigSnapshot(JSON.stringify(buildConfigPayload()));
   };
 
   const loadManagedApps = async () => {
@@ -337,7 +358,7 @@ export default function AiAgentConfigPage() {
       .filter(Boolean),
     defaultModel: defaultModel().trim(),
     defaultMaxSteps: defaultMaxSteps().trim() ? Number(defaultMaxSteps().trim()) : undefined,
-    timeoutMs: Number(timeoutMs().trim()) || 180000,
+    timeoutMs: Number(timeoutMs().trim()) || 600000,
     title: title().trim(),
     placeholder: placeholder().trim(),
     suggestedPrompts: suggestedPromptsText()
@@ -456,11 +477,57 @@ export default function AiAgentConfigPage() {
     }
   };
 
+  const ensureSection1Saved = async (): Promise<{ ok: boolean; error?: string }> => {
+    if (!url().trim()) {
+      return { ok: false, error: "Enter an api-agent HTTP Base URL in Section 1 first." };
+    }
+    const isDirty =
+      configSource() === "none" ||
+      savedConfigSnapshot() !== JSON.stringify(buildConfigPayload());
+    if (!isDirty) {
+      return { ok: true };
+    }
+    try {
+      const res = await fetch("/api/agent/config", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(buildConfigPayload()),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) {
+        return {
+          ok: false,
+          error: json.error || "Failed to save api-agent connection settings first.",
+        };
+      }
+      applyConfigData(json.data);
+      window.dispatchEvent(new CustomEvent("ai-agent-config-changed"));
+      return { ok: true };
+    } catch (err: any) {
+      return {
+        ok: false,
+        error: err?.message || "Failed to save api-agent connection settings first.",
+      };
+    }
+  };
+
   const handleConnectSolidApi = async () => {
     setConnectingPreset(true);
     setPresetMessage(null);
+    let shouldRefresh = false;
     try {
-      // Save container URL first if needed so /api/agent/apps reaches the latest endpoint
+      const saved = await ensureSection1Saved();
+      if (!saved.ok) {
+        setPresetMessage({
+          kind: "err",
+          text: saved.error || "Failed to save api-agent URL first.",
+        });
+        return;
+      }
+      shouldRefresh = true;
+      const parsedTimeout = presetTimeoutSecs().trim()
+        ? Number(presetTimeoutSecs().trim())
+        : undefined;
       const res = await fetch("/api/agent/apps", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -474,10 +541,14 @@ export default function AiAgentConfigPage() {
           username: presetUsername().trim(),
           password: presetPassword(),
           bearerToken: presetBearerToken(),
+          timeoutSecs:
+            parsedTimeout !== undefined && Number.isFinite(parsedTimeout)
+              ? parsedTimeout
+              : undefined,
           enabled: true,
         }),
       });
-      const json = await res.json();
+      const json = await res.json().catch(() => ({}));
       if (!res.ok || !json.success) {
         setPresetMessage({
           kind: "err",
@@ -485,19 +556,109 @@ export default function AiAgentConfigPage() {
         });
         return;
       }
-      const toolCount = Array.isArray(json.data?.tools) ? json.data.tools.length : 0;
-      setPresetMessage({
-        kind: "ok",
-        text: `${json.data?.created ? "Registered" : "Updated"} "${json.data?.app?.slug}" and discovered ${toolCount} tool(s).`,
-      });
-      await loadManagedApps();
+      const actionVerb = json.data?.created ? "Registered" : "Updated";
+      const appSlug = json.data?.app?.slug || presetSlug().trim() || "solid-api";
+      if (json.data?.discoveryError) {
+        setPresetMessage({
+          kind: "warn",
+          text: `${actionVerb} "${appSlug}", but tool discovery failed: ${json.data.discoveryError}`,
+        });
+      } else {
+        const toolCount = Array.isArray(json.data?.tools) ? json.data.tools.length : 0;
+        setPresetMessage({
+          kind: "ok",
+          text: `${actionVerb} "${appSlug}" and discovered ${toolCount} tool(s).`,
+        });
+      }
+      window.dispatchEvent(new CustomEvent("ai-agent-config-changed"));
     } catch (err: any) {
       setPresetMessage({
         kind: "err",
         text: err?.message || "Failed to connect solid-api.",
       });
     } finally {
-      setConnectingPreset(false);
+      try {
+        if (shouldRefresh) {
+          await loadManagedApps();
+        }
+      } finally {
+        setConnectingPreset(false);
+      }
+    }
+  };
+
+  const handleConnectAiAgent = async () => {
+    setConnectingAiAgent(true);
+    setAiAgentMessage(null);
+    let shouldRefresh = false;
+    try {
+      const saved = await ensureSection1Saved();
+      if (!saved.ok) {
+        setAiAgentMessage({
+          kind: "err",
+          text: saved.error || "Failed to save api-agent URL first.",
+        });
+        return;
+      }
+      shouldRefresh = true;
+      const parsedTimeout = aiAgentTimeoutSecs().trim()
+        ? Number(aiAgentTimeoutSecs().trim())
+        : undefined;
+      const res = await fetch("/api/agent/apps", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mode: "ai_agent_preset",
+          slug: aiAgentSlug().trim() || "ai-agent",
+          endpoint: aiAgentEndpoint().trim(),
+          useTls: aiAgentUseTls(),
+          authType: aiAgentAuthType(),
+          username: aiAgentUsername().trim(),
+          password: aiAgentPassword(),
+          bearerToken: aiAgentBearerToken(),
+          timeoutSecs:
+            parsedTimeout !== undefined && Number.isFinite(parsedTimeout)
+              ? parsedTimeout
+              : undefined,
+          enabled: true,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) {
+        setAiAgentMessage({
+          kind: "err",
+          text: json.error || "Failed to register ai-agent in api-agent.",
+        });
+        return;
+      }
+      const actionVerb = json.data?.created ? "Registered" : "Updated";
+      const appSlug = json.data?.app?.slug || aiAgentSlug().trim() || "ai-agent";
+      if (json.data?.discoveryError) {
+        setAiAgentMessage({
+          kind: "warn",
+          text: `${actionVerb} "${appSlug}", but tool discovery failed: ${json.data.discoveryError}`,
+        });
+      } else {
+        const toolCount = Array.isArray(json.data?.tools) ? json.data.tools.length : 0;
+        setAiAgentMessage({
+          kind: "ok",
+          text: `${actionVerb} "${appSlug}" and discovered ${toolCount} tool(s).`,
+        });
+      }
+      window.dispatchEvent(new CustomEvent("ai-agent-config-changed"));
+    } catch (err: any) {
+      setAiAgentMessage({
+        kind: "err",
+        text: err?.message || "Failed to connect ai-agent.",
+      });
+    } finally {
+      try {
+        if (shouldRefresh) {
+          await loadManagedApps();
+        }
+      } finally {
+        setConnectingAiAgent(false);
+      }
     }
   };
 
@@ -516,6 +677,7 @@ export default function AiAgentConfigPage() {
         return;
       }
       await loadManagedApps();
+      window.dispatchEvent(new CustomEvent("ai-agent-config-changed"));
     } catch (err: any) {
       setAppsError(err?.message || "Failed to update app.");
     } finally {
@@ -536,6 +698,7 @@ export default function AiAgentConfigPage() {
         return;
       }
       await loadManagedApps();
+      window.dispatchEvent(new CustomEvent("ai-agent-config-changed"));
     } catch (err: any) {
       setAppsError(err?.message || "Failed to discover tools.");
     } finally {
@@ -557,6 +720,7 @@ export default function AiAgentConfigPage() {
         return;
       }
       await loadManagedApps();
+      window.dispatchEvent(new CustomEvent("ai-agent-config-changed"));
     } catch (err: any) {
       setAppsError(err?.message || "Failed to delete app.");
     } finally {
@@ -857,7 +1021,7 @@ export default function AiAgentConfigPage() {
                   <Input
                     value={defaultAppIdsText()}
                     onInput={(e) => setDefaultAppIdsText(e.currentTarget.value)}
-                    placeholder="solid-api (empty = all enabled apps)"
+                    placeholder="solid-api, ai-agent (empty = all enabled apps)"
                   />
                 </div>
 
@@ -881,7 +1045,7 @@ export default function AiAgentConfigPage() {
                     min="1"
                     value={defaultMaxSteps()}
                     onInput={(e) => setDefaultMaxSteps(e.currentTarget.value)}
-                    placeholder="10"
+                    placeholder="20"
                   />
                 </div>
 
@@ -894,7 +1058,7 @@ export default function AiAgentConfigPage() {
                     min="5000"
                     value={timeoutMs()}
                     onInput={(e) => setTimeoutMs(e.currentTarget.value)}
-                    placeholder="180000"
+                    placeholder="600000"
                   />
                 </div>
               </div>
@@ -941,186 +1105,383 @@ export default function AiAgentConfigPage() {
             </CardContent>
           </Card>
 
-          {/* Section 2: Connect solid-api & Managed Apps */}
+          {/* Section 2: Connect solid-api, ai-agent & Managed Apps */}
           <Card>
             <CardHeader>
               <CardTitle class="flex items-center gap-2 text-lg">
                 <Wrench size={18} class="text-indigo-400" aria-hidden="true" />
-                <span>2. Connect solid-api & Managed Apps</span>
+                <span>2. Connect Apps (solid-api &amp; ai-agent)</span>
               </CardTitle>
               <CardDescription>
-                Register <code class="font-mono">solid-api</code> inside <code class="font-mono">api-agent</code> and discover its tools automatically.
-                Save your <code class="font-mono">api-agent</code> URL above first if you changed it.
+                Register <code class="font-mono">solid-api</code> and{" "}
+                <code class="font-mono">ai-agent</code> inside{" "}
+                <code class="font-mono">api-agent</code> and discover their tools automatically.
+                Unsaved Section 1 connection settings above are saved automatically when registering.
               </CardDescription>
             </CardHeader>
             <CardContent class="space-y-6">
-              <div class="rounded-xl border border-zinc-800/80 bg-zinc-900/40 p-4 space-y-4">
-                <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                  <div>
-                    <h4 class="text-sm font-semibold text-white">Quick Connect solid-api</h4>
-                    <p class="text-xs text-zinc-400">
-                      Creates or updates the <code class="font-mono">solid-api</code> app in <code class="font-mono">api-agent</code> and runs tool discovery.
-                    </p>
-                  </div>
-                  <TabsList>
-                    <TabsTrigger
-                      active={presetProtocol() === "grpc"}
-                      onClick={() => switchPresetProtocol("grpc")}
-                    >
-                      gRPC (Reflection)
-                    </TabsTrigger>
-                    <TabsTrigger
-                      active={presetProtocol() === "mcp"}
-                      onClick={() => switchPresetProtocol("mcp")}
-                    >
-                      MCP (HTTP)
-                    </TabsTrigger>
-                  </TabsList>
-                </div>
-
-                <Show when={presetProtocol() === "mcp"}>
-                  <div class="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
-                    <AlertTriangle size={14} class="mt-0.5 shrink-0" aria-hidden="true" />
-                    <span>
-                      Note: <code class="font-mono">solid-api</code> defaults to{" "}
-                      <code class="font-mono">mcp.profile = &quot;research&quot;</code> (10 DB tools).
-                      Set <code class="font-mono">mcp.profile = &quot;full&quot;</code> or{" "}
-                      <code class="font-mono">&quot;platform&quot;</code> in <code class="font-mono">solid-api</code> to expose workflow, dashboard, and connection tools over MCP.
-                    </span>
-                  </div>
-                </Show>
-
-                <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
-                  <div class="space-y-1.5">
-                    <label class="text-xs font-semibold uppercase tracking-wide text-zinc-400">
-                      App Slug
-                    </label>
-                    <Input
-                      value={presetSlug()}
-                      onInput={(e) => setPresetSlug(e.currentTarget.value)}
-                      placeholder="solid-api"
-                    />
-                  </div>
-                  <div class="md:col-span-2 space-y-1.5">
-                    <label class="text-xs font-semibold uppercase tracking-wide text-zinc-400">
-                      {presetProtocol() === "grpc" ? "gRPC Endpoint" : "MCP Streamable HTTP URL"}
-                    </label>
-                    <Input
-                      value={presetEndpoint()}
-                      onInput={(e) => setPresetEndpoint(e.currentTarget.value)}
-                      placeholder={
-                        presetProtocol() === "grpc"
-                          ? "http://solid-api:50051"
-                          : "http://solid-api:50052/mcp"
-                      }
-                    />
-                  </div>
-                  <div class="space-y-1.5">
-                    <label class="text-xs font-semibold uppercase tracking-wide text-zinc-400">
-                      Auth Mode
-                    </label>
-                    <select
-                      value={presetAuthType()}
-                      onChange={(e) =>
-                        setPresetAuthType(e.currentTarget.value as "none" | "basic" | "bearer")
-                      }
-                      class="flex h-10 w-full rounded-xl border border-zinc-800 bg-zinc-900/60 px-3 py-2 text-sm text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-500/60"
-                    >
-                      <option value="basic">HTTP Basic (admin / admin_pw)</option>
-                      <option value="bearer">Bearer JWT</option>
-                      <option value="none">None (OAuth disabled)</option>
-                    </select>
-                  </div>
-
-                  <Show when={presetAuthType() === "basic"}>
-                    <div class="space-y-1.5">
-                      <label class="text-xs font-semibold uppercase tracking-wide text-zinc-400">
-                        Username
-                      </label>
-                      <Input
-                        value={presetUsername()}
-                        onInput={(e) => setPresetUsername(e.currentTarget.value)}
-                        placeholder="admin"
-                      />
+              <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                {/* Quick Connect solid-api */}
+                <div class="rounded-xl border border-zinc-800/80 bg-zinc-900/40 p-4 space-y-4 flex flex-col justify-between">
+                  <div class="space-y-4">
+                    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                      <div>
+                        <h4 class="text-sm font-semibold text-white">Quick Connect solid-api</h4>
+                        <p class="text-xs text-zinc-400">
+                          Creates or updates <code class="font-mono">solid-api</code> in{" "}
+                          <code class="font-mono">api-agent</code> and discovers management &amp; chart tools.
+                        </p>
+                      </div>
+                      <TabsList>
+                        <TabsTrigger
+                          active={presetProtocol() === "grpc"}
+                          onClick={() => switchPresetProtocol("grpc")}
+                        >
+                          gRPC
+                        </TabsTrigger>
+                        <TabsTrigger
+                          active={presetProtocol() === "mcp"}
+                          onClick={() => switchPresetProtocol("mcp")}
+                        >
+                          MCP
+                        </TabsTrigger>
+                      </TabsList>
                     </div>
-                    <div class="space-y-1.5">
-                      <label class="text-xs font-semibold uppercase tracking-wide text-zinc-400">
-                        Password
-                      </label>
-                      <Input
-                        type="password"
-                        value={presetPassword()}
-                        onInput={(e) => setPresetPassword(e.currentTarget.value)}
-                        placeholder="admin"
-                      />
-                    </div>
-                  </Show>
 
-                  <Show when={presetAuthType() === "bearer"}>
-                    <div class="md:col-span-2 space-y-1.5">
-                      <label class="text-xs font-semibold uppercase tracking-wide text-zinc-400">
-                        Bearer Token
-                      </label>
-                      <Input
-                        type="password"
-                        value={presetBearerToken()}
-                        onInput={(e) => setPresetBearerToken(e.currentTarget.value)}
-                        placeholder="JWT access token"
-                      />
-                    </div>
-                  </Show>
-                </div>
-
-                <div class="flex flex-wrap items-center justify-between gap-3">
-                  <Show when={presetProtocol() === "grpc"} fallback={<div />}>
-                    <label class="flex items-center gap-2 text-sm text-zinc-300 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={presetUseTls()}
-                        onChange={(e) => setPresetUseTls(e.currentTarget.checked)}
-                        class="h-4 w-4 accent-purple-500"
-                      />
-                      <span>Use TLS for gRPC channel</span>
-                    </label>
-                  </Show>
-                  <Button
-                    type="button"
-                    variant="primary"
-                    size="sm"
-                    onClick={handleConnectSolidApi}
-                    disabled={connectingPreset() || !presetEndpoint().trim() || !url().trim()}
-                  >
-                    <Show
-                      when={connectingPreset()}
-                      fallback={<Plug size={14} aria-hidden="true" />}
-                    >
-                      <Loader2 size={14} class="animate-spin" aria-hidden="true" />
+                    <Show when={presetProtocol() === "mcp"}>
+                      <div class="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+                        <AlertTriangle size={14} class="mt-0.5 shrink-0" aria-hidden="true" />
+                        <span>
+                          Note: <code class="font-mono">solid-api</code> defaults to{" "}
+                          <code class="font-mono">mcp.profile = &quot;research&quot;</code> (10 DB tools).
+                          Set <code class="font-mono">mcp.profile = &quot;full&quot;</code> or{" "}
+                          <code class="font-mono">&quot;platform&quot;</code> to expose workflow and dashboard tools over MCP.
+                        </span>
+                      </div>
                     </Show>
-                    <span>
-                      {connectingPreset() ? "Connecting..." : "Register & Discover solid-api"}
-                    </span>
-                  </Button>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div class="space-y-1.5">
+                        <label class="text-xs font-semibold uppercase tracking-wide text-zinc-400">
+                          App Slug
+                        </label>
+                        <Input
+                          value={presetSlug()}
+                          onInput={(e) => setPresetSlug(e.currentTarget.value)}
+                          placeholder="solid-api"
+                        />
+                      </div>
+                      <div class="space-y-1.5">
+                        <label class="text-xs font-semibold uppercase tracking-wide text-zinc-400">
+                          RPC Timeout (sec)
+                        </label>
+                        <Input
+                          type="number"
+                          min="1"
+                          value={presetTimeoutSecs()}
+                          onInput={(e) => setPresetTimeoutSecs(e.currentTarget.value)}
+                          placeholder="60"
+                        />
+                      </div>
+                      <div class="sm:col-span-2 space-y-1.5">
+                        <label class="text-xs font-semibold uppercase tracking-wide text-zinc-400">
+                          {presetProtocol() === "grpc" ? "gRPC Endpoint" : "MCP Streamable HTTP URL"}
+                        </label>
+                        <Input
+                          value={presetEndpoint()}
+                          onInput={(e) => setPresetEndpoint(e.currentTarget.value)}
+                          placeholder={
+                            presetProtocol() === "grpc"
+                              ? "http://solid-api:50051"
+                              : "http://solid-api:50052/mcp"
+                          }
+                        />
+                      </div>
+                      <div class="sm:col-span-2 space-y-1.5">
+                        <label class="text-xs font-semibold uppercase tracking-wide text-zinc-400">
+                          Auth Mode
+                        </label>
+                        <select
+                          value={presetAuthType()}
+                          onChange={(e) =>
+                            setPresetAuthType(e.currentTarget.value as "none" | "basic" | "bearer")
+                          }
+                          class="flex h-10 w-full rounded-xl border border-zinc-800 bg-zinc-900/60 px-3 py-2 text-sm text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-500/60"
+                        >
+                          <option value="basic">HTTP Basic (admin / admin_pw)</option>
+                          <option value="bearer">Bearer JWT</option>
+                          <option value="none">None (OAuth disabled)</option>
+                        </select>
+                      </div>
+
+                      <Show when={presetAuthType() === "basic"}>
+                        <div class="space-y-1.5">
+                          <label class="text-xs font-semibold uppercase tracking-wide text-zinc-400">
+                            Username
+                          </label>
+                          <Input
+                            value={presetUsername()}
+                            onInput={(e) => setPresetUsername(e.currentTarget.value)}
+                            placeholder="admin"
+                          />
+                        </div>
+                        <div class="space-y-1.5">
+                          <label class="text-xs font-semibold uppercase tracking-wide text-zinc-400">
+                            Password
+                          </label>
+                          <Input
+                            type="password"
+                            value={presetPassword()}
+                            onInput={(e) => setPresetPassword(e.currentTarget.value)}
+                            placeholder="admin"
+                          />
+                        </div>
+                      </Show>
+
+                      <Show when={presetAuthType() === "bearer"}>
+                        <div class="sm:col-span-2 space-y-1.5">
+                          <label class="text-xs font-semibold uppercase tracking-wide text-zinc-400">
+                            Bearer Token
+                          </label>
+                          <Input
+                            type="password"
+                            value={presetBearerToken()}
+                            onInput={(e) => setPresetBearerToken(e.currentTarget.value)}
+                            placeholder="JWT access token"
+                          />
+                        </div>
+                      </Show>
+                    </div>
+                  </div>
+
+                  <div class="space-y-3 pt-2">
+                    <div class="flex flex-wrap items-center justify-between gap-3">
+                      <Show when={presetProtocol() === "grpc"} fallback={<div />}>
+                        <label class="flex items-center gap-2 text-sm text-zinc-300 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={presetUseTls()}
+                            onChange={(e) => setPresetUseTls(e.currentTarget.checked)}
+                            class="h-4 w-4 accent-purple-500"
+                          />
+                          <span>Use TLS for gRPC channel</span>
+                        </label>
+                      </Show>
+                      <Button
+                        type="button"
+                        variant="primary"
+                        size="sm"
+                        onClick={handleConnectSolidApi}
+                        disabled={connectingPreset() || !presetEndpoint().trim() || !url().trim()}
+                      >
+                        <Show
+                          when={connectingPreset()}
+                          fallback={<Plug size={14} aria-hidden="true" />}
+                        >
+                          <Loader2 size={14} class="animate-spin" aria-hidden="true" />
+                        </Show>
+                        <span>
+                          {connectingPreset() ? "Connecting..." : "Register & Discover solid-api"}
+                        </span>
+                      </Button>
+                    </div>
+
+                    <Show when={presetMessage()}>
+                      {(msg) => (
+                        <div
+                          class={`flex items-center gap-2 rounded-lg border px-3 py-2 text-xs ${
+                            msg().kind === "ok"
+                              ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                              : msg().kind === "warn"
+                                ? "border-amber-500/30 bg-amber-500/10 text-amber-200"
+                                : "border-rose-500/30 bg-rose-500/10 text-rose-300"
+                          }`}
+                        >
+                          <Show
+                            when={msg().kind === "ok"}
+                            fallback={<AlertTriangle size={14} class="shrink-0" aria-hidden="true" />}
+                          >
+                            <CheckCircle2 size={14} class="shrink-0" aria-hidden="true" />
+                          </Show>
+                          <span>{msg().text}</span>
+                        </div>
+                      )}
+                    </Show>
+                  </div>
                 </div>
 
-                <Show when={presetMessage()}>
-                  {(msg) => (
-                    <div
-                      class={`flex items-center gap-2 rounded-lg border px-3 py-2 text-xs ${
-                        msg().kind === "ok"
-                          ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
-                          : "border-rose-500/30 bg-rose-500/10 text-rose-300"
-                      }`}
-                    >
-                      <Show
-                        when={msg().kind === "ok"}
-                        fallback={<AlertTriangle size={14} aria-hidden="true" />}
-                      >
-                        <CheckCircle2 size={14} aria-hidden="true" />
-                      </Show>
-                      <span>{msg().text}</span>
+                {/* Quick Connect ai-agent (Deep Research) */}
+                <div class="rounded-xl border border-purple-500/25 bg-zinc-900/40 p-4 space-y-4 flex flex-col justify-between">
+                  <div class="space-y-4">
+                    <div class="flex items-start justify-between gap-3">
+                      <div>
+                        <h4 class="text-sm font-semibold text-white flex items-center gap-1.5">
+                          <Sparkles size={14} class="text-purple-400" aria-hidden="true" />
+                          <span>Quick Connect ai-agent (Deep Research)</span>
+                        </h4>
+                        <p class="text-xs text-zinc-400">
+                          Connects <code class="font-mono">ai-agent</code> via gRPC Reflection for{" "}
+                          <code class="font-mono">ResearchDataset</code> &amp; autonomous research.
+                        </p>
+                      </div>
+                      <Badge variant="purple" size="sm">
+                        gRPC Reflection
+                      </Badge>
                     </div>
-                  )}
-                </Show>
+
+                    <div class="flex items-start gap-2 rounded-lg border border-purple-500/25 bg-purple-500/10 px-3 py-2 text-xs text-purple-200">
+                      <AlertTriangle size={14} class="mt-0.5 shrink-0 text-purple-300" aria-hidden="true" />
+                      <span>
+                        <code class="font-mono">ai-agent</code> allows unauthenticated gRPC reflection by default. When gRPC auth is enabled, RPC calls (and reflection if disabled) require{" "}
+                        <strong>Basic</strong> (<code class="font-mono">admin</code> + password from OpenBao{" "}
+                        <code class="font-mono">kv/ai/config</code> or <code class="font-mono">ADMIN_PASSWORD</code>) or a{" "}
+                        <strong>Bearer</strong> token. Choose <strong>None</strong> if auth is disabled.
+                      </span>
+                    </div>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div class="space-y-1.5">
+                        <label class="text-xs font-semibold uppercase tracking-wide text-zinc-400">
+                          App Slug
+                        </label>
+                        <Input
+                          value={aiAgentSlug()}
+                          onInput={(e) => setAiAgentSlug(e.currentTarget.value)}
+                          placeholder="ai-agent"
+                        />
+                      </div>
+                      <div class="space-y-1.5">
+                        <label class="text-xs font-semibold uppercase tracking-wide text-zinc-400">
+                          RPC Timeout (sec)
+                        </label>
+                        <Input
+                          type="number"
+                          min="1"
+                          value={aiAgentTimeoutSecs()}
+                          onInput={(e) => setAiAgentTimeoutSecs(e.currentTarget.value)}
+                          placeholder="600"
+                        />
+                      </div>
+                      <div class="sm:col-span-2 space-y-1.5">
+                        <label class="text-xs font-semibold uppercase tracking-wide text-zinc-400">
+                          gRPC Endpoint
+                        </label>
+                        <Input
+                          value={aiAgentEndpoint()}
+                          onInput={(e) => setAiAgentEndpoint(e.currentTarget.value)}
+                          placeholder="http://ai-agent:50051"
+                        />
+                      </div>
+                      <div class="sm:col-span-2 space-y-1.5">
+                        <label class="text-xs font-semibold uppercase tracking-wide text-zinc-400">
+                          Auth Mode
+                        </label>
+                        <select
+                          value={aiAgentAuthType()}
+                          onChange={(e) =>
+                            setAiAgentAuthType(e.currentTarget.value as "none" | "basic" | "bearer")
+                          }
+                          class="flex h-10 w-full rounded-xl border border-zinc-800 bg-zinc-900/60 px-3 py-2 text-sm text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-500/60"
+                        >
+                          <option value="basic">HTTP Basic (admin / OpenBao password)</option>
+                          <option value="bearer">Bearer Token</option>
+                          <option value="none">None (gRPC auth disabled)</option>
+                        </select>
+                      </div>
+
+                      <Show when={aiAgentAuthType() === "basic"}>
+                        <div class="space-y-1.5">
+                          <label class="text-xs font-semibold uppercase tracking-wide text-zinc-400">
+                            Username
+                          </label>
+                          <Input
+                            value={aiAgentUsername()}
+                            onInput={(e) => setAiAgentUsername(e.currentTarget.value)}
+                            placeholder="admin"
+                          />
+                        </div>
+                        <div class="space-y-1.5">
+                          <label class="text-xs font-semibold uppercase tracking-wide text-zinc-400">
+                            Password
+                          </label>
+                          <Input
+                            type="password"
+                            value={aiAgentPassword()}
+                            onInput={(e) => setAiAgentPassword(e.currentTarget.value)}
+                            placeholder="OpenBao / ADMIN_PASSWORD"
+                          />
+                        </div>
+                      </Show>
+
+                      <Show when={aiAgentAuthType() === "bearer"}>
+                        <div class="sm:col-span-2 space-y-1.5">
+                          <label class="text-xs font-semibold uppercase tracking-wide text-zinc-400">
+                            Bearer Token
+                          </label>
+                          <Input
+                            type="password"
+                            value={aiAgentBearerToken()}
+                            onInput={(e) => setAiAgentBearerToken(e.currentTarget.value)}
+                            placeholder="Static or JWT bearer token"
+                          />
+                        </div>
+                      </Show>
+                    </div>
+                  </div>
+
+                  <div class="space-y-3 pt-2">
+                    <div class="flex flex-wrap items-center justify-between gap-3">
+                      <label class="flex items-center gap-2 text-sm text-zinc-300 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={aiAgentUseTls()}
+                          onChange={(e) => setAiAgentUseTls(e.currentTarget.checked)}
+                          class="h-4 w-4 accent-purple-500"
+                        />
+                        <span>Use TLS for gRPC channel</span>
+                      </label>
+                      <Button
+                        type="button"
+                        variant="primary"
+                        size="sm"
+                        onClick={handleConnectAiAgent}
+                        disabled={connectingAiAgent() || !aiAgentEndpoint().trim() || !url().trim()}
+                      >
+                        <Show
+                          when={connectingAiAgent()}
+                          fallback={<Plug size={14} aria-hidden="true" />}
+                        >
+                          <Loader2 size={14} class="animate-spin" aria-hidden="true" />
+                        </Show>
+                        <span>
+                          {connectingAiAgent() ? "Connecting..." : "Register & Discover ai-agent"}
+                        </span>
+                      </Button>
+                    </div>
+
+                    <Show when={aiAgentMessage()}>
+                      {(msg) => (
+                        <div
+                          class={`flex items-center gap-2 rounded-lg border px-3 py-2 text-xs ${
+                            msg().kind === "ok"
+                              ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                              : msg().kind === "warn"
+                                ? "border-amber-500/30 bg-amber-500/10 text-amber-200"
+                                : "border-rose-500/30 bg-rose-500/10 text-rose-300"
+                          }`}
+                        >
+                          <Show
+                            when={msg().kind === "ok"}
+                            fallback={<AlertTriangle size={14} class="shrink-0" aria-hidden="true" />}
+                          >
+                            <CheckCircle2 size={14} class="shrink-0" aria-hidden="true" />
+                          </Show>
+                          <span>{msg().text}</span>
+                        </div>
+                      )}
+                    </Show>
+                  </div>
+                </div>
               </div>
 
               {/* Managed Apps List */}
@@ -1156,7 +1517,8 @@ export default function AiAgentConfigPage() {
                   fallback={
                     <div class="rounded-xl border border-dashed border-zinc-800 px-4 py-8 text-center text-sm text-zinc-500">
                       No managed apps loaded yet. Connect <code class="font-mono">api-agent</code> and click{" "}
-                      <span class="text-zinc-300">Register &amp; Discover solid-api</span> above.
+                      <span class="text-zinc-300">Register &amp; Discover solid-api</span> or{" "}
+                      <span class="text-zinc-300">Register &amp; Discover ai-agent</span> above.
                     </div>
                   }
                 >

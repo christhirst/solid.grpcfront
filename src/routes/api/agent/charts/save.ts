@@ -68,6 +68,14 @@ export async function POST(event: APIEvent) {
       typeof body.source?.query === "string" ? body.source.query.trim() : "";
     const sourceDatabase =
       typeof body.source?.database === "string" ? body.source.database.trim() : "";
+    const sourceNamespace =
+      typeof body.source?.namespace === "string" ? body.source.namespace.trim() : "";
+    const sourceConnectionId =
+      typeof body.source?.connectionId === "string"
+        ? body.source.connectionId.trim()
+        : typeof body.source?.connection_id === "string"
+          ? body.source.connection_id.trim()
+          : "";
 
     const useLiveQuery = Boolean(sourceQuery && ctx.capabilities.canManageDatabase);
     if (!useLiveQuery && data.length === 0) {
@@ -128,6 +136,8 @@ export async function POST(event: APIEvent) {
             category: "source",
             direction: "read",
             databaseName: sourceDatabase,
+            ...(sourceNamespace ? { databaseNs: sourceNamespace } : {}),
+            ...(sourceConnectionId ? { connectionId: sourceConnectionId } : {}),
             requestBodyTemplate: sourceQuery,
           },
           {
