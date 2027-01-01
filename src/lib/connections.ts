@@ -335,6 +335,7 @@ export async function fetchPreRequestToken(rawConfig: {
   tokenPath?: string;
   caId?: string;
   acceptInvalidCert?: boolean;
+  timeoutMs?: number;
 }): Promise<{ success: boolean; token?: string; response?: any; latencyMs?: number; error?: string }> {
   const { resolveObjectSecrets } = await import("~/lib/openbao");
   const config = await resolveObjectSecrets(rawConfig);
@@ -507,6 +508,9 @@ export async function fetchPreRequestToken(rawConfig: {
         };
       }
     }
+
+    const effectiveTimeoutMs = Number(rawConfig.timeoutMs) > 0 ? Number(rawConfig.timeoutMs) : 15000;
+    fetchOptions.signal = AbortSignal.timeout(effectiveTimeoutMs);
 
     const res = await fetch(targetUrl, fetchOptions);
     const latencyMs = Date.now() - startTime;

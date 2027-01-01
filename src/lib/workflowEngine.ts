@@ -172,16 +172,18 @@ export function normalizeWorkflowChannelId(workflowId: string): string {
 }
 
 export function emitWorkflowEvent(runId: string, workflowId: string, type: string, data: any) {
+  const rawRunDbId = extractRunDbId(runId);
+  const canonicalRunId = rawRunDbId ? `workflow_run:${rawRunDbId}` : runId;
   const payload = {
-    runId,
+    runId: canonicalRunId,
     workflowId,
     type,
     data,
     timestamp: new Date().toISOString(),
   };
   const serialized = JSON.stringify(payload);
-  workflowStreamManager.emit(`run:${runId}`, payload);
-  publishEvent(`run:${runId}`, serialized).catch(() => {});
+  workflowStreamManager.emit(`run:${canonicalRunId}`, payload);
+  publishEvent(`run:${canonicalRunId}`, serialized).catch(() => {});
   const cleanChannelId = normalizeWorkflowChannelId(workflowId);
   if (cleanChannelId) {
     workflowStreamManager.emit(`wf:${cleanChannelId}`, payload);
@@ -1701,21 +1703,42 @@ async function _runWorkflowBackground(
       caCert?: string;
       acceptInvalidCert?: boolean;
       metadata?: Record<string, string>;
+      timeoutMs?: number;
     }): Promise<{ descriptorSet?: string; error?: string }> => {
       const addr = (opts.serverAddress || "").trim();
       if (!addr) {
         return Promise.resolve({ error: "gRPC server address is empty" });
       }
+      const effectiveReflTimeoutMs =
+        Number(opts.timeoutMs) > 0 ? Math.min(8000, Math.max(50, Number(opts.timeoutMs))) : 8000;
       const cacheKey = `${addr}|${opts.useTls ? "1" : "0"}|${opts.caId || ""}|${opts.acceptInvalidCert ? "1" : "0"}`;
       const existing = runReflectionCache.get(cacheKey);
-      if (existing) return existing;
+      if (existing) {
+        if (effectiveReflTimeoutMs >= 8000) return existing;
+        return new Promise((resolve) => {
+          let done = false;
+          const timer = setTimeout(() => {
+            if (!done) {
+              done = true;
+              resolve({ error: `gRPC reflection timed out after ${effectiveReflTimeoutMs}ms` });
+            }
+          }, effectiveReflTimeoutMs);
+          existing.then((res) => {
+            if (!done) {
+              done = true;
+              clearTimeout(timer);
+              resolve(res);
+            }
+          });
+        });
+      }
       const p = reflectGrpcServices({
         serverAddress: addr,
         useTls: opts.useTls,
         caCert: opts.caCert,
         acceptInvalidCert: opts.acceptInvalidCert,
         metadata: opts.metadata,
-        timeoutMs: 8000,
+        timeoutMs: effectiveReflTimeoutMs,
       })
         .then((schema) => ({ descriptorSet: schema.descriptorSet }))
         .catch((err: any) => ({ error: err?.message || String(err) }));
@@ -2222,6 +2245,7 @@ async function _runWorkflowBackground(
       }
 
       if (step.type === "grpc_stream") {
+        const streamStepStart = Date.now();
         let requestPayload: any;
         const exactMatch = (step.requestBodyTemplate || "").trim().match(/^\{\{\s*([^{}]+?)\s*\}\}$/);
         if (exactMatch) {
@@ -2318,6 +2342,8 @@ async function _runWorkflowBackground(
             headers: maskSensitiveHeaders(metadata),
           });
         }
+        const grpcStreamTimeoutMs =
+          Number((step as any).timeoutMs) > 0 ? Number((step as any).timeoutMs) : connTimeoutMs;
         const stepCaCert = await resolveCaCert(stepCaId);
         let effectiveStreamDescriptorSet = streamDescriptorSet;
         if (!stepProtoContent && resolvedStreamAddr) {
@@ -2333,24 +2359,46 @@ async function _runWorkflowBackground(
               return compat.methodMissing || compat.unknownKeys.length > 0;
             })();
           if (needsRefresh) {
-            const reflected = await resolveRunGrpcReflection({
-              serverAddress: resolvedStreamAddr,
-              useTls: streamUseTls,
-              caId: stepCaId,
-              caCert: stepCaCert,
-              acceptInvalidCert: stepCaId === ACCEPT_ALL_CA || step.acceptInvalidCert,
-              metadata,
-            });
-            if (reflected.descriptorSet) {
-              effectiveStreamDescriptorSet = reflected.descriptorSet;
-            } else if (!effectiveStreamDescriptorSet && reflected.error) {
-              streamError = `No .proto schema provided and live gRPC reflection on '${resolvedStreamAddr}' failed: ${reflected.error}`;
+            const remainingForReflection =
+              grpcStreamTimeoutMs !== undefined
+                ? grpcStreamTimeoutMs - (Date.now() - streamStepStart)
+                : 8000;
+            if (grpcStreamTimeoutMs !== undefined && remainingForReflection <= 0) {
+              streamError = `gRPC stream step timed out after ${grpcStreamTimeoutMs}ms before reflection could start`;
+            } else {
+              const reflected = await resolveRunGrpcReflection({
+                serverAddress: resolvedStreamAddr,
+                useTls: streamUseTls,
+                caId: stepCaId,
+                caCert: stepCaCert,
+                acceptInvalidCert: stepCaId === ACCEPT_ALL_CA || step.acceptInvalidCert,
+                metadata,
+                timeoutMs: Math.min(8000, Math.max(50, remainingForReflection)),
+              });
+              if (reflected.descriptorSet) {
+                effectiveStreamDescriptorSet = reflected.descriptorSet;
+              } else if (!effectiveStreamDescriptorSet && reflected.error) {
+                streamError = `No .proto schema provided and live gRPC reflection on '${resolvedStreamAddr}' failed: ${reflected.error}`;
+              }
             }
           }
         }
-        const grpcStreamTimeoutMs = Number((step as any).timeoutMs) > 0 ? Number((step as any).timeoutMs) : connTimeoutMs;
+        const remainingStreamMs =
+          grpcStreamTimeoutMs !== undefined
+            ? grpcStreamTimeoutMs - (Date.now() - streamStepStart)
+            : undefined;
+        if (!streamError && grpcStreamTimeoutMs !== undefined && remainingStreamMs !== undefined && remainingStreamMs <= 0) {
+          streamError = `gRPC stream step timed out after ${grpcStreamTimeoutMs}ms before stream could start`;
+        }
         if (!streamError) {
           await new Promise<void>((resolve) => {
+            let resolved = false;
+            const finish = () => {
+              if (!resolved) {
+                resolved = true;
+                resolve();
+              }
+            };
             executeGrpcStreamCall(
               {
                 protoContent: stepProtoContent,
@@ -2363,7 +2411,7 @@ async function _runWorkflowBackground(
                 methodName: step.methodName || "",
                 requestBody: requestPayload,
                 metadata,
-                timeoutMs: grpcStreamTimeoutMs,
+                timeoutMs: remainingStreamMs,
               },
 
               (chunk) => {
@@ -2375,13 +2423,17 @@ async function _runWorkflowBackground(
               },
               (err) => {
                 streamError = err.message || String(err);
-                resolve();
+                finish();
               },
-              () => resolve()
-            );
+              () => finish()
+            ).catch((err) => {
+              streamError = err?.message || String(err);
+              finish();
+            });
           });
         }
 
+        const streamLatencyMs = Date.now() - streamStepStart;
         const success = !streamError;
         context.steps[step.id] = {
           request: requestPayload,
@@ -2396,14 +2448,15 @@ async function _runWorkflowBackground(
           request: requestPayload,
           response: chunks,
           error: streamError,
+          latencyMs: streamLatencyMs,
         });
 
         if (!success) {
-          emitWorkflowEvent(runId, workflow.id || "", "step_failed", { stepId: step.id, error: streamError });
+          emitWorkflowEvent(runId, workflow.id || "", "step_failed", { stepId: step.id, error: streamError, latencyMs: streamLatencyMs });
           return "abort";
         }
 
-        emitWorkflowEvent(runId, workflow.id || "", "step_complete", { stepId: step.id, response: chunks });
+        emitWorkflowEvent(runId, workflow.id || "", "step_complete", { stepId: step.id, response: chunks, latencyMs: streamLatencyMs });
         return "continue";
       }
 
@@ -4301,6 +4354,7 @@ async function _runWorkflowBackground(
         return "continue";
       }
 
+      const grpcStepStart = Date.now();
       emitWorkflowEvent(runId, workflow.id || "", "step_start", {
         stepId: step.id,
         stepType: "grpc",
@@ -4407,6 +4461,8 @@ async function _runWorkflowBackground(
           headers: maskSensitiveHeaders(metadata),
         });
       }
+      const grpcStepTimeoutMs =
+        Number((step as any).timeoutMs) > 0 ? Number((step as any).timeoutMs) : connTimeoutMs;
       const resolvedCaCert = await resolveCaCert(stepCaId);
       let effectiveDescriptorSet = descriptorSet;
       let reflectionFallbackError: string | undefined;
@@ -4423,23 +4479,39 @@ async function _runWorkflowBackground(
             return compat.methodMissing || compat.unknownKeys.length > 0;
           })();
         if (needsRefresh) {
-          const reflected = await resolveRunGrpcReflection({
-            serverAddress: resolvedGrpcAddr,
-            useTls: grpcUseTls,
-            caId: stepCaId,
-            caCert: resolvedCaCert,
-            acceptInvalidCert: stepCaId === ACCEPT_ALL_CA || step.acceptInvalidCert,
-            metadata,
-          });
-          if (reflected.descriptorSet) {
-            effectiveDescriptorSet = reflected.descriptorSet;
-          } else if (!effectiveDescriptorSet && reflected.error) {
-            reflectionFallbackError = `No .proto schema provided and live gRPC reflection on '${resolvedGrpcAddr}' failed: ${reflected.error}`;
+          const remainingForReflection =
+            grpcStepTimeoutMs !== undefined
+              ? grpcStepTimeoutMs - (Date.now() - grpcStepStart)
+              : 8000;
+          if (grpcStepTimeoutMs !== undefined && remainingForReflection <= 0) {
+            reflectionFallbackError = `gRPC step timed out after ${grpcStepTimeoutMs}ms before reflection could start`;
+          } else {
+            const reflected = await resolveRunGrpcReflection({
+              serverAddress: resolvedGrpcAddr,
+              useTls: grpcUseTls,
+              caId: stepCaId,
+              caCert: resolvedCaCert,
+              acceptInvalidCert: stepCaId === ACCEPT_ALL_CA || step.acceptInvalidCert,
+              metadata,
+              timeoutMs: Math.min(8000, Math.max(50, remainingForReflection)),
+            });
+            if (reflected.descriptorSet) {
+              effectiveDescriptorSet = reflected.descriptorSet;
+            } else if (!effectiveDescriptorSet && reflected.error) {
+              reflectionFallbackError = `No .proto schema provided and live gRPC reflection on '${resolvedGrpcAddr}' failed: ${reflected.error}`;
+            }
           }
         }
       }
+      const remainingGrpcMs =
+        grpcStepTimeoutMs !== undefined
+          ? grpcStepTimeoutMs - (Date.now() - grpcStepStart)
+          : undefined;
+      if (!reflectionFallbackError && grpcStepTimeoutMs !== undefined && remainingGrpcMs !== undefined && remainingGrpcMs <= 0) {
+        reflectionFallbackError = `gRPC step timed out after ${grpcStepTimeoutMs}ms before call could start`;
+      }
       const execResult = reflectionFallbackError
-        ? { success: false, error: reflectionFallbackError, latencyMs: 0 }
+        ? { success: false, error: reflectionFallbackError, latencyMs: Date.now() - grpcStepStart }
         : await executeGrpcCall({
             protoContent: stepProtoContent,
             descriptorSet: effectiveDescriptorSet,
@@ -4451,7 +4523,7 @@ async function _runWorkflowBackground(
             methodName: step.methodName || "",
             requestBody: requestPayload,
             metadata,
-            timeoutMs: Number((step as any).timeoutMs) > 0 ? Number((step as any).timeoutMs) : connTimeoutMs,
+            timeoutMs: remainingGrpcMs,
           });
 
 

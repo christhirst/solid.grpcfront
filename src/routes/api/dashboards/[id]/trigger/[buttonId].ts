@@ -119,7 +119,7 @@ export async function POST(event: APIEvent) {
     });
   }
 
-  const runId = `run:${uuidv4()}`;
+  const runId = `workflow_run:${uuidv4()}`;
   const $user = await buildWorkflowUserContext(event.request, db);
   const triggerOrigin = {
     source: "dashboard" as const,

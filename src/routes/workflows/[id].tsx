@@ -3325,7 +3325,7 @@ export default function WorkflowBuilder() {
                                     </div>
                                     <TimeoutOverrideField
                                       label="Override Timeout (ms)"
-                                      placeholder="Default (15000ms)"
+                                      placeholder={step.type === "grpc_stream" ? "Default (60000ms)" : "Default (15000ms)"}
                                       value={step.timeoutMs}
                                       onChange={(ms) => updateStep(index(), "timeoutMs", ms)}
                                     />
@@ -3392,7 +3392,7 @@ export default function WorkflowBuilder() {
                                 </div>
                                 <TimeoutOverrideField
                                   label="Timeout (ms)"
-                                  placeholder="Default (15000ms)"
+                                  placeholder={step.type === "grpc_stream" ? "Default (60000ms)" : "Default (15000ms)"}
                                   value={step.timeoutMs}
                                   onChange={(ms) => updateStep(index(), "timeoutMs", ms)}
                                 />
@@ -3758,7 +3758,7 @@ export default function WorkflowBuilder() {
                                 </div>
                                 <TimeoutOverrideField
                                   label="Timeout (ms)"
-                                  placeholder="Default (15000ms)"
+                                  placeholder={step.type === "grpc_stream" ? "Default (60000ms)" : "Default (15000ms)"}
                                   value={step.timeoutMs}
                                   onChange={(ms) => updateStep(index(), "timeoutMs", ms)}
                                 />
@@ -7096,11 +7096,25 @@ function formatTraceTimestamp(ts?: string): string {
 }
 
 const TIMEOUT_PRESETS: Array<{ label: string; ms: number }> = [
+  { label: "3s", ms: 3000 },
   { label: "15s", ms: 15000 },
   { label: "60s", ms: 60000 },
   { label: "5m", ms: 300000 },
   { label: "15m", ms: 900000 },
 ];
+
+function formatTimeoutHint(ms: number): string {
+  if (ms >= 60000) {
+    const mins = Math.floor(ms / 60000);
+    const secs = Math.round((ms % 60000) / 1000);
+    return secs > 0 ? `${mins}m ${secs}s` : `${mins}m`;
+  }
+  if (ms >= 1000) {
+    const secs = ms / 1000;
+    return Number.isInteger(secs) ? `${secs}s` : `${secs.toFixed(1)}s`;
+  }
+  return `${ms}ms`;
+}
 
 function TimeoutOverrideField(props: {
   label?: string;
@@ -7108,11 +7122,30 @@ function TimeoutOverrideField(props: {
   value?: number;
   onChange: (ms: number | undefined) => void;
 }) {
+  const numericValue = () => {
+    const n = Number(props.value);
+    return Number.isFinite(n) && n > 0 ? n : 0;
+  };
+  const isSuspiciouslyShort = () => numericValue() > 0 && numericValue() < 100;
+
   return (
     <div>
       <div class="mb-1 flex items-center justify-between gap-1">
-        <label class="block text-[11px] text-zinc-400">{props.label || "Override Timeout (ms)"}</label>
-        <div class="flex items-center gap-1">
+        <div class="flex items-center gap-1.5 min-w-0">
+          <label class="block text-[11px] text-zinc-400 truncate">{props.label || "Override Timeout (ms)"}</label>
+          <Show when={numericValue() > 0}>
+            <span
+              class={`text-[10px] font-mono px-1 py-0.5 rounded border ${
+                isSuspiciouslyShort()
+                  ? "border-amber-500/40 bg-amber-500/15 text-amber-300"
+                  : "border-white/[0.08] bg-[#0c0c14] text-zinc-400"
+              }`}
+            >
+              {formatTimeoutHint(numericValue())}
+            </span>
+          </Show>
+        </div>
+        <div class="flex items-center gap-1 shrink-0">
           <For each={TIMEOUT_PRESETS}>
             {(preset) => (
               <button
@@ -7134,7 +7167,11 @@ function TimeoutOverrideField(props: {
         type="number"
         min="100"
         step="1000"
-        class="w-full rounded-lg border border-white/[0.08] bg-[#0c0c14] p-2 text-xs text-white font-mono focus:border-blue-500 focus:outline-none"
+        class={`w-full rounded-lg border bg-[#0c0c14] p-2 text-xs text-white font-mono focus:outline-none ${
+          isSuspiciouslyShort()
+            ? "border-amber-500/50 focus:border-amber-400"
+            : "border-white/[0.08] focus:border-blue-500"
+        }`}
         placeholder={props.placeholder || "Inherited / Default"}
         value={props.value ?? ""}
         onInput={(e) => {
@@ -7143,6 +7180,20 @@ function TimeoutOverrideField(props: {
           props.onChange(Number.isFinite(parsed) && parsed > 0 ? parsed : undefined);
         }}
       />
+      <Show when={isSuspiciouslyShort()}>
+        <div class="mt-1 flex items-center justify-between gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-1 text-[11px] text-amber-200">
+          <span>
+            {numericValue()}ms is under 100ms — did you mean {numericValue()}s ({numericValue() * 1000}ms)?
+          </span>
+          <button
+            type="button"
+            onClick={() => props.onChange(numericValue() * 1000)}
+            class="shrink-0 rounded border border-amber-400/50 bg-amber-500/20 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-100 hover:bg-amber-500/30 transition-colors"
+          >
+            Use {numericValue()}s
+          </button>
+        </div>
+      </Show>
     </div>
   );
 }

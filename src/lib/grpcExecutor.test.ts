@@ -421,6 +421,69 @@ describe("grpcExecutor proto and client caching", () => {
     expect(transportErr.success).toBe(false);
     expect(transportErr.errorSource).toBe("transport");
   });
+
+  it("handles server-streaming RPC invoked via executeGrpcCall without crashing or hanging", async () => {
+    const net = await import("node:net");
+    const { serverAddress } = await startComplexServer();
+
+    // Blackhole TCP server with short timeout must resolve cleanly with DEADLINE_EXCEEDED (no EventEmitter crash)
+    const blackhole = net.createServer(() => {});
+    await new Promise<void>((resolve) => blackhole.listen(0, "127.0.0.1", resolve));
+    const blackholePort = (blackhole.address() as { port: number }).port;
+    try {
+      const timeoutRes = await executeGrpcCall({
+        protoContent: MULTI_COMPLEX_PROTO,
+        serverAddress: `127.0.0.1:${blackholePort}`,
+        serviceName: "multi.v1.ComplexService",
+        methodName: "StreamServer",
+        requestBody: { itemName: "crash-repro" },
+        useTls: false,
+        timeoutMs: 80,
+      });
+      expect(timeoutRes.success).toBe(false);
+      expect(timeoutRes.grpcCodeName).toBe("DEADLINE_EXCEEDED");
+    } finally {
+      blackhole.close();
+    }
+
+    // Live finite server stream invoked via executeGrpcCall collects chunks into an array
+    const liveRes = await executeGrpcCall({
+      protoContent: MULTI_COMPLEX_PROTO,
+      serverAddress,
+      serviceName: "multi.v1.ComplexService",
+      methodName: "StreamServer",
+      requestBody: { itemName: "delegated" },
+      useTls: false,
+      timeoutMs: 3000,
+    });
+    expect(liveRes.success).toBe(true);
+    expect(Array.isArray(liveRes.data)).toBe(true);
+    expect(liveRes.data).toHaveLength(2);
+    expect(liveRes.data[0].echo_name).toBe("delegated:1");
+  });
+
+  it("executes unary RPC via executeGrpcStreamCall cleanly without argument error", async () => {
+    const { serverAddress } = await startComplexServer();
+    const chunks: any[] = [];
+    await new Promise<void>((resolve, reject) => {
+      executeGrpcStreamCall(
+        {
+          protoContent: MULTI_COMPLEX_PROTO,
+          serverAddress,
+          serviceName: "multi.v1.ComplexService",
+          methodName: "ProcessItem",
+          requestBody: { itemName: "unary-via-stream" },
+          useTls: false,
+          timeoutMs: 3000,
+        },
+        (c) => chunks.push(c),
+        reject,
+        resolve
+      );
+    });
+    expect(chunks).toHaveLength(1);
+    expect(chunks[0].echo_name).toBe("unary-via-stream");
+  });
 });
 
 describe("protoParser schema extraction and skeletons", () => {

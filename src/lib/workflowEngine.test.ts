@@ -1,12 +1,14 @@
 import { describe, expect, it } from "bun:test";
 import * as grpc from "@grpc/grpc-js";
 import * as loader from "@grpc/proto-loader";
+import * as net from "node:net";
 import protobuf from "protobufjs";
 import descriptor from "protobufjs/ext/descriptor/index.js";
 import { buildAccessContext } from "./groupAuth";
 import {
   buildExecutionWaves,
   decideWorkflowApproval,
+  emitWorkflowEvent,
   evaluatePayload,
   normalizeWorkflowChannelId,
   runWorkflowBackground,
@@ -2554,6 +2556,68 @@ describe("Runtime gRPC server reflection fallback", () => {
       expect(log.response).toEqual({ saved_kind: "POLICY_KIND_APP" });
     } finally {
       server.forceShutdown();
+    }
+  });
+
+  it("caps gRPC reflection timeout to grpc_stream step timeoutMs and logs latencyMs", async () => {
+    const tcpServer = net.createServer(() => {
+      /* hold TCP open without answering reflection */
+    });
+    await new Promise<void>((resolve) => tcpServer.listen(0, "127.0.0.1", resolve));
+    const tcpPort = (tcpServer.address() as net.AddressInfo).port;
+
+    try {
+      const wf: WorkflowDefinition = {
+        id: "workflow:stream-refl-timeout",
+        name: "Stream Reflection Timeout",
+        direction: "read",
+        protoContent: "",
+        serverAddress: `127.0.0.1:${tcpPort}`,
+        useTls: false,
+        steps: [
+          {
+            id: "step_stream",
+            type: "grpc_stream",
+            connectionMode: "custom",
+            serverAddress: `127.0.0.1:${tcpPort}`,
+            serviceName: "demo.v1.StreamService",
+            methodName: "Watch",
+            requestBodyTemplate: "{}",
+            timeoutMs: 1200,
+          },
+        ],
+      };
+      const db = createMockDb({ "stream-refl-timeout": wf });
+      const t0 = Date.now();
+      await runWorkflowBackground(wf, "workflow_run:run-stream-refl-timeout", {}, db);
+      const elapsed = Date.now() - t0;
+
+      const run = db.runs.get("run-stream-refl-timeout");
+      expect(run.status).toBe("failed");
+      expect(elapsed).toBeLessThan(2200);
+      const log = run.logs.find((l: any) => l.stepId === "step_stream");
+      expect(log.status).toBe("error");
+      expect(typeof log.latencyMs).toBe("number");
+      expect(log.latencyMs).toBeGreaterThanOrEqual(1000);
+      expect(log.latencyMs).toBeLessThan(2200);
+    } finally {
+      tcpServer.close();
+    }
+  });
+
+  it("canonicalizes legacy run:<uuid> IDs onto run:workflow_run:<uuid> in emitWorkflowEvent", () => {
+    const received: any[] = [];
+    const listener = (payload: any) => received.push(payload);
+    workflowStreamManager.on("run:workflow_run:legacy-123", listener);
+    try {
+      emitWorkflowEvent("run:legacy-123", "workflow:wf-legacy", "workflow_failed", {
+        error: "DEADLINE_EXCEEDED",
+      });
+      expect(received).toHaveLength(1);
+      expect(received[0].runId).toBe("workflow_run:legacy-123");
+      expect(received[0].type).toBe("workflow_failed");
+    } finally {
+      workflowStreamManager.off("run:workflow_run:legacy-123", listener);
     }
   });
 });

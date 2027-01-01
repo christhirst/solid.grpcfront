@@ -221,16 +221,20 @@ export default function GrpcMethodPicker(props: {
   };
 
   const getStreamingBadge = (m: any) => {
-    if (m.clientStreaming && m.serverStreaming) return "bg-purple-500/10 text-purple-400 border-purple-500/20";
-    if (m.clientStreaming) return "bg-amber-500/10 text-amber-400 border-amber-500/20";
-    if (m.serverStreaming) return "bg-cyan-500/10 text-cyan-400 border-cyan-500/20";
+    const isClient = Boolean(m?.requestStream || m?.clientStreaming);
+    const isServer = Boolean(m?.responseStream || m?.serverStreaming);
+    if (isClient && isServer) return "bg-purple-500/10 text-purple-400 border-purple-500/20";
+    if (isClient) return "bg-amber-500/10 text-amber-400 border-amber-500/20";
+    if (isServer) return "bg-cyan-500/10 text-cyan-400 border-cyan-500/20";
     return "bg-emerald-500/10 text-emerald-400 border-emerald-500/20";
   };
 
   const getStreamingLabel = (m: any) => {
-    if (m.clientStreaming && m.serverStreaming) return "Bidi Stream";
-    if (m.clientStreaming) return "Client Stream";
-    if (m.serverStreaming) return "Server Stream";
+    const isClient = Boolean(m?.requestStream || m?.clientStreaming);
+    const isServer = Boolean(m?.responseStream || m?.serverStreaming);
+    if (isClient && isServer) return "Bidi Stream";
+    if (isClient) return "Client Stream";
+    if (isServer) return "Server Stream";
     return "Unary";
   };
 
@@ -239,9 +243,23 @@ export default function GrpcMethodPicker(props: {
     props.update("methodName", methodName);
     const service = schema().parsedProto?.services.find((s: any) => s.fullName === serviceName);
     const method = service?.methods?.find((m: any) => m.name === methodName);
-    if (method && schema().parsedProto) {
-      const skeleton = generateSkeleton(schema().parsedProto!.messageTypes, method.requestType);
-      props.update("requestBodyTemplate", JSON.stringify(skeleton, null, 2));
+    if (method) {
+      const m = method as any;
+      const isStreaming = Boolean(
+        method.requestStream ||
+          method.responseStream ||
+          m.clientStreaming ||
+          m.serverStreaming
+      );
+      if (isStreaming && (!props.step.type || props.step.type === "grpc")) {
+        props.update("type", "grpc_stream");
+      } else if (!isStreaming && props.step.type === "grpc_stream") {
+        props.update("type", "grpc");
+      }
+      if (schema().parsedProto) {
+        const skeleton = generateSkeleton(schema().parsedProto!.messageTypes, method.requestType);
+        props.update("requestBodyTemplate", JSON.stringify(skeleton, null, 2));
+      }
     }
   };
 

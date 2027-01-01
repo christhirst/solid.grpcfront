@@ -15,6 +15,15 @@ export interface PollOptions {
   intervalMs?: number;
 }
 
+/** Extract the most specific error message from a failed workflow run document. */
+export function extractRunErrorMessage(run: any): string {
+  const logs: any[] = Array.isArray(run?.logs) ? run.logs : [];
+  const failedLog = [...logs].reverse().find((l) => l?.status === "error" && l?.error);
+  if (failedLog?.error) return String(failedLog.error);
+  if (run?.error) return String(run.error);
+  return "Workflow failed.";
+}
+
 /** Poll a run endpoint until the run reaches a terminal state. */
 export function pollRun(runId: string, callbacks: PollCallbacks, options: PollOptions = {}): () => void {
   const rawId = (runId.includes(":") ? runId.split(":")[1] : runId).replace(/[⟨⟩]/g, "");
@@ -48,7 +57,7 @@ export function pollRun(runId: string, callbacks: PollCallbacks, options: PollOp
       }
       if (run.status === "completed" || run.status === "failed") {
         if (run.status === "failed") {
-          callbacks.onError("Workflow failed.");
+          callbacks.onError(extractRunErrorMessage(run));
         } else {
           callbacks.onDone(run.logs || []);
         }
@@ -74,6 +83,111 @@ export function pollRun(runId: string, callbacks: PollCallbacks, options: PollOp
   return () => {
     cancelled = true;
     if (timer !== undefined) clearTimeout(timer);
+  };
+}
+
+/**
+ * Watch a workflow run using SSE (`/api/workflows/runs/:id/stream`) for immediate
+ * completion/timeout notifications, automatically falling back to `pollRun` if SSE
+ * is unavailable or drops mid-run.
+ */
+export function watchRun(
+  runId: string,
+  callbacks: PollCallbacks,
+  options: PollOptions = {}
+): () => void {
+  if (typeof EventSource === "undefined") {
+    return pollRun(runId, callbacks, options);
+  }
+
+  const rawId = (runId.includes(":") ? runId.split(":")[1] : runId).replace(/[⟨⟩]/g, "");
+  let cancelled = false;
+  let settled = false;
+  let fallbackCancel: (() => void) | null = null;
+  let es: EventSource | null = null;
+
+  const closeStream = () => {
+    if (es) {
+      try {
+        es.close();
+      } catch {}
+      es = null;
+    }
+  };
+
+  const startFallback = () => {
+    if (cancelled || settled || fallbackCancel) return;
+    closeStream();
+    fallbackCancel = pollRun(runId, callbacks, {
+      maxAttempts: options.maxAttempts ?? 60,
+      intervalMs: Math.min(options.intervalMs ?? 500, 500),
+    });
+  };
+
+  const finalizeFromFetch = async (fallbackEvent?: any) => {
+    if (cancelled || settled) return;
+    settled = true;
+    closeStream();
+    try {
+      const res = await fetch(`/api/workflows/runs/${rawId}`);
+      const json = await res.json();
+      if (cancelled) return;
+      if (json?.success && json.data) {
+        const run = json.data;
+        if (run.status === "waiting_approval") {
+          if (callbacks.onWaitingApproval) {
+            callbacks.onWaitingApproval(run);
+          } else {
+            callbacks.onDone(run.logs || []);
+          }
+          return;
+        }
+        if (run.status === "failed") {
+          callbacks.onError(extractRunErrorMessage(run));
+          return;
+        }
+        if (run.status === "completed") {
+          callbacks.onDone(run.logs || []);
+          return;
+        }
+      }
+      // Run doc not yet terminal or unreadable: fall back to polling once
+      settled = false;
+      startFallback();
+    } catch {
+      if (cancelled) return;
+      if (fallbackEvent?.type === "workflow_failed") {
+        callbacks.onError(String(fallbackEvent?.data?.error || "Workflow failed."));
+      } else {
+        settled = false;
+        startFallback();
+      }
+    }
+  };
+
+  try {
+    es = new EventSource(`/api/workflows/runs/${rawId}/stream`);
+    for (const evtName of ["workflow_complete", "workflow_failed", "approval_required"]) {
+      es.addEventListener(evtName, (e: Event) => {
+        let payload: any;
+        try {
+          payload = JSON.parse((e as MessageEvent).data);
+        } catch {}
+        void finalizeFromFetch(payload);
+      });
+    }
+    es.onerror = () => {
+      startFallback();
+    };
+  } catch {
+    startFallback();
+  }
+
+  return () => {
+    cancelled = true;
+    closeStream();
+    fallbackCancel?.();
+    fallbackCancel = null;
   };
 }
 

@@ -507,6 +507,8 @@ export interface GrpcCallResult {
  */
 export async function executeGrpcCall(params: GrpcCallParams): Promise<GrpcCallResult> {
   const { protoContent, serverAddress, serviceName, methodName, requestBody, metadata } = params;
+  const startTime = Date.now();
+  const effectiveTimeoutMs = Number(params.timeoutMs) > 0 ? Number(params.timeoutMs) : 15000;
 
   try {
     const { grpcObject, root, protoHash } = await getOrLoadGrpcObject(
@@ -525,7 +527,7 @@ export async function executeGrpcCall(params: GrpcCallParams): Promise<GrpcCallR
     }
 
     const client = getOrCreateGrpcClient(ServiceConstructor, protoHash, params);
-    const { callableKey, protoMethod } = resolveGrpcMethod(
+    const { callableKey, methodDef, protoMethod } = resolveGrpcMethod(
       root,
       ServiceConstructor,
       client,
@@ -533,22 +535,75 @@ export async function executeGrpcCall(params: GrpcCallParams): Promise<GrpcCallR
       methodName
     );
 
+    const isRequestStream = Boolean(methodDef?.requestStream ?? protoMethod?.requestStream ?? false);
+    const isResponseStream = Boolean(methodDef?.responseStream ?? protoMethod?.responseStream ?? false);
+
+    // If a streaming RPC is invoked via the unary helper (e.g. step.type === "grpc"),
+    // delegate cleanly to executeGrpcStreamCall so @grpc/grpc-js never discards a
+    // ClientReadableStream without an "error" listener (which crashes the process and hangs).
+    if (isRequestStream || isResponseStream) {
+      const remainingMs = effectiveTimeoutMs - (Date.now() - startTime);
+      if (remainingMs <= 0) {
+        throw Object.assign(new Error(`Deadline exceeded after ${effectiveTimeoutMs}ms`), {
+          code: grpc.status.DEADLINE_EXCEEDED,
+          details: `Deadline exceeded after ${effectiveTimeoutMs}ms`,
+        });
+      }
+      const chunks: any[] = [];
+      await new Promise<void>((resolve, reject) => {
+        executeGrpcStreamCall(
+          { ...params, timeoutMs: Math.max(1, remainingMs) },
+          (chunk) => chunks.push(chunk),
+          (err) => reject(err),
+          () => resolve()
+        ).catch(reject);
+      });
+      return {
+        success: true,
+        data: chunks,
+        latencyMs: Date.now() - startTime,
+      };
+    }
+
     const effectiveRequestBody = protoMethod?.resolvedRequestType
       ? coerceGrpcRequest(protoMethod.resolvedRequestType, requestBody ?? {})
       : requestBody ?? {};
 
     const grpcMetadata = buildGrpcMetadata(metadata);
-    const effectiveTimeoutMs = Number(params.timeoutMs) > 0 ? Number(params.timeoutMs) : 15000;
-    const deadline = new Date(Date.now() + effectiveTimeoutMs);
-
-    const startTime = Date.now();
+    const remainingMs = effectiveTimeoutMs - (Date.now() - startTime);
+    if (remainingMs <= 0) {
+      throw Object.assign(new Error(`Deadline exceeded after ${effectiveTimeoutMs}ms`), {
+        code: grpc.status.DEADLINE_EXCEEDED,
+        details: `Deadline exceeded after ${effectiveTimeoutMs}ms`,
+      });
+    }
+    const deadline = new Date(Date.now() + remainingMs);
 
     const response = await new Promise<any>((resolve, reject) => {
-      client[callableKey](
+      let settled = false;
+      let unaryCall: any = null;
+      const safetyTimer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        try {
+          unaryCall?.cancel?.();
+        } catch {}
+        reject(
+          Object.assign(new Error(`Deadline exceeded after ${effectiveTimeoutMs}ms`), {
+            code: grpc.status.DEADLINE_EXCEEDED,
+            details: `Deadline exceeded after ${effectiveTimeoutMs}ms`,
+          })
+        );
+      }, remainingMs);
+
+      unaryCall = client[callableKey](
         effectiveRequestBody,
         grpcMetadata,
         { deadline },
         (err: any, rawResponse: any) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(safetyTimer);
           if (err) {
             reject(err);
           } else {
@@ -560,6 +615,9 @@ export async function executeGrpcCall(params: GrpcCallParams): Promise<GrpcCallR
           }
         }
       );
+      if (unaryCall && typeof unaryCall.on === "function") {
+        unaryCall.on("error", () => {});
+      }
     });
 
     const latencyMs = Date.now() - startTime;
@@ -599,10 +657,18 @@ export async function executeGrpcStreamCall(
 ): Promise<{ cancel: () => void }> {
   const { protoContent, serverAddress, serviceName, methodName, requestBody, metadata, streamInputs } =
     params;
+  const startedAt = Date.now();
+  const effectiveTimeoutMs = Number(params.timeoutMs) > 0 ? Number(params.timeoutMs) : 60000;
   let callStream: any = null;
   let cleaned = false;
+  let settled = false;
+  let timeoutTimer: ReturnType<typeof setTimeout> | undefined;
 
   const cleanup = () => {
+    if (timeoutTimer !== undefined) {
+      clearTimeout(timeoutTimer);
+      timeoutTimer = undefined;
+    }
     if (cleaned) return;
     cleaned = true;
     if (callStream && typeof callStream.cancel === "function") {
@@ -613,6 +679,12 @@ export async function executeGrpcStreamCall(
   };
 
   const emitFormattedError = (err: any) => {
+    if (settled) return;
+    settled = true;
+    if (timeoutTimer !== undefined) {
+      clearTimeout(timeoutTimer);
+      timeoutTimer = undefined;
+    }
     const formatted = formatGrpcError(err, serverAddress, serviceName, methodName);
     const enriched = Object.assign(new Error(formatted.message), {
       errorSource: formatted.errorSource,
@@ -626,11 +698,38 @@ export async function executeGrpcStreamCall(
     onError(enriched);
   };
 
+  const emitEnd = () => {
+    if (settled) return;
+    settled = true;
+    if (timeoutTimer !== undefined) {
+      clearTimeout(timeoutTimer);
+      timeoutTimer = undefined;
+    }
+    onEnd();
+  };
+
+  // Wall-clock JS safety guard so the stream always terminates at effectiveTimeoutMs
+  // even if schema loading or transport stalls before @grpc/grpc-js fires DEADLINE_EXCEEDED.
+  timeoutTimer = setTimeout(() => {
+    if (settled) return;
+    const err = Object.assign(new Error(`Deadline exceeded after ${effectiveTimeoutMs}ms`), {
+      code: grpc.status.DEADLINE_EXCEEDED,
+      details: `Deadline exceeded after ${effectiveTimeoutMs}ms`,
+    });
+    emitFormattedError(err);
+    cleanup();
+  }, effectiveTimeoutMs);
+
   try {
     const { grpcObject, root, protoHash } = await getOrLoadGrpcObject(
       protoContent,
       params.descriptorSet
     );
+    if (settled || cleaned) {
+      cleanup();
+      return { cancel: cleanup };
+    }
+
     const ServiceConstructor = findServiceConstructor(grpcObject, serviceName);
 
     if (!ServiceConstructor) {
@@ -663,13 +762,42 @@ export async function executeGrpcStreamCall(
 
     const grpcMetadata = buildGrpcMetadata(metadata);
 
-    const isRequestStream = methodDef?.requestStream ?? false;
-    const isResponseStream = methodDef?.responseStream ?? true;
+    const isRequestStream = Boolean(methodDef?.requestStream ?? protoMethod?.requestStream ?? false);
+    const isResponseStream = Boolean(methodDef?.responseStream ?? protoMethod?.responseStream ?? false);
 
-    const effectiveTimeoutMs = Number(params.timeoutMs) > 0 ? Number(params.timeoutMs) : 60000;
-    const deadline = new Date(Date.now() + effectiveTimeoutMs);
+    const remainingMs = effectiveTimeoutMs - (Date.now() - startedAt);
+    if (remainingMs <= 0) {
+      emitFormattedError(
+        Object.assign(new Error(`Deadline exceeded after ${effectiveTimeoutMs}ms`), {
+          code: grpc.status.DEADLINE_EXCEEDED,
+          details: `Deadline exceeded after ${effectiveTimeoutMs}ms`,
+        })
+      );
+      cleanup();
+      return { cancel: cleanup };
+    }
+    const deadline = new Date(Date.now() + remainingMs);
 
-    if (isRequestStream && !isResponseStream) {
+    if (!isRequestStream && !isResponseStream) {
+      // Unary RPC invoked via grpc_stream step
+      callStream = client[callableKey](
+        coercePayload(requestBody),
+        grpcMetadata,
+        { deadline },
+        (err: any, response: any) => {
+          if (err) {
+            emitFormattedError(err);
+          } else {
+            if (!settled) onData(normalizeChunk(response));
+            emitEnd();
+          }
+          cleanup();
+        }
+      );
+      if (callStream && typeof callStream.on === "function") {
+        callStream.on("error", () => {});
+      }
+    } else if (isRequestStream && !isResponseStream) {
       // Client streaming
       callStream = client[callableKey](
         grpcMetadata,
@@ -678,12 +806,15 @@ export async function executeGrpcStreamCall(
           if (err) {
             emitFormattedError(err);
           } else {
-            onData(normalizeChunk(response));
-            onEnd();
+            if (!settled) onData(normalizeChunk(response));
+            emitEnd();
           }
           cleanup();
         }
       );
+      if (callStream && typeof callStream.on === "function") {
+        callStream.on("error", () => {});
+      }
 
       const inputs =
         Array.isArray(streamInputs) && streamInputs.length > 0
@@ -697,13 +828,15 @@ export async function executeGrpcStreamCall(
       // Bidirectional streaming
       callStream = client[callableKey](grpcMetadata, { deadline });
 
-      callStream.on("data", (data: any) => onData(normalizeChunk(data)));
+      callStream.on("data", (data: any) => {
+        if (!settled) onData(normalizeChunk(data));
+      });
       callStream.on("error", (err: any) => {
         emitFormattedError(err);
         cleanup();
       });
       callStream.on("end", () => {
-        onEnd();
+        emitEnd();
         cleanup();
       });
 
@@ -716,20 +849,22 @@ export async function executeGrpcStreamCall(
       }
       callStream.end();
     } else {
-      // Server streaming (or standard call executed as stream)
+      // Server streaming
       callStream = client[callableKey](
         coercePayload(requestBody),
         grpcMetadata,
         { deadline }
       );
 
-      callStream.on("data", (data: any) => onData(normalizeChunk(data)));
+      callStream.on("data", (data: any) => {
+        if (!settled) onData(normalizeChunk(data));
+      });
       callStream.on("error", (err: any) => {
         emitFormattedError(err);
         cleanup();
       });
       callStream.on("end", () => {
-        onEnd();
+        emitEnd();
         cleanup();
       });
     }
