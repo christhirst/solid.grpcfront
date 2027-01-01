@@ -1,5 +1,5 @@
 import { createMemo, createSignal, onMount, onCleanup, For, Show, Suspense } from "solid-js";
-import { AlertTriangle, BookOpen, Check, ExternalLink, LayoutGrid, Plus, RefreshCw, Search, Trash2 } from "lucide-solid";
+import { AlertTriangle, BookOpen, ExternalLink, LayoutGrid, Plus, RefreshCw, Search } from "lucide-solid";
 import { createClientResource } from "~/lib/clientResource";
 import { useNavigate } from "@solidjs/router";
 import { isServer } from "solid-js/web";
@@ -9,8 +9,7 @@ import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { dashboardId, type DashboardSummary } from "~/lib/dashboard/boardTypes";
 import { publicDashboardPath } from "~/lib/dashboard/publicUrl";
-import { GroupTagPicker } from "~/components/GroupTagPicker";
-import VoteControl from "~/components/VoteControl";
+import { DashboardCardMenu } from "~/components/dashboard/DashboardCardMenu";
 import { compareByVotes } from "~/lib/votes";
 import {
   createConditionalJsonFetcher,
@@ -342,46 +341,27 @@ export default function Dashboards() {
 
                 <CardHeader class="p-5 pb-3 relative z-10">
                   <div class="flex items-start justify-between gap-3">
-                    <div class="min-w-0">
-                      <CardTitle class="truncate text-lg font-bold text-white transition-colors group-hover:text-blue-300">
+                    <div class="min-w-0 flex-1">
+                      <CardTitle
+                        title={d.name || "Untitled Dashboard"}
+                        class="break-words leading-snug text-lg font-bold text-white transition-colors group-hover:text-blue-300"
+                      >
                         {d.name || "Untitled Dashboard"}
                       </CardTitle>
                       <CardDescription class="mt-1">
                         Updated {formatDate(d.updated_at || d.created_at)}
                       </CardDescription>
                     </div>
-                    <div class="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
-                      <Show when={varStatus().hasVariables}>
-                        <span
-                          class={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide backdrop-blur-sm ${
-                            varStatus().allConfigured
-                              ? "border-emerald-500/40 bg-emerald-500/20 text-emerald-300"
-                              : "border-red-500/50 bg-red-500/25 text-red-200"
-                          }`}
-                          title={
-                            varStatus().allConfigured
-                              ? "All required workflow input variables are configured on this dashboard"
-                              : missingTooltip()
-                          }
-                        >
-                          <Show
-                            when={varStatus().allConfigured}
-                            fallback={
-                              <>
-                                <AlertTriangle size={10} class="shrink-0" aria-hidden="true" />
-                                <span>Missing {varStatus().missingVars.length} {varStatus().missingVars.length === 1 ? "Var" : "Vars"}</span>
-                              </>
-                            }
-                          >
-                            <Check size={10} class="shrink-0" aria-hidden="true" />
-                            <span>Vars Ready</span>
-                          </Show>
-                        </span>
-                      </Show>
-                      <VoteControl
-                        endpoint={`/api/dashboards/${dashboardId(d.id)}/vote`}
-                        votes={(d as any).votes}
-                        onChange={(newVotes) => {
+                    <div class="shrink-0 -mt-1 -mr-1">
+                      <DashboardCardMenu
+                        dashboard={d}
+                        varStatus={varStatus()}
+                        missingTooltip={missingTooltip()}
+                        canEdit={(d as any).permissions?.canWrite !== false}
+                        canDelete={(d as any).permissions?.canDelete !== false}
+                        onOpenEditor={() => navigate(`/dashboards/${dashboardId(d.id)}`)}
+                        onDelete={(e) => deleteDashboard(d.id, e)}
+                        onVotesChange={(newVotes) => {
                           mutate((prev) =>
                             (prev || []).map((item) =>
                               item.id === d.id
@@ -393,12 +373,7 @@ export default function Dashboards() {
                             )
                           );
                         }}
-                      />
-                      <GroupTagPicker
-                        tags={d.tags || []}
-                        endpoint={`/api/dashboards/${dashboardId(d.id)}`}
-                        canEdit={(d as any).permissions?.canWrite !== false}
-                        onUpdated={(nextTags, nextPerms) => {
+                        onTagsUpdated={(nextTags, nextPerms) => {
                           mutate((prev) =>
                             (prev || []).map((item) =>
                               item.id === d.id
@@ -412,9 +387,6 @@ export default function Dashboards() {
                           );
                         }}
                       />
-                      <Badge variant={d.isPublic ? "success" : "secondary"} class="shrink-0">
-                        {d.isPublic ? "Published" : "Draft"}
-                      </Badge>
                     </div>
                   </div>
                 </CardHeader>
@@ -437,46 +409,26 @@ export default function Dashboards() {
                   <Show when={d.description}>
                     <p class="text-sm text-zinc-400 line-clamp-2 mb-3">{d.description}</p>
                   </Show>
-                  <div class="grid grid-cols-2 gap-3">
-                    <div class="rounded-xl border border-zinc-800/80 bg-zinc-900/50 p-3">
-                      <div class="text-xs font-semibold uppercase tracking-wide text-zinc-500">Widgets</div>
-                      <div class="mt-1 text-xl font-bold text-white">{d.buttons?.length || 0}</div>
-                    </div>
-                    <div class="rounded-xl border border-zinc-800/80 bg-zinc-900/50 p-3">
-                      <div class="text-xs font-semibold uppercase tracking-wide text-zinc-500">Access</div>
-                      <div class="mt-1 truncate text-sm font-semibold text-white">{d.isPublic ? "Shared" : "Internal"}</div>
-                    </div>
+                  <div class="flex items-center justify-between rounded-xl border border-zinc-800/80 bg-zinc-900/50 px-3.5 py-2.5">
+                    <div class="text-xs font-semibold uppercase tracking-wide text-zinc-500">Widgets</div>
+                    <div class="text-xl font-bold text-white">{d.buttons?.length || 0}</div>
                   </div>
                 </CardContent>
                 
                 <CardFooter class="mt-auto flex items-center justify-between border-t border-zinc-800/80 bg-zinc-950/60 px-5 py-3">
                   <span class="text-xs font-medium text-zinc-400 group-hover:text-white transition-colors">Open editor</span>
-                  <div class="flex items-center gap-2">
-                    <Show when={d.isPublic}>
-                      <a 
-                        href={publicDashboardPath(d)}
-                        target="_blank" 
-                        onClick={(e: Event) => e.stopPropagation()} 
-                        class="rounded-lg px-2.5 py-1 text-xs text-blue-400 transition-colors hover:bg-blue-500/10 hover:text-blue-300 flex items-center gap-1 border border-blue-500/20"
-                        title="Public View"
-                      >
-                        <span>Public View</span>
-                        <ExternalLink size={12} class="shrink-0" aria-hidden="true" />
-                      </a>
-                    </Show>
-                    <Show when={(d as any).permissions?.canDelete !== false}>
-                      <button 
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          deleteDashboard(d.id, e);
-                        }} 
-                        class="rounded-lg p-1.5 text-zinc-500 transition-colors hover:bg-red-500/10 hover:text-red-400"
-                        title="Delete"
-                      >
-                        <Trash2 size={15} class="shrink-0" aria-hidden="true" />
-                      </button>
-                    </Show>
-                  </div>
+                  <Show when={d.isPublic}>
+                    <a 
+                      href={publicDashboardPath(d)}
+                      target="_blank" 
+                      onClick={(e: Event) => e.stopPropagation()} 
+                      class="rounded-lg px-2.5 py-1 text-xs text-blue-400 transition-colors hover:bg-blue-500/10 hover:text-blue-300 flex items-center gap-1 border border-blue-500/20"
+                      title="Public View"
+                    >
+                      <span>Public View</span>
+                      <ExternalLink size={12} class="shrink-0" aria-hidden="true" />
+                    </a>
+                  </Show>
                 </CardFooter>
               </Card>
               );
