@@ -4,8 +4,9 @@ import { setWorkflowNavActions } from "~/lib/workflowHeaderActions";
 import { notifyListChanged } from "~/lib/useAutoRefresh";
 import { clientOnly } from "@solidjs/start";
 import GrpcMethodPicker, { type ReflectionResult } from "~/components/workflow/GrpcMethodPicker";
-import RequestPayloadEditor from "~/components/workflow/RequestPayloadEditor";
+import RequestPayloadEditor, { GrpcRequestSchemaCard } from "~/components/workflow/RequestPayloadEditor";
 import {
+  extractGrpcRequestSchemaInfo,
   generateGrpcPayloadFromSchema,
   generateHttpPayloadTemplate,
   resolveGrpcStepSchema,
@@ -175,7 +176,7 @@ export default function WorkflowBuilder() {
   const [graphData, setGraphData] = createSignal<any>(null);
   const [selectedStepId, setSelectedStepId] = createSignal<string | null>(null);
   const [inspectorMode, setInspectorMode] = createSignal<"step" | "inputs">("step");
-  const [activeStepTab, setActiveStepTab] = createSignal<"config" | "variables" | "output">("config");
+  const [activeStepTab, setActiveStepTab] = createSignal<"config" | "payload" | "variables" | "output">("config");
   const [activeInputsTab, setActiveInputsTab] = createSignal<"variables" | "webhook" | "stream">("variables");
   const [splitPercent, setSplitPercent] = createSignal<number>(44);
   const [isDraggingSplit, setIsDraggingSplit] = createSignal(false);
@@ -194,7 +195,17 @@ export default function WorkflowBuilder() {
     }
   };
 
-  const selectStep = (stepId: string, tab?: "config" | "variables" | "output", openMobileInspector = false) => {
+  const isPayloadStep = (s: any) =>
+    Boolean(
+      s &&
+        (!s.type ||
+          s.type === "grpc" ||
+          s.type === "grpc_stream" ||
+          s.type === "rest" ||
+          s.type === "rest_stream")
+    );
+
+  const selectStep = (stepId: string, tab?: "config" | "payload" | "variables" | "output", openMobileInspector = false) => {
     batch(() => {
       setSelectedStepId(stepId);
       setInspectorMode("step");
@@ -1108,6 +1119,16 @@ export default function WorkflowBuilder() {
   const selectedStepList = createMemo(() => {
     const idx = selectedStepIndex();
     return idx >= 0 && steps[idx] ? [steps[idx]] : [];
+  });
+
+  // Fall back to Configuration tab when switching to a step without a Request Payload tab
+  createEffect(() => {
+    const idx = selectedStepIndex();
+    const cur = idx >= 0 ? steps[idx] : undefined;
+    const _type = cur?.type;
+    if (untrack(activeStepTab) === "payload" && !isPayloadStep(cur)) {
+      setActiveStepTab("config");
+    }
   });
 
   const addStep = (type: string = "grpc", explicitCategory?: StepCategory, connectFromStepId?: string): string => {
@@ -2783,7 +2804,7 @@ export default function WorkflowBuilder() {
                         </Menu>
                       </div>
 
-                      {/* Inspector Tabs: Configuration | Variables | Output */}
+                      {/* Inspector Tabs: Configuration | Payload | Variables | Output */}
                       <div class="flex flex-wrap items-center justify-between gap-2">
                         <TabsList>
                           <TabsTrigger
@@ -2793,6 +2814,16 @@ export default function WorkflowBuilder() {
                           >
                             <span>Configuration</span>
                           </TabsTrigger>
+                          <Show when={isPayloadStep(step)}>
+                            <TabsTrigger
+                              active={activeStepTab() === "payload"}
+                              onClick={() => setActiveStepTab("payload")}
+                              class="text-xs px-3 py-1"
+                              title="Request Schema & Request Payload Template"
+                            >
+                              <span>Payload</span>
+                            </TabsTrigger>
+                          </Show>
                           <TabsTrigger
                             active={activeStepTab() === "variables"}
                             onClick={() => setActiveStepTab("variables")}
@@ -3438,63 +3469,6 @@ export default function WorkflowBuilder() {
                             update={(key, value) => setSteps(index(), key, value)}
                             discover={discoverConnection}
                           />
-
-                          {/* Request Payload Template (Common) */}
-                          <div>
-                            {(() => {
-                              const resolvedGrpc = createMemo(() =>
-                                resolveGrpcStepSchema(
-                                  step,
-                                  connections() || [],
-                                  savedProtos() || [],
-                                  parsedProto()
-                                )
-                              );
-                              return (
-                                <RequestPayloadEditor
-                                  stepId={step.id}
-                                  label="Request Payload Template"
-                                  hint="{{ steps.<id>.response }}"
-                                  value={step.requestBodyTemplate ?? ""}
-                                  onChange={(next) => updateStep(index(), "requestBodyTemplate", next)}
-                                  canGenerate={resolvedGrpc() !== null}
-                                  generateTitle={
-                                    resolvedGrpc()
-                                      ? `Generate JSON payload from ${resolvedGrpc()!.requestType}`
-                                      : "Select a gRPC service & method with a loaded schema first"
-                                  }
-                                  onGenerate={() => {
-                                    const gen = generateGrpcPayloadFromSchema(
-                                      step,
-                                      connections() || [],
-                                      savedProtos() || [],
-                                      parsedProto()
-                                    );
-                                    return gen
-                                      ? { payload: gen.payload, sourceLabel: gen.requestType }
-                                      : null;
-                                  }}
-                                />
-                              );
-                            })()}
-                            <S3FilePicker
-                              mode="quick_insert"
-                              connections={connections() || []}
-                              onInsertReference={(ref) => {
-                                const current = step.requestBodyTemplate || "{}";
-                                try {
-                                  const parsed = JSON.parse(current);
-                                  if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-                                    const fileField = Object.keys(parsed).find((k) => /file|uri|path|key|s3|url/i.test(k)) || "file";
-                                    parsed[fileField] = ref;
-                                    updateStep(index(), "requestBodyTemplate", JSON.stringify(parsed, null, 2));
-                                    return;
-                                  }
-                                } catch {}
-                                updateStep(index(), "requestBodyTemplate", `${current}\n"${ref}"`);
-                              }}
-                            />
-                          </div>
                         </div>
                       );
                     })()}
@@ -3821,60 +3795,6 @@ export default function WorkflowBuilder() {
                               </div>
                             </div>
                           </Show>
-
-                          {/* Request Body Template (Common to both if method has body) */}
-                          <Show when={step.restMethod !== "GET" && step.restMethod !== "DELETE"}>
-                            {(() => {
-                              const httpTemplate = createMemo(() =>
-                                generateHttpPayloadTemplate(
-                                  step,
-                                  connections() || [],
-                                  workflowVariables
-                                )
-                              );
-                              return (
-                                <RequestPayloadEditor
-                                  stepId={step.id}
-                                  label="Request Body Template (JSON)"
-                                  hint="Supports {{ variables }}"
-                                  value={step.requestBodyTemplate || ""}
-                                  onChange={(next) => updateStep(index(), "requestBodyTemplate", next)}
-                                  canGenerate={httpTemplate() !== null}
-                                  generateTitle={
-                                    httpTemplate()
-                                      ? `Generate JSON payload from ${httpTemplate()!.sourceLabel}`
-                                      : "No known HTTP payload schema or template for this step"
-                                  }
-                                  onGenerate={() => generateHttpPayloadTemplate(step, connections() || [], workflowVariables)}
-                                />
-                              );
-                            })()}
-                          </Show>
-
-                          {/* Quick S3 File Reference Picker for HTTP / REST requests */}
-                          <S3FilePicker
-                            mode="quick_insert"
-                            connections={connections() || []}
-                            onInsertReference={(ref) => {
-                              if (step.restMethod === "GET" || step.restMethod === "DELETE") {
-                                const curUrl = step.restUrl || "";
-                                const sep = curUrl.includes("?") ? "&" : "?";
-                                updateStep(index(), "restUrl", `${curUrl}${sep}file=${encodeURIComponent(ref)}`);
-                                return;
-                              }
-                              const current = step.requestBodyTemplate || "{}";
-                              try {
-                                const parsed = JSON.parse(current);
-                                if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-                                  const fileField = Object.keys(parsed).find((k) => /file|uri|path|key|s3|url/i.test(k)) || "file";
-                                  parsed[fileField] = ref;
-                                  updateStep(index(), "requestBodyTemplate", JSON.stringify(parsed, null, 2));
-                                  return;
-                                }
-                              } catch {}
-                              updateStep(index(), "requestBodyTemplate", JSON.stringify({ file: ref }, null, 2));
-                            }}
-                          />
                         </div>
                       );
                     })()}
@@ -5565,6 +5485,146 @@ export default function WorkflowBuilder() {
                   </Show>
 
                       </div> {/* Close Configuration Tab Body */}
+                    </Show>
+
+                    {/* ── TAB: Payload (Request Schema & Request Payload Template) ── */}
+                    <Show when={activeStepTab() === "payload" && isPayloadStep(step)}>
+                      <div class="space-y-4">
+                        <Show when={!step.type || step.type === "grpc" || step.type === "grpc_stream"}>
+                          {(() => {
+                            const resolvedGrpc = createMemo(() =>
+                              resolveGrpcStepSchema(
+                                step,
+                                connections() || [],
+                                savedProtos() || [],
+                                parsedProto()
+                              )
+                            );
+                            const schemaInfo = createMemo(() =>
+                              extractGrpcRequestSchemaInfo(resolvedGrpc())
+                            );
+                            return (
+                              <>
+                                <Show when={schemaInfo()}>
+                                  {(info) => <GrpcRequestSchemaCard stepId={step.id} info={info()} />}
+                                </Show>
+                                <RequestPayloadEditor
+                                  stepId={step.id}
+                                  label="Request Payload Template"
+                                  hint="{{ steps.<id>.response }}"
+                                  textareaClass="h-64"
+                                  value={step.requestBodyTemplate ?? ""}
+                                  onChange={(next) => updateStep(index(), "requestBodyTemplate", next)}
+                                  canGenerate={resolvedGrpc() !== null}
+                                  generateTitle={
+                                    resolvedGrpc()
+                                      ? `Generate JSON payload from ${resolvedGrpc()!.requestType}`
+                                      : "Select a gRPC service & method with a loaded schema first"
+                                  }
+                                  onGenerate={() => {
+                                    const gen = generateGrpcPayloadFromSchema(
+                                      step,
+                                      connections() || [],
+                                      savedProtos() || [],
+                                      parsedProto()
+                                    );
+                                    return gen
+                                      ? { payload: gen.payload, sourceLabel: gen.requestType }
+                                      : null;
+                                  }}
+                                />
+                                <S3FilePicker
+                                  mode="quick_insert"
+                                  connections={connections() || []}
+                                  onInsertReference={(ref) => {
+                                    const current = step.requestBodyTemplate || "{}";
+                                    try {
+                                      const parsed = JSON.parse(current);
+                                      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+                                        const fileField = Object.keys(parsed).find((k) => /file|uri|path|key|s3|url/i.test(k)) || "file";
+                                        parsed[fileField] = ref;
+                                        updateStep(index(), "requestBodyTemplate", JSON.stringify(parsed, null, 2));
+                                        return;
+                                      }
+                                    } catch {}
+                                    updateStep(index(), "requestBodyTemplate", `${current}\n"${ref}"`);
+                                  }}
+                                />
+                              </>
+                            );
+                          })()}
+                        </Show>
+
+                        <Show when={step.type === "rest" || step.type === "rest_stream"}>
+                          <Show
+                            when={step.restMethod !== "GET" && step.restMethod !== "DELETE"}
+                            fallback={
+                              <div class="rounded-xl border border-white/[0.08] bg-[#101018] p-4 text-xs text-zinc-400">
+                                <span class="font-mono font-semibold text-zinc-200">{step.restMethod || "GET"}</span>{" "}
+                                requests do not send a JSON request body. Switch HTTP Method in{" "}
+                                <button
+                                  type="button"
+                                  onClick={() => setActiveStepTab("config")}
+                                  class="text-blue-400 hover:text-blue-300 underline"
+                                >
+                                  Configuration
+                                </button>{" "}
+                                to <span class="font-mono text-zinc-200">POST</span>, <span class="font-mono text-zinc-200">PUT</span>, or{" "}
+                                <span class="font-mono text-zinc-200">PATCH</span> to edit a JSON payload.
+                              </div>
+                            }
+                          >
+                            {(() => {
+                              const httpTemplate = createMemo(() =>
+                                generateHttpPayloadTemplate(step, connections() || [], workflowVariables)
+                              );
+                              return (
+                                <RequestPayloadEditor
+                                  stepId={step.id}
+                                  label="Request Payload Template"
+                                  hint="Supports {{ variables }}"
+                                  textareaClass="h-64"
+                                  value={step.requestBodyTemplate ?? ""}
+                                  onChange={(next) => updateStep(index(), "requestBodyTemplate", next)}
+                                  canGenerate={httpTemplate() !== null}
+                                  generateTitle={
+                                    httpTemplate()
+                                      ? `Generate JSON payload from ${httpTemplate()!.sourceLabel}`
+                                      : "No known HTTP payload schema or template for this step"
+                                  }
+                                  onGenerate={() =>
+                                    generateHttpPayloadTemplate(step, connections() || [], workflowVariables)
+                                  }
+                                />
+                              );
+                            })()}
+                          </Show>
+
+                          <S3FilePicker
+                            mode="quick_insert"
+                            connections={connections() || []}
+                            onInsertReference={(ref) => {
+                              if (step.restMethod === "GET" || step.restMethod === "DELETE") {
+                                const curUrl = step.restUrl || "";
+                                const sep = curUrl.includes("?") ? "&" : "?";
+                                updateStep(index(), "restUrl", `${curUrl}${sep}file=${encodeURIComponent(ref)}`);
+                                return;
+                              }
+                              const current = step.requestBodyTemplate || "{}";
+                              try {
+                                const parsed = JSON.parse(current);
+                                if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+                                  const fileField = Object.keys(parsed).find((k) => /file|uri|path|key|s3|url/i.test(k)) || "file";
+                                  parsed[fileField] = ref;
+                                  updateStep(index(), "requestBodyTemplate", JSON.stringify(parsed, null, 2));
+                                  return;
+                                }
+                              } catch {}
+                              updateStep(index(), "requestBodyTemplate", JSON.stringify({ file: ref }, null, 2));
+                            }}
+                          />
+                        </Show>
+                      </div>
                     </Show>
 
                     {/* ── TAB 2: Step Variables ── */}

@@ -274,6 +274,68 @@ export interface ResolvedGrpcStepSchema {
   requestType: string;
 }
 
+export interface GrpcRequestSchemaField {
+  name: string;
+  typeLabel: string;
+  repeated: boolean;
+  optional: boolean;
+  nestedFields?: string[];
+  enumValues?: string[];
+}
+
+export interface GrpcRequestSchemaInfo {
+  requestType: string;
+  fields: GrpcRequestSchemaField[];
+}
+
+/**
+ * Extract displayable request field metadata from a resolved gRPC step schema.
+ */
+export function extractGrpcRequestSchemaInfo(
+  resolved: ResolvedGrpcStepSchema | null
+): GrpcRequestSchemaInfo | null {
+  if (!resolved?.parsedProto?.messageTypes) return null;
+  const pp = resolved.parsedProto;
+  const reqType = String(resolved.method.requestType || "");
+  const cleanType = reqType.replace(/^\./, "");
+  const rawFields = pp.messageTypes[reqType] || pp.messageTypes[cleanType];
+  if (!Array.isArray(rawFields)) return null;
+
+  const fields: GrpcRequestSchemaField[] = rawFields.map((f: any) => {
+    const fType = String(f.type || "").replace(/^\./, "");
+    const nestedDef =
+      !f.enumValues && !f.mapKey
+        ? pp.messageTypes[f.type] || pp.messageTypes[fType]
+        : undefined;
+    const nestedFields =
+      Array.isArray(nestedDef) && !fType.startsWith("google.protobuf.")
+        ? nestedDef.map((nf: any) => String(nf.name))
+        : undefined;
+    const enumValues = Array.isArray(f.enumValues)
+      ? (f.enumValues as string[])
+      : undefined;
+    const mapLabel = f.mapKey
+      ? `map<${f.mapKey}, ${f.mapValue || "any"}>`
+      : undefined;
+    const typeLabel = mapLabel
+      ? mapLabel
+      : `${fType}${f.repeated ? "[]" : ""}`;
+    return {
+      name: String(f.name),
+      typeLabel,
+      repeated: Boolean(f.repeated),
+      optional: Boolean(f.optional),
+      nestedFields,
+      enumValues,
+    };
+  });
+
+  return {
+    requestType: cleanType,
+    fields,
+  };
+}
+
 /**
  * Resolve a gRPC step's parsed schema, service, and method using the same precedence
  * as `GrpcMethodPicker`.

@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import {
+  extractGrpcRequestSchemaInfo,
   generateGrpcPayloadFromSchema,
   generateHttpPayloadTemplate,
   magicFormatPayload,
+  resolveGrpcStepSchema,
 } from "./payloadFormatter";
 import { parseProtoContent } from "./protoParser";
 
@@ -95,6 +97,30 @@ describe("generateGrpcPayloadFromSchema", () => {
     expect(
       generateGrpcPayloadFromSchema({ ...step, methodName: "" }, [], [], parsed)
     ).toBeNull();
+  });
+
+  test("extractGrpcRequestSchemaInfo returns typed field list and null when unresolved", () => {
+    const parsed = parseProtoContent(SAMPLE_PROTO);
+    const resolved = resolveGrpcStepSchema(
+      {
+        id: "s1",
+        type: "grpc",
+        serviceName: "demo.v1.UserService",
+        methodName: "CreateUser",
+      },
+      [],
+      [],
+      parsed
+    );
+    const info = extractGrpcRequestSchemaInfo(resolved);
+    expect(info).not.toBeNull();
+    expect(info?.requestType).toBe("demo.v1.CreateUserRequest");
+    expect(info?.fields.map((f) => `${f.name}:${f.typeLabel}`)).toEqual([
+      "name:string",
+      "age:int32",
+      "active:bool",
+    ]);
+    expect(extractGrpcRequestSchemaInfo(null)).toBeNull();
   });
 });
 
