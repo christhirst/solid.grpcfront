@@ -4,6 +4,12 @@ import { setWorkflowNavActions } from "~/lib/workflowHeaderActions";
 import { notifyListChanged } from "~/lib/useAutoRefresh";
 import { clientOnly } from "@solidjs/start";
 import GrpcMethodPicker, { type ReflectionResult } from "~/components/workflow/GrpcMethodPicker";
+import RequestPayloadEditor from "~/components/workflow/RequestPayloadEditor";
+import {
+  generateGrpcPayloadFromSchema,
+  generateHttpPayloadTemplate,
+  resolveGrpcStepSchema,
+} from "~/lib/payloadFormatter";
 import S3FilePicker from "~/components/workflow/S3FilePicker";
 import TransformStepEditor from "~/components/workflow/TransformStepEditor";
 import LoopStepEditor from "~/components/workflow/LoopStepEditor";
@@ -106,7 +112,7 @@ import { isVaultSecretRef } from "~/lib/vaultRef";
 import { createStore, reconcile, produce } from "solid-js/store";
 import { isServer } from "solid-js/web";
 import { useParams, useNavigate } from "@solidjs/router";
-import { parseProtoContent, generateSkeleton, ParsedProto } from "~/lib/protoParser";
+import { parseProtoContent, ParsedProto } from "~/lib/protoParser";
 import { ResourceTagEditor } from "~/components/ResourceTagEditor";
 import { ActionMessageBanner, type ActionMessage } from "~/components/ui/ActionMessageBanner";
 import { DashTable } from "~/components/dashboard/widgets/DashTable";
@@ -906,7 +912,7 @@ export default function WorkflowBuilder() {
             restUrl: s.restUrl || s.url || "",
             restMethod: s.restMethod || s.method || (s.direction === "write" ? "POST" : "GET"),
             headersTemplate: s.headersTemplate || (typeof s.headers === "string" ? s.headers : s.headers ? JSON.stringify(s.headers, null, 2) : "{}"),
-            requestBodyTemplate: s.requestBodyTemplate || (typeof s.body === "string" ? s.body : s.body ? JSON.stringify(s.body, null, 2) : "{}"),
+            requestBodyTemplate: s.requestBodyTemplate !== undefined ? s.requestBodyTemplate : (typeof s.body === "string" ? s.body : s.body ? JSON.stringify(s.body, null, 2) : "{}"),
           } : {}),
           columns: Array.isArray(s.columns) ? s.columns.filter((c: string) => typeof c === "string" && c.trim().length > 0) : s.columns,
         };
@@ -1290,17 +1296,6 @@ export default function WorkflowBuilder() {
       setSteps(index, { serviceName: "", methodName: "", grpcDescriptorSet: undefined, grpcSchemaConnectionId: undefined, grpcParsedProto: undefined, grpcProtoId: undefined, protoContent: undefined });
     }
     setSteps(index, key, value);
-    
-    // Auto skeleton generation if method changes
-    if (key === "methodName" && parsedProto()) {
-      const step = steps[index];
-      const service = parsedProto()?.services.find((s) => s.fullName === step.serviceName);
-      const method = service?.methods.find((m) => m.name === value);
-      if (method) {
-        const skeleton = generateSkeleton(parsedProto()!.messageTypes, method.requestType);
-        setSteps(index, "requestBodyTemplate", JSON.stringify(skeleton, null, 2));
-      }
-    }
   };
 
   const removeStep = (index: number) => {
@@ -3446,15 +3441,42 @@ export default function WorkflowBuilder() {
 
                           {/* Request Payload Template (Common) */}
                           <div>
-                            <div class="flex items-center justify-between mb-1">
-                              <label class="text-xs font-semibold text-zinc-400">Request Payload Template</label>
-                              <span class="text-[11px] text-blue-400 font-mono">{"{{ steps.<id>.response }}"}</span>
-                            </div>
-                            <textarea
-                              class="h-32 w-full resize-y font-mono text-sm rounded-lg border border-white/[0.08] bg-[#101018] p-3 text-emerald-300 focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500/50"
-                              value={step.requestBodyTemplate}
-                              onInput={(e) => updateStep(index(), "requestBodyTemplate", e.currentTarget.value)}
-                            />
+                            {(() => {
+                              const resolvedGrpc = createMemo(() =>
+                                resolveGrpcStepSchema(
+                                  step,
+                                  connections() || [],
+                                  savedProtos() || [],
+                                  parsedProto()
+                                )
+                              );
+                              return (
+                                <RequestPayloadEditor
+                                  stepId={step.id}
+                                  label="Request Payload Template"
+                                  hint="{{ steps.<id>.response }}"
+                                  value={step.requestBodyTemplate ?? ""}
+                                  onChange={(next) => updateStep(index(), "requestBodyTemplate", next)}
+                                  canGenerate={resolvedGrpc() !== null}
+                                  generateTitle={
+                                    resolvedGrpc()
+                                      ? `Generate JSON payload from ${resolvedGrpc()!.requestType}`
+                                      : "Select a gRPC service & method with a loaded schema first"
+                                  }
+                                  onGenerate={() => {
+                                    const gen = generateGrpcPayloadFromSchema(
+                                      step,
+                                      connections() || [],
+                                      savedProtos() || [],
+                                      parsedProto()
+                                    );
+                                    return gen
+                                      ? { payload: gen.payload, sourceLabel: gen.requestType }
+                                      : null;
+                                  }}
+                                />
+                              );
+                            })()}
                             <S3FilePicker
                               mode="quick_insert"
                               connections={connections() || []}
@@ -3479,7 +3501,7 @@ export default function WorkflowBuilder() {
                   </Show>
 
                   {/* REST Request Config */}
-                  <Show when={step.type === "rest"}>
+                  <Show when={step.type === "rest" || step.type === "rest_stream"}>
                     {(() => {
                       const isCustom = () => {
                         if (step.connectionMode === "custom") return true;
@@ -3758,7 +3780,7 @@ export default function WorkflowBuilder() {
                                 </div>
                                 <TimeoutOverrideField
                                   label="Timeout (ms)"
-                                  placeholder={step.type === "grpc_stream" ? "Default (60000ms)" : "Default (15000ms)"}
+                                  placeholder={step.type === "rest_stream" ? "Default (60000ms)" : "Default (15000ms)"}
                                   value={step.timeoutMs}
                                   onChange={(ms) => updateStep(index(), "timeoutMs", ms)}
                                 />
@@ -3802,17 +3824,31 @@ export default function WorkflowBuilder() {
 
                           {/* Request Body Template (Common to both if method has body) */}
                           <Show when={step.restMethod !== "GET" && step.restMethod !== "DELETE"}>
-                            <div>
-                              <div class="flex items-center justify-between mb-1">
-                                <label class="text-xs font-semibold text-zinc-400">Request Body Template (JSON)</label>
-                                <span class="text-[11px] text-blue-400 font-mono">Supports {"{{ variables }}"}</span>
-                              </div>
-                              <textarea
-                                class="h-32 w-full resize-y font-mono text-sm rounded-lg border border-white/[0.08] bg-[#101018] p-3 text-emerald-300 focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500/50"
-                                value={step.requestBodyTemplate || ""}
-                                onInput={(e) => updateStep(index(), "requestBodyTemplate", e.currentTarget.value)}
-                              />
-                            </div>
+                            {(() => {
+                              const httpTemplate = createMemo(() =>
+                                generateHttpPayloadTemplate(
+                                  step,
+                                  connections() || [],
+                                  workflowVariables
+                                )
+                              );
+                              return (
+                                <RequestPayloadEditor
+                                  stepId={step.id}
+                                  label="Request Body Template (JSON)"
+                                  hint="Supports {{ variables }}"
+                                  value={step.requestBodyTemplate || ""}
+                                  onChange={(next) => updateStep(index(), "requestBodyTemplate", next)}
+                                  canGenerate={httpTemplate() !== null}
+                                  generateTitle={
+                                    httpTemplate()
+                                      ? `Generate JSON payload from ${httpTemplate()!.sourceLabel}`
+                                      : "No known HTTP payload schema or template for this step"
+                                  }
+                                  onGenerate={() => generateHttpPayloadTemplate(step, connections() || [], workflowVariables)}
+                                />
+                              );
+                            })()}
                           </Show>
 
                           {/* Quick S3 File Reference Picker for HTTP / REST requests */}

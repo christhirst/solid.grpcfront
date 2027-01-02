@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, For, Show, untrack } from "solid-js";
 import { AlertTriangle, Check, ChevronDown, ChevronRight, Loader2, Zap } from "lucide-solid";
-import { generateSkeleton, parseProtoContent, type ParsedProto } from "~/lib/protoParser";
+import { parseProtoContent, type ParsedProto } from "~/lib/protoParser";
 import type { ReflectedSchema } from "~/lib/grpcReflection";
 
 export type ReflectionResult = { success: boolean; data?: ReflectedSchema; error?: string };
@@ -212,14 +212,6 @@ export default function GrpcMethodPicker(props: {
     };
   });
 
-  const resetPayloadToSkeleton = () => {
-    const method = selectedMethod();
-    const pp = schema().parsedProto;
-    if (!method || !pp) return;
-    const skeleton = generateSkeleton(pp.messageTypes, method.requestType);
-    props.update("requestBodyTemplate", JSON.stringify(skeleton, null, 2));
-  };
-
   const getStreamingBadge = (m: any) => {
     const isClient = Boolean(m?.requestStream || m?.clientStreaming);
     const isServer = Boolean(m?.responseStream || m?.serverStreaming);
@@ -255,10 +247,6 @@ export default function GrpcMethodPicker(props: {
         props.update("type", "grpc_stream");
       } else if (!isStreaming && props.step.type === "grpc_stream") {
         props.update("type", "grpc");
-      }
-      if (schema().parsedProto) {
-        const skeleton = generateSkeleton(schema().parsedProto!.messageTypes, method.requestType);
-        props.update("requestBodyTemplate", JSON.stringify(skeleton, null, 2));
       }
     }
   };
@@ -426,9 +414,19 @@ export default function GrpcMethodPicker(props: {
               const name = e.currentTarget.value;
               props.update("methodName", name);
               const method = methods().find((m: any) => m.name === name);
-              if (method && schema().parsedProto) {
-                const skeleton = generateSkeleton(schema().parsedProto!.messageTypes, method.requestType);
-                props.update("requestBodyTemplate", JSON.stringify(skeleton, null, 2));
+              if (method) {
+                const m = method as any;
+                const isStreaming = Boolean(
+                  method.requestStream ||
+                    method.responseStream ||
+                    m.clientStreaming ||
+                    m.serverStreaming
+                );
+                if (isStreaming && (!props.step.type || props.step.type === "grpc")) {
+                  props.update("type", "grpc_stream");
+                } else if (!isStreaming && props.step.type === "grpc_stream") {
+                  props.update("type", "grpc");
+                }
               }
             }}
           >
@@ -462,14 +460,6 @@ export default function GrpcMethodPicker(props: {
                 <span class="text-[10px] text-[#6e6e85] font-normal">
                   ({info().fields.length} {info().fields.length === 1 ? "field" : "fields"})
                 </span>
-              </button>
-              <button
-                type="button"
-                onClick={resetPayloadToSkeleton}
-                class="px-2 py-0.5 rounded-md bg-purple-600/20 hover:bg-purple-600/35 border border-purple-500/35 text-purple-200 text-[10px] font-semibold transition-colors"
-                title="Replace Request Payload Template with a freshly generated JSON skeleton from the current schema"
-              >
-                ↻ Reset Payload to Schema Skeleton
               </button>
             </div>
             <Show when={showRequestSchema() && info().fields.length > 0}>
