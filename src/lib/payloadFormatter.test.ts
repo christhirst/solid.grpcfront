@@ -5,6 +5,7 @@ import {
   generateHttpPayloadTemplate,
   magicFormatPayload,
   resolveGrpcStepSchema,
+  syncPayloadWithSchema,
 } from "./payloadFormatter";
 import { parseProtoContent } from "./protoParser";
 
@@ -172,5 +173,135 @@ describe("generateHttpPayloadTemplate", () => {
         []
       )
     ).toBeNull();
+  });
+});
+
+describe("syncPayloadWithSchema", () => {
+  test("preserves existing values (including quoted and unquoted templates), adds missing, and removes extra fields", () => {
+    const current = `{
+      name: "{{ form.user }}",
+      limit: {{ form.limit }},
+      obsolete_flag: true,
+    }`;
+    const schema = JSON.stringify(
+      {
+        name: "",
+        limit: 0,
+        active: false,
+      },
+      null,
+      2
+    );
+
+    const res = syncPayloadWithSchema(current, schema);
+    expect(res.mode).toBe("synced");
+    expect(res.changed).toBe(true);
+    expect(res.added).toEqual(["active"]);
+    expect(res.removed).toEqual(["obsolete_flag"]);
+    expect(res.payload).toBe(
+      '{\n  "name": "{{ form.user }}",\n  "limit": {{ form.limit }},\n  "active": false\n}'
+    );
+  });
+
+  test("recursively reconciles nested objects and preserves free-form map/Struct entries", () => {
+    const current = JSON.stringify(
+      {
+        profile: { first: "Ada", old_field: 123 },
+        counters: { hits: 5, misses: 1 },
+      },
+      null,
+      2
+    );
+    const schema = JSON.stringify(
+      {
+        profile: { first: "", last: "" },
+        counters: {},
+      },
+      null,
+      2
+    );
+
+    const res = syncPayloadWithSchema(current, schema);
+    expect(res.mode).toBe("synced");
+    expect(res.added).toEqual(["profile.last"]);
+    expect(res.removed).toEqual(["profile.old_field"]);
+    expect(JSON.parse(res.payload)).toEqual({
+      profile: { first: "Ada", last: "" },
+      counters: { hits: 5, misses: 1 },
+    });
+  });
+
+  test("clears extra top-level fields when schema is empty object", () => {
+    const res = syncPayloadWithSchema('{\n  "stale": "value"\n}', "{}");
+    expect(res.mode).toBe("synced");
+    expect(res.removed).toEqual(["stale"]);
+    expect(res.payload).toBe("{}");
+  });
+
+  test("reconciles repeated message array items against schema element skeleton", () => {
+    const current = JSON.stringify(
+      {
+        items: [
+          { id: "1", extra: true },
+          { id: "2", label: "keep" },
+        ],
+      },
+      null,
+      2
+    );
+    const schema = JSON.stringify(
+      {
+        items: [{ id: "", label: "" }],
+      },
+      null,
+      2
+    );
+
+    const res = syncPayloadWithSchema(current, schema);
+    expect(res.mode).toBe("synced");
+    expect(res.added).toEqual(["items[0].label"]);
+    expect(res.removed).toEqual(["items[0].extra"]);
+    expect(JSON.parse(res.payload)).toEqual({
+      items: [
+        { id: "1", label: "" },
+        { id: "2", label: "keep" },
+      ],
+    });
+  });
+
+  test("preserves template expression on nested object field without clobbering it", () => {
+    const current = '{\n  "profile": "{{ steps.s1.response }}"\n}';
+    const schema = JSON.stringify({ profile: { first: "", last: "" } }, null, 2);
+
+    const res = syncPayloadWithSchema(current, schema);
+    expect(res.mode).toBe("synced");
+    expect(res.added).toEqual([]);
+    expect(res.removed).toEqual([]);
+    expect(res.changed).toBe(false);
+    expect(res.payload).toBe(current);
+  });
+
+  test("falls back to generated mode for empty, {}, or invalid JSON input", () => {
+    const schema = '{\n  "name": "",\n  "age": 0\n}';
+    for (const input of ["", "{}", "{ broken json"]) {
+      const res = syncPayloadWithSchema(input, schema);
+      expect(res.mode).toBe("generated");
+      expect(res.payload).toBe(schema);
+      expect(res.added).toEqual(["name", "age"]);
+      expect(res.removed).toEqual([]);
+    }
+  });
+
+  test("reports already up to date when payload matches schema", () => {
+    const schema = '{\n  "name": "",\n  "age": 0\n}';
+    const current = '{\n  "name": "Bob",\n  "age": 42\n}';
+    const res = syncPayloadWithSchema(current, schema);
+    expect(res).toEqual({
+      payload: current,
+      mode: "synced",
+      added: [],
+      removed: [],
+      changed: false,
+    });
   });
 });

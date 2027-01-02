@@ -5518,7 +5518,7 @@ export default function WorkflowBuilder() {
                                   canGenerate={resolvedGrpc() !== null}
                                   generateTitle={
                                     resolvedGrpc()
-                                      ? `Generate JSON payload from ${resolvedGrpc()!.requestType}`
+                                      ? `Sync JSON payload with ${resolvedGrpc()!.requestType} (keeps existing values, adds missing & removes extra fields)`
                                       : "Select a gRPC service & method with a loaded schema first"
                                   }
                                   onGenerate={() => {
@@ -5589,7 +5589,7 @@ export default function WorkflowBuilder() {
                                   canGenerate={httpTemplate() !== null}
                                   generateTitle={
                                     httpTemplate()
-                                      ? `Generate JSON payload from ${httpTemplate()!.sourceLabel}`
+                                      ? `Sync JSON payload with ${httpTemplate()!.sourceLabel} (keeps existing values, adds missing & removes extra fields)`
                                       : "No known HTTP payload schema or template for this step"
                                   }
                                   onGenerate={() =>

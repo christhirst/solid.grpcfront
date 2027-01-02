@@ -1,6 +1,10 @@
 import { createEffect, createSignal, For, on, Show } from "solid-js";
 import { AlertCircle, Braces, Check, ChevronDown, ChevronRight, Undo2, Wand2 } from "lucide-solid";
-import { magicFormatPayload, type GrpcRequestSchemaInfo } from "~/lib/payloadFormatter";
+import {
+  magicFormatPayload,
+  syncPayloadWithSchema,
+  type GrpcRequestSchemaInfo,
+} from "~/lib/payloadFormatter";
 
 export interface RequestPayloadEditorProps {
   stepId: string;
@@ -111,12 +115,34 @@ export function RequestPayloadEditor(props: RequestPayloadEditorProps) {
     const res = props.onGenerate();
     if (!res) return;
     const current = props.value ?? "";
-    if (current.trim().length > 0 && current !== res.payload) {
-      setPreviousValue(current);
+    const synced = syncPayloadWithSchema(current, res.payload);
+    if (synced.changed) {
+      if (current.trim().length > 0) {
+        setPreviousValue(current);
+      }
+      props.onChange(synced.payload);
     }
-    props.onChange(res.payload);
     setFormatError(null);
-    setFeedback(res.sourceLabel ? `Generated from ${res.sourceLabel}` : "Schema generated");
+    if (synced.mode === "generated") {
+      setFeedback(res.sourceLabel ? `Generated from ${res.sourceLabel}` : "Schema generated");
+    } else if (synced.added.length === 0 && synced.removed.length === 0) {
+      setFeedback(
+        synced.changed
+          ? "Formatted (already matches schema)"
+          : res.sourceLabel
+            ? `Already up to date with ${res.sourceLabel}`
+            : "Already up to date"
+      );
+    } else {
+      const parts: string[] = [];
+      if (synced.added.length > 0) parts.push(`+${synced.added.length} added`);
+      if (synced.removed.length > 0) parts.push(`-${synced.removed.length} removed`);
+      setFeedback(
+        res.sourceLabel
+          ? `Synced with ${res.sourceLabel} (${parts.join(", ")})`
+          : `Synced (${parts.join(", ")})`
+      );
+    }
   };
 
   const handleMagicFormat = () => {

@@ -13,10 +13,13 @@ export type MagicFormatResult =
  * - Removes trailing commas before `}` or `]`
  * - Escapes raw newlines/tabs inside string literals and fixes `\{{`
  */
-function repairTemplateJson(input: string): { text: string; sentinels: Array<{ token: string; raw: string }> } {
+function repairTemplateJson(
+  input: string,
+  sentinelPrefix = ""
+): { text: string; sentinels: Array<{ token: string; raw: string }> } {
   const sentinels: Array<{ token: string; raw: string }> = [];
   const makeSentinel = (raw: string) => {
-    const token = `__SF_TPL_${sentinels.length}__`;
+    const token = `__SF_TPL_${sentinelPrefix}${sentinels.length}__`;
     sentinels.push({ token, raw });
     return `"${token}"`;
   };
@@ -227,6 +230,55 @@ function repairTemplateJson(input: string): { text: string; sentinels: Array<{ t
   return { text: cleaned, sentinels };
 }
 
+function restoreSentinels(
+  formatted: string,
+  sentinels: Array<{ token: string; raw: string }>
+): string {
+  let out = formatted;
+  for (const s of sentinels) {
+    out = out.replaceAll(`"${s.token}"`, s.raw);
+  }
+  return out;
+}
+
+function parseTemplateJson(
+  raw: string,
+  sentinelPrefix = ""
+):
+  | {
+      ok: true;
+      value: any;
+      sentinels: Array<{ token: string; raw: string }>;
+      repaired: boolean;
+    }
+  | { ok: false; error: string } {
+  try {
+    return {
+      ok: true,
+      value: JSON.parse(raw),
+      sentinels: [],
+      repaired: false,
+    };
+  } catch {
+    // Fall through to template-safe repair
+  }
+
+  try {
+    const { text, sentinels } = repairTemplateJson(raw, sentinelPrefix);
+    return {
+      ok: true,
+      value: JSON.parse(text),
+      sentinels,
+      repaired: true,
+    };
+  } catch (err: any) {
+    return {
+      ok: false,
+      error: err?.message || "Invalid JSON payload",
+    };
+  }
+}
+
 /**
  * Bruno-style "Magic Format" for JSON request payload templates.
  * Preserves `{{ ... }}` placeholders both quoted and unquoted, repairs common JSON
@@ -244,27 +296,165 @@ export function magicFormatPayload(raw: string): MagicFormatResult {
     return { ok: true, formatted: trimmed, repaired: false };
   }
 
-  try {
-    const parsed = JSON.parse(trimmed);
-    return { ok: true, formatted: JSON.stringify(parsed, null, 2), repaired: false };
-  } catch {
-    // Fall through to template-safe repair
+  const parsed = parseTemplateJson(trimmed);
+  if (!parsed.ok) {
+    return { ok: false, error: parsed.error };
   }
 
-  try {
-    const { text, sentinels } = repairTemplateJson(trimmed);
-    const parsed = JSON.parse(text);
-    let formatted = JSON.stringify(parsed, null, 2);
-    for (const s of sentinels) {
-      formatted = formatted.replaceAll(`"${s.token}"`, s.raw);
-    }
-    return { ok: true, formatted, repaired: true };
-  } catch (err: any) {
+  const formatted = restoreSentinels(
+    JSON.stringify(parsed.value, null, 2),
+    parsed.sentinels
+  );
+  return { ok: true, formatted, repaired: parsed.repaired };
+}
+
+export interface SyncPayloadResult {
+  payload: string;
+  mode: "generated" | "synced";
+  added: string[];
+  removed: string[];
+  changed: boolean;
+}
+
+function isPlainObject(val: unknown): val is Record<string, any> {
+  return val !== null && typeof val === "object" && !Array.isArray(val);
+}
+
+function isTemplateValue(val: unknown, sentinelTokens: Set<string>): boolean {
+  if (typeof val !== "string") return false;
+  return sentinelTokens.has(val) || /\{\{[\s\S]*\}\}/.test(val);
+}
+
+/**
+ * Reconcile an existing JSON payload template against a schema skeleton:
+ * - Preserves all existing user values (including quoted and unquoted `{{ ... }}` templates)
+ * - Adds parameters present in the schema but missing in the existing payload
+ * - Deletes parameters present in the existing payload but absent from the schema
+ * - Leaves free-form nested empty-object fields (`map<K, V>`, `google.protobuf.Struct`) intact
+ * - Reconciles `repeated` message arrays item-by-item against the schema element skeleton
+ * Falls back to full generation when current input is empty, `{}`, standalone `{{ ... }}`, or unparseable.
+ */
+export function syncPayloadWithSchema(
+  currentRaw: string,
+  schemaRaw: string
+): SyncPayloadResult {
+  const schemaParsed = parseTemplateJson((schemaRaw ?? "").trim() || "{}", "SCH_");
+  if (!schemaParsed.ok || !isPlainObject(schemaParsed.value)) {
     return {
-      ok: false,
-      error: err?.message || "Invalid JSON payload",
+      payload: schemaRaw,
+      mode: "generated",
+      added: [],
+      removed: [],
+      changed: currentRaw !== schemaRaw,
     };
   }
+
+  const schemaObj = schemaParsed.value;
+  const schemaKeys = Object.keys(schemaObj);
+  const trimmedCurrent = (currentRaw ?? "").trim();
+
+  const fallbackGenerate = (): SyncPayloadResult => {
+    const formattedSchema = restoreSentinels(
+      JSON.stringify(schemaObj, null, 2),
+      schemaParsed.sentinels
+    );
+    return {
+      payload: formattedSchema,
+      mode: "generated",
+      added: schemaKeys,
+      removed: [],
+      changed: currentRaw !== formattedSchema,
+    };
+  };
+
+  if (!trimmedCurrent || /^\{\{\s*[^{}]+?\s*\}\}$/.test(trimmedCurrent)) {
+    return fallbackGenerate();
+  }
+
+  const currentParsed = parseTemplateJson(trimmedCurrent, "CUR_");
+  if (!currentParsed.ok || !isPlainObject(currentParsed.value)) {
+    return fallbackGenerate();
+  }
+
+  const currentObj = currentParsed.value;
+  if (Object.keys(currentObj).length === 0 && schemaKeys.length > 0) {
+    return fallbackGenerate();
+  }
+
+  const allSentinels = [...currentParsed.sentinels, ...schemaParsed.sentinels];
+  const sentinelTokens = new Set(allSentinels.map((s) => s.token));
+  const added: string[] = [];
+  const removed: string[] = [];
+
+  const reconcileObject = (
+    cur: Record<string, any>,
+    sch: Record<string, any>,
+    pathPrefix: string,
+    depth: number
+  ): Record<string, any> => {
+    const schKeys = Object.keys(sch);
+    if (schKeys.length === 0) {
+      if (depth > 0) {
+        // Nested empty object represents a map<K, V> or google.protobuf.Struct — preserve user keys
+        return cur;
+      }
+      for (const k of Object.keys(cur)) {
+        removed.push(pathPrefix ? `${pathPrefix}.${k}` : k);
+      }
+      return {};
+    }
+
+    const result: Record<string, any> = {};
+    for (const key of schKeys) {
+      const schemaVal = sch[key];
+      const fieldPath = pathPrefix ? `${pathPrefix}.${key}` : key;
+      if (!Object.prototype.hasOwnProperty.call(cur, key)) {
+        added.push(fieldPath);
+        result[key] = schemaVal;
+        continue;
+      }
+
+      const existingVal = cur[key];
+      if (isTemplateValue(existingVal, sentinelTokens)) {
+        result[key] = existingVal;
+      } else if (isPlainObject(existingVal) && isPlainObject(schemaVal)) {
+        result[key] = reconcileObject(existingVal, schemaVal, fieldPath, depth + 1);
+      } else if (
+        Array.isArray(existingVal) &&
+        Array.isArray(schemaVal) &&
+        schemaVal.length === 1 &&
+        isPlainObject(schemaVal[0]) &&
+        Object.keys(schemaVal[0]).length > 0
+      ) {
+        result[key] = existingVal.map((item, idx) =>
+          isPlainObject(item)
+            ? reconcileObject(item, schemaVal[0], `${fieldPath}[${idx}]`, depth + 1)
+            : item
+        );
+      } else {
+        result[key] = existingVal;
+      }
+    }
+
+    for (const key of Object.keys(cur)) {
+      if (!Object.prototype.hasOwnProperty.call(sch, key)) {
+        removed.push(pathPrefix ? `${pathPrefix}.${key}` : key);
+      }
+    }
+
+    return result;
+  };
+
+  const merged = reconcileObject(currentObj, schemaObj, "", 0);
+  const formatted = restoreSentinels(JSON.stringify(merged, null, 2), allSentinels);
+
+  return {
+    payload: formatted,
+    mode: "synced",
+    added,
+    removed,
+    changed: formatted !== currentRaw,
+  };
 }
 
 export interface ResolvedGrpcStepSchema {
